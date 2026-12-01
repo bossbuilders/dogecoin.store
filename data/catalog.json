@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "updated": "2026-12-01",
+  "notes": "Static fallback catalog for Dogecoin.Store. Each merchant controls its own receiving address; Dogecoin.Store never holds funds or keys. A listing with an empty 'address' is shown but cannot take payment until its owner sets one.",
+  "primary": {
+    "name": "BossOS (Boss Builders)",
+    "url": "https://bossbuilders.ca",
+    "health": "https://bossbuilders.ca/healthz"
+  },
+  "explorer": {
+    "address_api": "https://api.blockcypher.com/v1/doge/main/addrs/{address}?limit=50",
+    "tx_url": "https://blockchair.com/dogecoin/transaction/{txid}",
+    "address_url": "https://blockchair.com/dogecoin/address/{address}"
+  },
+  "merchants": [
+    {
+      "id": "bossbuilders",
+      "name": "Boss Builders",
+      "category": "Business systems",
+      "description": "Websites, apps, dashboards, bookings and payments for Dogecoin business owners. Part of the BossOS ecosystem.",
+      "url": "https://bossbuilders.ca",
+      "address": "",
+      "verified": true,
+      "listings": [
+        {
+          "id": "bb-starter",
+          "title": "Business Starter Package",
+          "kind": "service",
+          "description": "Get a Dogecoin-ready business presence set up inside BossOS.",
+          "price_doge": null
+        },
+        {
+          "id": "bb-creator-launch",
+          "title": "Creator Asset Launch",
+          "kind": "service",
+          "description": "Launch a creator asset in the BossOS ecosystem.",
+          "price_doge": null
+        }
+      ]
+    },
+    {
+      "id": "dogexecutive",
+      "name": "DOGExecutive NFTs",
+      "category": "NFTs",
+      "description": "DOGExecutive NFTs represent ownership shares and voting weight inside a DOGEnterprise DAO. Minting stays in BossOS; this page is the fallback catalog.",
+      "url": "https://bossbuilders.ca",
+      "address": "",
+      "verified": true,
+      "image": "assets/dogexecutive.png",
+      "listings": [
+        {
+          "id": "dogexec-genesis",
+          "title": "DOGExecutive — Genesis",
+          "kind": "nft",
+          "description": "Governance share NFT for the Dogecoin.Store DAO. Purchases made here are recorded and fulfilled by BossOS when it is back online.",
+          "price_doge": null,
+          "image": "assets/dogexecutive.png"
+        }
+      ]
+    }
+  ]
+}
