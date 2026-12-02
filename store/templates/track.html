@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Track an order — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap narrow">
+  <h1>Track an order</h1>
+  <p class="muted">Use the order number from your confirmation and the email you checked out with.</p>
+  {% if error %}<div class="errors"><p>{{ error }}</p></div>{% endif %}
+  <form method="post">{{ m.csrf() }}
+    <div class="field"><label for="n">Order number</label><input id="n" name="number" placeholder="DS-XXXXXXX" required></div>
+    <div class="field"><label for="e">Email</label><input id="e" name="email" type="email" required></div>
+    <button class="btn block">Find my order</button>
+  </form>
+</div>
+{% endblock %}

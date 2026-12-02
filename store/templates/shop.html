@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}{{ title }} — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap">
+  <div class="listing-top">
+    <div><h1>{{ title }}</h1>{% if description %}<p class="muted">{{ description }}</p>{% endif %}</div>
+    {% if request.endpoint == 'shop.shop' %}
+    <form method="get" class="toolbar">
+      {% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+      {% if cat %}<input type="hidden" name="category" value="{{ cat.slug }}">{% endif %}
+      <label class="sr" for="sort">Sort</label>
+      <select id="sort" name="sort" class="sort">
+        {% for k, label in (('new','Newest'),('price_asc','Price: low to high'),('price_desc','Price: high to low'),('name','Name')) %}
+        <option value="{{ k }}" {% if sort == k %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <button class="btn ghost sm">Sort</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="chips">
+    <a class="chip" href="{{ url_for('shop.shop') }}" {% if not cat and not col and request.endpoint == 'shop.shop' and not q %}aria-current="page"{% endif %}>All</a>
+    {% for c in nav_categories if c.n %}<a class="chip" href="{{ url_for('shop.category', slug=c.slug) }}" {% if cat and cat.slug == c.slug %}aria-current="page"{% endif %}>{{ c.name }}</a>{% endfor %}
+  </div>
+  {{ m.grid(items, "No products match. Try another search or browse all products.") }}
+  <div class="section"></div>
+</div>
+{% endblock %}

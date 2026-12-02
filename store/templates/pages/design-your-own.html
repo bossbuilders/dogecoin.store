@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}{{ title }} — {{ S.store_name }}{% endblock %}
+{% block main %}<div class="wrap"><article class="prose">
+<h1>Design your own</h1>
+<p>The Dogecoin.Store studio is in development. You'll be able to upload your artwork or logo, add text, place and resize it on the front, back, sleeves or a cap, preview it on the product, choose colours and sizes, pick printing or embroidery where it's offered, save your designs and add them to your bag.</p>
+<p>We're finalizing print and embroidery partners first, so every option in the studio is one we can actually produce and ship.</p>
+<p><a class="btn" href="{{ url_for('shop.shop') }}">Shop ready-made pieces</a></p>
+</article></div>{% endblock %}

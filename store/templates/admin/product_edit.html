@@ -1,0 +1,58 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}{{ p.title if p else 'New product' }}{% endblock %}
+{% block admin %}
+<h1>{{ p.title if p else 'New product' }}</h1>
+{% if p %}<p><a href="{{ url_for('shop.product', slug=p.slug) }}">View in store</a>{% if p.status != 'active' %} <span class="help">(only visible once active)</span>{% endif %}</p>{% endif %}
+<form method="post" class="panel">{{ m.csrf() }}
+  <div class="form-row"><div class="field"><label for="title">Title</label><input id="title" name="title" value="{{ p.title if p else '' }}" required></div>
+    <div class="field"><label for="subtitle">Subtitle</label><input id="subtitle" name="subtitle" value="{{ p.subtitle if p else '' }}"></div></div>
+  <div class="field"><label for="description">Description</label><textarea id="description" name="description" rows="5">{{ p.description if p else '' }}</textarea></div>
+  <div class="form-row three">
+    <div class="field"><label for="price">Price</label><input id="price" name="price" value="{{ price_text }}" inputmode="decimal"><p class="help">0 is allowed. DOGE up to 8 decimals; CAD/USD up to 2.</p></div>
+    <div class="field"><label for="cur">Currency</label><select id="cur" name="price_currency">{% for c in ('DOGE','CAD','USD') %}<option {% if p and p.price_currency == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="cmp">Compare-at price (optional)</label><input id="cmp" name="compare_at" value="{{ compare_text }}"></div>
+  </div>
+  <div class="form-row three">
+    <div class="field"><label for="cat">Category</label><select id="cat" name="category_id"><option value="">—</option>{% for c in cats %}<option value="{{ c.id }}" {% if p and p.category_id == c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="seller">Seller</label><select id="seller" name="seller_id"><option value="">—</option>{% for s in sellers %}<option value="{{ s.id }}" {% if p and p.seller_id == s.id %}selected{% endif %}>{{ s.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="status">Status</label><select id="status" name="status">{% for s in ('draft','active','archived') %}<option {% if p and p.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+  </div>
+  <div class="field"><span class="label">Collections</span>{% for c in cols %}<label class="check"><input type="checkbox" name="collections" value="{{ c.id }}" {% if c.id in in_cols %}checked{% endif %}> {{ c.name }}</label>{% endfor %}</div>
+  <div class="form-row three">
+    <label class="check"><input type="checkbox" name="requires_shipping" value="1" {% if not p or p.requires_shipping %}checked{% endif %}> Ships physically</label>
+    <label class="check"><input type="checkbox" name="is_featured" value="1" {% if p and p.is_featured %}checked{% endif %}> Featured</label>
+    <label class="check"><input type="checkbox" name="is_customizable" value="1" {% if p and p.is_customizable %}checked{% endif %}> Customizable in studio</label>
+  </div>
+  <div class="field"><label for="w">Weight (grams, for carriers)</label><input id="w" name="weight_grams" value="{{ p.weight_grams if p and p.weight_grams else '' }}" inputmode="numeric"></div>
+  <button class="btn">Save product</button>
+</form>
+
+{% if p %}
+<h3 id="options" class="section-h">Options and stock</h3>
+<form method="post" action="{{ url_for('admin.variants_save', pid=p.id) }}" class="panel">{{ m.csrf() }}
+  <div class="scroll"><table class="tbl"><tr><th>Colour</th><th>Size</th><th>SKU</th><th>Stock</th><th>Price override</th><th>Active</th><th>Remove</th></tr>
+  {% for v in variants %}<tr>
+    <td><input name="color_{{ v.id }}" value="{{ v.color }}" aria-label="Colour"></td><td><input name="size_{{ v.id }}" value="{{ v.size }}" aria-label="Size"></td>
+    <td><input name="sku_{{ v.id }}" value="{{ v.sku or '' }}" aria-label="SKU"></td>
+    <td><input name="inventory_{{ v.id }}" value="{{ v.inventory if v.inventory is not none else '' }}" placeholder="untracked" aria-label="Stock"></td>
+    <td><input name="price_{{ v.id }}" value="{{ (v.price_minor_override|doge) if (v.price_minor_override is not none and p.price_currency == 'DOGE') else ('%.2f' % (v.price_minor_override/100) if v.price_minor_override is not none else '') }}" placeholder="same" aria-label="Price override"></td>
+    <td><input type="checkbox" name="active_{{ v.id }}" value="1" {% if v.is_active %}checked{% endif %} aria-label="Active"></td>
+    <td><input type="checkbox" name="delete_{{ v.id }}" value="1" aria-label="Remove"></td></tr>{% endfor %}
+  </table></div>
+  <p class="help">Leave stock blank for made-to-order items. Options already ordered are deactivated instead of deleted.</p>
+  <div class="form-row"><div class="field"><label for="nc">Add colours (comma-separated)</label><input id="nc" name="new_colors" placeholder="Black, Bone"></div>
+    <div class="field"><label for="ns">Add sizes (comma-separated)</label><input id="ns" name="new_sizes" placeholder="S, M, L, XL"></div></div>
+  <button class="btn ghost">Save options</button>
+</form>
+
+<h3 id="images" class="section-h">Images</h3>
+<div class="panel">
+  <div class="grid">{% for i in images %}<div><img src="{{ i.path|img }}" alt="{{ i.alt }}" class="card-ph"><form method="post" action="{{ url_for('admin.image_delete', pid=p.id, iid=i.id) }}">{{ m.csrf() }}<button class="link">Remove</button></form></div>{% endfor %}</div>
+  <form method="post" action="{{ url_for('admin.images_upload', pid=p.id) }}" enctype="multipart/form-data" class="section-h">{{ m.csrf() }}
+    <div class="form-row"><div class="field"><label for="img">Image (JPEG, PNG or WebP, under 12 MB)</label><input id="img" type="file" name="image" accept="image/jpeg,image/png,image/webp" required></div>
+    <div class="field"><label for="alt">Describe the image</label><input id="alt" name="alt" placeholder="Black hoodie, gold Ð on the chest"></div></div>
+    <button class="btn ghost">Upload image</button>
+    <p class="help">Images are re-encoded on upload, which strips location and camera data.</p>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

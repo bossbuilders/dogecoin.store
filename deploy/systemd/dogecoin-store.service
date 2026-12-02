@@ -1,0 +1,23 @@
+[Unit]
+Description=Dogecoin.Store (gunicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dogestore
+Group=dogestore
+WorkingDirectory=/opt/dogecoin-store
+EnvironmentFile=/etc/dogecoin-store/store.env
+ExecStart=/opt/dogecoin-store/.venv/bin/gunicorn -w 3 -b 127.0.0.1:5080 --access-logfile - --error-logfile - 'store.app:create_app()'
+Restart=on-failure
+RestartSec=3
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/dogecoin-store
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

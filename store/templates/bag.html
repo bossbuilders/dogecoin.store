@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Your bag — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap">
+  <div class="split">
+    <div>
+      <h1>Your bag</h1>
+      {% if error %}<div class="errors"><p>{{ error }}</p></div>{% endif %}
+      {% if q and q.errors %}<div class="errors">{% for e in q.errors %}<p>{{ e }}</p>{% endfor %}</div>{% endif %}
+      {% if q and q.lines %}
+      <form method="post" action="{{ url_for('checkout.bag_update') }}">
+        {{ m.csrf() }}
+        <ul class="lines">
+          {% for l in q.lines %}
+          <li>
+            <img src="{{ l.product.image|img }}" alt="" width="64" height="64">
+            <div>
+              <a href="{{ url_for('shop.product', slug=l.product.slug) }}">{{ l.product.title }}</a>
+              <div class="meta">{{ l.label }}{% if l.label %} · {% endif %}Ð {{ l.unit_koinu|doge }} each</div>
+              <div class="toolbar">
+                <label class="sr" for="q{{ l.variant.id }}">Quantity</label>
+                <input class="qty" id="q{{ l.variant.id }}" name="qty_{{ l.variant.id }}" type="number" min="0" max="99" value="{{ l.quantity }}">
+                <button class="link" name="remove" value="{{ l.variant.id }}">Remove</button>
+              </div>
+            </div>
+            <div class="price">Ð {{ l.line_koinu|doge }}</div>
+          </li>
+          {% endfor %}
+        </ul>
+        <div class="toolbar"><button class="btn ghost sm">Update bag</button></div>
+      </form>
+      {% else %}
+      <div class="empty">Your bag is empty. <a href="{{ url_for('shop.shop') }}">Browse the shop</a>.</div>
+      {% endif %}
+    </div>
+    {% if q and q.lines %}
+    <aside class="panel">
+      <h3>Summary</h3>
+      <table class="totals">
+        <tr><td>Products</td><td>Ð {{ q.subtotal_koinu|doge }}</td></tr>
+        {% if q.fee_koinu %}<tr><td>{{ q.fee_label }}</td><td>Ð {{ q.fee_koinu|doge }}</td></tr>{% endif %}
+        <tr><td>Shipping and tax</td><td class="muted">At checkout</td></tr>
+        <tr class="grand"><td>So far</td><td>Ð {{ (q.subtotal_koinu + q.fee_koinu)|doge }}</td></tr>
+      </table>
+      {% if q.fx %}<p class="note">Includes items priced in {{ q.fx.currency }}, converted at 1 DOGE = {{ (q.fx.rate_micro / 1000000)|round(6) }} {{ q.fx.currency }} ({{ q.fx.source }}, {{ q.fx.fetched_at|when }}). The rate locks when you place the order.</p>{% endif %}
+      <a class="btn block" href="{{ url_for('checkout.checkout') }}">Check out</a>
+      <p class="note">You'll pay in Dogecoin from your own wallet. Your wallet adds the Dogecoin network fee; it doesn't go to the store.</p>
+    </aside>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

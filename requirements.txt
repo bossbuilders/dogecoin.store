@@ -1,0 +1,6 @@
+# Dogecoin.Store application (Python 3.11+). Pinned to major versions tested in development.
+Flask>=3.0,<4
+Werkzeug>=3.0,<4
+requests>=2.31,<3
+Pillow>=10,<12
+gunicorn>=22,<24

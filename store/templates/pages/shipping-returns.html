@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}{{ title }} — {{ S.store_name }}{% endblock %}
+{% block main %}<div class="wrap"><article class="prose">
+<h1>Shipping and returns</h1>
+<h2>Where we ship</h2>
+{% if zones %}<ul>{% for z in zones %}<li>{{ z.name }}{% if z.n == 0 %} <span class="muted">(rates coming soon)</span>{% endif %}</li>{% endfor %}</ul>
+<p>Shipping costs are calculated at checkout from the rates our fulfillment partners give us. We don't estimate delivery dates we can't stand behind; tracking appears on your order page once your parcel ships.</p>
+{% else %}<p>Shipping destinations are being set up. Checkout will show what's available for your address.</p>{% endif %}
+<h2>Returns</h2>
+<p>If something arrives damaged or isn't what you ordered, request a refund from your order page and tell us what happened. Custom-designed products are made to order and can only be refunded if they arrive faulty.</p>
+<p class="muted small">This policy is a draft and will be finalized before launch.</p>
+</article></div>{% endblock %}

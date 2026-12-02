@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Collections — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap"><div class="listing-top"><h1>Collections</h1></div>
+  <div class="tiles">{% for c in collections %}<a class="tile" href="{{ url_for('shop.collection', slug=c.slug) }}"><b>{{ c.name }}</b><span>{{ c.description }}</span></a>{% else %}<div class="empty">No collections yet.</div>{% endfor %}</div>
+  <div class="section"></div></div>
+{% endblock %}

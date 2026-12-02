@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Order {{ o.number }} — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap">
+  <div class="split">
+    <div>
+      <p class="muted">Order {{ o.number }} · placed {{ o.created_at|when }}</p>
+      <h1>{{ o.status|status_label }}</h1>
+      {% if o.status == 'pending_payment' and pr and pr.status in ('awaiting','seen') %}
+        <p>We're waiting for your Dogecoin payment.</p><p><a class="btn" href="{{ url_for('checkout.pay', token=o.public_token) }}">Go to payment</a></p>
+      {% elif o.status == 'paid' %}<p>Your payment is confirmed on the Dogecoin blockchain. We're preparing your order.</p>
+      {% elif o.status == 'expired' %}<p>No payment arrived within the payment window, so the items were released. If you sent a payment, it's still watched and will be reviewed. Contact support with your order number.</p>
+      {% elif o.status == 'needs_review' %}<p>A payment arrived that we need to check by hand, usually because it came after the payment window. We'll email you.</p>
+      {% endif %}
+      <p class="small muted">Bookmark this page to track your order. Anyone with this link can see the order, so don't share it.</p>
+
+      <h3>Items</h3>
+      <ul class="lines compact">{% for it in items %}<li><div>{{ it.title }}<div class="meta">{{ it.variant_label }}{% if it.variant_label %} · {% endif %}× {{ it.quantity }}</div></div><div>Ð {{ it.line_koinu|doge }}</div></li>{% endfor %}</ul>
+      {% if o.ship_name %}<h3>Shipping to</h3><p class="muted">{{ o.ship_name }}<br>{{ o.ship_line1 }}{% if o.ship_line2 %}, {{ o.ship_line2 }}{% endif %}<br>{{ o.ship_city }} {{ o.ship_region }} {{ o.ship_postal }}<br>{{ o.ship_country }}</p>{% endif %}
+
+      <h3>Timeline</h3>
+      <ol class="timeline">{% for e in events %}<li><b>{{ e.status|status_label }}</b> · <span class="muted">{{ e.at|when }}</span>{% if e.message %}<br>{{ e.message }}{% endif %}</li>{% endfor %}</ol>
+    </div>
+    <aside>
+      <div class="panel">
+        <h3>Payment</h3>
+        {{ m.totals(o) }}
+        {% if o.fx_currency %}<p class="note">Converted at 1 DOGE = {{ (o.fx_rate_micro / 1000000)|round(6) }} {{ o.fx_currency }} ({{ o.fx_source }}, {{ o.fx_fetched_at|when }}).</p>{% endif %}
+        {% for p in pays %}<p class="note">Transaction <code>{{ p.txid[:16] }}…:{{ p.vout }}</code> · Ð {{ p.value_koinu|doge }} · {{ p.confirmations }} confirmations</p>{% endfor %}
+      </div>
+      {% if o.status in ('paid','processing','shipped','delivered') and not refunds %}
+      <details class="panel facts">
+        <summary>Request a refund</summary>
+        <form method="post" action="{{ url_for('account.request_refund', token=o.public_token) }}">{{ m.csrf() }}
+          <div class="field"><label for="ra">Dogecoin address for the refund</label><input id="ra" name="refund_address" required></div>
+          <div class="field"><label for="rr">What happened?</label><textarea id="rr" name="reason" rows="3" maxlength="1000"></textarea></div>
+          <button class="btn ghost sm">Request refund</button>
+          <p class="note">Refunds are sent from the store's wallet to the address you give. We'll never ask for your keys.</p>
+        </form>
+      </details>
+      {% endif %}
+      {% for r in refunds %}<div class="panel"><h3>Refund</h3><p><span class="pill">{{ r.status|capitalize }}</span></p>{% if r.amount_koinu %}<p>Ð {{ r.amount_koinu|doge }} to <code>{{ r.refund_address }}</code></p>{% endif %}{% if r.txid %}<p class="note">Transaction {{ r.txid[:16] }}…</p>{% endif %}</div>{% endfor %}
+    </aside>
+  </div>
+</div>
+{% endblock %}

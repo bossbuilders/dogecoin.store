@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}{{ p.title }}{% if p.subtitle %} — {{ p.subtitle }}{% endif %} | {{ S.store_name }}{% endblock %}
+{% block description %}{{ p.subtitle or p.title }}. Pay with Dogecoin at {{ S.store_name }}.{% endblock %}
+{% block main %}
+{% set main, approx = price(p) %}
+<div class="wrap">
+  <div class="pdp">
+    <div class="gallery">
+      <div class="main"><img src="{{ (images[0].path if images else None)|img }}" alt="{{ images[0].alt if images else p.title }}" width="900" height="900"></div>
+      {% if images|length > 1 %}<div class="thumbs">{% for i in images %}<img src="{{ i.path|img }}" alt="{{ i.alt }}" width="90" height="90" loading="lazy">{% endfor %}</div>{% endif %}
+    </div>
+    <div>
+      <div class="crumbs"><a href="{{ url_for('shop.shop') }}">Shop</a>{% if p.category_slug %} / <a href="{{ url_for('shop.category', slug=p.category_slug) }}">{{ p.category_name }}</a>{% endif %}</div>
+      {% if p.is_sample %}<span class="sample">Sample product · development data</span>{% endif %}
+      <h1>{{ p.title }}</h1>
+      {% if p.subtitle %}<p class="sub">{{ p.subtitle }}</p>{% endif %}
+      <div class="price">{{ main }}{% if approx %}<span class="approx">{{ approx }}</span>{% endif %}</div>
+      {% if p.price_minor == 0 and S.ecosystem_fee_koinu %}<p class="note">Free product. A {{ S.ecosystem_fee_label|lower }} of Ð {{ S.ecosystem_fee_koinu|doge }} per order applies, shown at checkout.</p>{% endif %}
+
+      <form method="post" action="{{ url_for('checkout.bag_add') }}">
+        {{ m.csrf() }}
+        {% if variants|length > 1 %}
+        <fieldset class="opt">
+          <legend>{{ 'Size' if sizes and not colors|length > 1 else 'Option' }}</legend>
+          <div class="swatches">
+            {% set ns = namespace(checked=false) %}
+            {% for v in variants %}{% set out = v.inventory is not none and v.inventory <= 0 %}
+            <label><input type="radio" name="variant_id" value="{{ v.id }}" required {% if out %}disabled{% elif not ns.checked %}checked{% set ns.checked = true %}{% endif %}>
+              <span>{{ (v.color ~ ' / ' ~ v.size) if (colors|length > 1 and v.size) else (v.size or v.color) }}</span></label>
+            {% endfor %}
+          </div>
+        </fieldset>
+        {% elif variants %}
+        <input type="hidden" name="variant_id" value="{{ variants[0].id }}">
+        {% endif %}
+        {% set all_out = variants and (variants|selectattr('inventory','ne',none)|selectattr('inventory','le',0)|list|length == variants|length) %}
+        <div class="buy">
+          <div><label class="label" for="qty">Quantity</label><input class="qty" id="qty" name="quantity" type="number" min="1" max="99" value="1"></div>
+          <button class="btn" {% if not variants or all_out %}disabled{% endif %}>{{ 'Sold out' if all_out else 'Add to bag' }}</button>
+        </div>
+      </form>
+
+      <div class="facts">
+        {% if p.description %}<p>{{ p.description }}</p>{% endif %}
+        <p>Paid in Dogecoin, wallet to wallet. {% if p.requires_shipping %}Ships from our fulfillment partners; rates are shown at checkout.{% endif %}</p>
+        {% if p.seller_name %}<p>Sold by <a href="{{ url_for('shop.seller', slug=p.seller_slug) }}">{{ p.seller_name }}</a>.</p>{% endif %}
+      </div>
+    </div>
+  </div>
+  {% if related %}
+  <section class="section"><div class="head"><h2>You may also like</h2></div>{{ m.grid(related) }}</section>
+  {% endif %}
+</div>
+{% endblock %}

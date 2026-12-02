@@ -1,0 +1,59 @@
+"""Admin-configurable store settings with typed defaults.
+
+Every amount the brief says must be configurable (ecosystem fee, payment window,
+confirmations, receiving address, FX policy…) lives here — never hard-coded in views.
+"""
+import json
+
+from .db import execute, now, query
+
+# key: (type, default, label, help)
+DEFAULTS = {
+    "store_name": ("str", "Dogecoin.Store", "Store name", ""),
+    "tagline": ("str", "Shop. Create. Pay with Ð.", "Tagline", ""),
+    "support_email": ("str", "", "Support email", "Shown on support and order pages. Leave blank until a mailbox exists."),
+    "receiving_address": ("str", "", "House receiving address",
+                          "Bâtisseurs Entrepreneurs' own Dogecoin address for house products. "
+                          "Payments go wallet-to-wallet; the store never holds keys."),
+    "ecosystem_fee_koinu": ("int", 100_000_000, "Ecosystem fee per order (koinu)",
+                            "Shown as its own line at checkout. 100000000 = 1 DOGE. 0 disables."),
+    "ecosystem_fee_label": ("str", "Ecosystem fee", "Ecosystem fee label", ""),
+    "payment_window_minutes": ("int", 20, "Payment window (minutes)", "Also how long a CAD→DOGE rate stays locked."),
+    "required_confirmations": ("int", 6, "Confirmations before an order counts as paid", "Dogecoin targets ~1 block per minute."),
+    "late_payment_grace_minutes": ("int", 1440, "Watch for late payments (minutes)", "Late payments go to manual review."),
+    "fx_max_age_minutes": ("int", 30, "Max age of an exchange rate for checkout (minutes)", ""),
+    "display_currency": ("str", "CAD", "Secondary display currency", "CAD, USD, or blank for none"),
+    "checkout_enabled": ("bool", True, "Checkout open", "Turn off to keep browsing but pause orders."),
+    "announcement": ("str", "", "Announcement bar", "Short text shown above the header. Blank hides it."),
+}
+
+
+def get(key):
+    t, default, *_ = DEFAULTS[key]
+    row = query("SELECT value FROM settings WHERE key = ?", (key,), one=True)
+    if row is None:
+        return default
+    v = json.loads(row["value"])
+    return {"int": int, "bool": bool, "str": str}[t](v)
+
+
+def all_settings():
+    return {k: get(k) for k in DEFAULTS}
+
+
+def set_value(key, raw, user_id=None):
+    if key not in DEFAULTS:
+        raise KeyError(key)
+    t = DEFAULTS[key][0]
+    if t == "int":
+        v = int(str(raw).strip())
+        if v < 0:
+            raise ValueError("must be 0 or more")
+    elif t == "bool":
+        v = str(raw).lower() in ("1", "true", "on", "yes")
+    else:
+        v = str(raw).strip()
+    execute("INSERT INTO settings(key, value, updated_at, updated_by) VALUES (?,?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
+            (key, json.dumps(v), now(), user_id))
+    return v

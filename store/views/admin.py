@@ -1,0 +1,503 @@
+"""Administration. Staff: catalog + orders. Admin: also settings, money settings, users, sellers, audit log."""
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+
+from .. import catalog, chain, fx, orders, payments, settings
+from ..catalog import slugify
+from ..db import execute, get_db, now, query, transaction
+from ..doge import is_address
+from ..images import UploadError, save_image
+from ..money import doge_str, parse_doge, parse_fiat
+from ..security import ROLE_RANK, audit, current_user, rate_limit, role_required
+
+bp = Blueprint("admin", __name__, url_prefix="/admin")
+
+
+def _price_from_form(currency, text):
+    return parse_doge(text or "0") if currency == "DOGE" else parse_fiat(text or "0")
+
+
+def _price_to_form(currency, minor):
+    if minor is None:
+        return ""
+    return doge_str(minor).replace(",", "") if currency == "DOGE" else f"{minor / 100:.2f}"
+
+
+@bp.get("/")
+@role_required("staff")
+def dashboard():
+    stats = {
+        "pending": query("SELECT COUNT(*) n FROM orders WHERE status='pending_payment'", one=True)["n"],
+        "to_ship": query("SELECT COUNT(*) n FROM orders WHERE status IN ('paid','processing')", one=True)["n"],
+        "review": query("SELECT COUNT(*) n FROM orders WHERE status IN ('needs_review','refund_requested')", one=True)["n"],
+        "products": query("SELECT COUNT(*) n FROM products WHERE status='active'", one=True)["n"],
+        "paid_koinu": query("SELECT COALESCE(SUM(total_koinu),0) s FROM orders WHERE status IN ('paid','processing','shipped','delivered')", one=True)["s"],
+    }
+    checks = []
+    if not is_address(settings.get("receiving_address") or ""):
+        checks.append(("Set the house receiving address so customers can pay.", url_for("admin.settings_page")))
+    if not query("SELECT 1 FROM shipping_rates WHERE is_active=1 LIMIT 1", one=True):
+        checks.append(("Add at least one shipping rate, or customers can't check out physical items.", url_for("admin.shipping")))
+    if query("SELECT 1 FROM products WHERE status='active' AND price_currency!='DOGE' LIMIT 1", one=True) and not fx.latest("CAD"):
+        checks.append(("Some prices are in CAD/USD but there's no current exchange rate.", url_for("admin.rates")))
+    recent = query("SELECT * FROM orders ORDER BY created_at DESC LIMIT 10")
+    return render_template("admin/dashboard.html", stats=stats, checks=checks, recent=recent)
+
+
+# ---------------- products ----------------
+@bp.get("/products")
+@role_required("staff")
+def products():
+    q = (request.args.get("q") or "").strip()
+    status = request.args.get("status") or None
+    rows = catalog.products(q=q or None, status=status, sort="new", limit=500)
+    return render_template("admin/products.html", rows=rows, q=q, status=status)
+
+
+@bp.route("/products/new", methods=["GET", "POST"])
+@bp.route("/products/<int:pid>", methods=["GET", "POST"])
+@role_required("staff")
+def product_edit(pid=None):
+    p = catalog.product(pid=pid, include_inactive=True) if pid else None
+    if pid and not p:
+        abort(404)
+    if request.method == "POST":
+        f = request.form
+        title = (f.get("title") or "").strip()[:140]
+        currency = f.get("price_currency") if f.get("price_currency") in ("DOGE", "CAD", "USD") else "DOGE"
+        try:
+            price = _price_from_form(currency, f.get("price"))
+            compare = _price_from_form(currency, f.get("compare_at")) if f.get("compare_at") else None
+        except ValueError as e:
+            flash(f"Price: {e}", "err")
+            return redirect(request.url)
+        if not title:
+            flash("Give the product a title.", "err")
+            return redirect(request.url)
+        fields = dict(
+            title=title, subtitle=(f.get("subtitle") or "")[:200], description=(f.get("description") or "")[:8000],
+            category_id=int(f.get("category_id") or 0) or None, seller_id=int(f.get("seller_id") or 0) or None,
+            price_currency=currency, price_minor=price, compare_at_minor=compare,
+            requires_shipping=1 if f.get("requires_shipping") else 0, is_customizable=1 if f.get("is_customizable") else 0,
+            status=f.get("status") if f.get("status") in ("draft", "active", "archived") else "draft",
+            is_featured=1 if f.get("is_featured") else 0, weight_grams=int(f.get("weight_grams") or 0) or None, updated_at=now())
+        con = get_db()
+        with transaction(con):
+            if p:
+                con.execute("UPDATE products SET " + ", ".join(f"{k}=?" for k in fields) + " WHERE id=?", (*fields.values(), p["id"]))
+                pid = p["id"]
+            else:
+                slug = slugify(f.get("slug") or title)
+                while con.execute("SELECT 1 FROM products WHERE slug=?", (slug,)).fetchone():
+                    slug += "-2"
+                fields.update(slug=slug, created_at=now())
+                pid = con.execute(f"INSERT INTO products({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))})",
+                                  tuple(fields.values())).lastrowid
+                con.execute("INSERT INTO product_variants(product_id, sku) VALUES (?, NULL)", (pid,))
+            con.execute("DELETE FROM product_collections WHERE product_id=?", (pid,))
+            for cid in f.getlist("collections"):
+                con.execute("INSERT OR IGNORE INTO product_collections(product_id, collection_id) VALUES (?,?)", (pid, int(cid)))
+        audit("product.save", "product", pid, status=fields["status"], price=f"{currency}:{price}")
+        flash("Product saved.", "ok")
+        return redirect(url_for("admin.product_edit", pid=pid))
+    return render_template("admin/product_edit.html", p=p, variants=catalog.variants(pid, active_only=False) if p else [],
+                           images=catalog.images(pid) if p else [], cats=catalog.categories(active_only=False),
+                           cols=catalog.collections(active_only=False),
+                           sellers=query("SELECT * FROM sellers ORDER BY is_house DESC, name"),
+                           in_cols={c["id"] for c in catalog.product_collections(pid)} if p else set(),
+                           price_text=_price_to_form(p["price_currency"], p["price_minor"]) if p else "0",
+                           compare_text=_price_to_form(p["price_currency"], p["compare_at_minor"]) if p else "")
+
+
+@bp.post("/products/<int:pid>/variants")
+@role_required("staff")
+def variants_save(pid):
+    p = catalog.product(pid=pid, include_inactive=True) or abort(404)
+    f = request.form
+    con = get_db()
+    try:
+        with transaction(con):
+            for v in catalog.variants(pid, active_only=False):
+                k = str(v["id"])
+                if f.get(f"delete_{k}"):
+                    used = con.execute("SELECT 1 FROM order_items WHERE variant_id=?", (v["id"],)).fetchone()
+                    if used:
+                        con.execute("UPDATE product_variants SET is_active=0 WHERE id=?", (v["id"],))
+                    else:
+                        con.execute("DELETE FROM product_variants WHERE id=?", (v["id"],))
+                    continue
+                inv = f.get(f"inventory_{k}", "").strip()
+                ov = f.get(f"price_{k}", "").strip()
+                con.execute("UPDATE product_variants SET color=?, size=?, sku=?, inventory=?, price_minor_override=?, is_active=? WHERE id=?",
+                            ((f.get(f"color_{k}") or "")[:40], (f.get(f"size_{k}") or "")[:20], (f.get(f"sku_{k}") or "").strip() or None,
+                             int(inv) if inv else None, _price_from_form(p["price_currency"], ov) if ov else None,
+                             1 if f.get(f"active_{k}") else 0, v["id"]))
+            # Quick-add a matrix: colors × sizes
+            colors = [c.strip() for c in (f.get("new_colors") or "").split(",") if c.strip()]
+            sizes = [s.strip() for s in (f.get("new_sizes") or "").split(",") if s.strip()]
+            for c in colors or [""]:
+                for s in sizes or [""]:
+                    if not c and not s:
+                        continue
+                    if not con.execute("SELECT 1 FROM product_variants WHERE product_id=? AND color=? AND size=?", (pid, c, s)).fetchone():
+                        con.execute("INSERT INTO product_variants(product_id, color, size) VALUES (?,?,?)", (pid, c[:40], s[:20]))
+    except ValueError as e:
+        flash(f"Variant price: {e}", "err")
+    except Exception as e:  # unique SKU etc.
+        flash(f"Couldn't save options: {e}", "err")
+    else:
+        audit("product.variants", "product", pid)
+        flash("Options saved.", "ok")
+    return redirect(url_for("admin.product_edit", pid=pid) + "#options")
+
+
+@bp.post("/products/<int:pid>/images")
+@role_required("staff")
+def images_upload(pid):
+    catalog.product(pid=pid, include_inactive=True) or abort(404)
+    rate_limit("upload")
+    f = request.files.get("image")
+    if not f:
+        flash("Choose an image to upload.", "err")
+    else:
+        try:
+            name = save_image(f)
+        except UploadError as e:
+            flash(str(e), "err")
+        else:
+            n = query("SELECT COUNT(*) n FROM product_images WHERE product_id=?", (pid,), one=True)["n"]
+            execute("INSERT INTO product_images(product_id, path, alt, sort_order) VALUES (?,?,?,?)",
+                    (pid, "upload:" + name, (request.form.get("alt") or "")[:200], n))
+            audit("product.image_add", "product", pid, file=name)
+            flash("Image added.", "ok")
+    return redirect(url_for("admin.product_edit", pid=pid) + "#images")
+
+
+@bp.post("/products/<int:pid>/images/<int:iid>/delete")
+@role_required("staff")
+def image_delete(pid, iid):
+    execute("DELETE FROM product_images WHERE id=? AND product_id=?", (iid, pid))
+    audit("product.image_delete", "product", pid, image=iid)
+    return redirect(url_for("admin.product_edit", pid=pid) + "#images")
+
+
+# ---------------- categories & collections (no code change needed to add more) ----------------
+@bp.route("/categories", methods=["GET", "POST"])
+@role_required("staff")
+def categories():
+    return _taxonomy("categories", "Categories")
+
+
+@bp.route("/collections", methods=["GET", "POST"])
+@role_required("staff")
+def collections():
+    return _taxonomy("collections", "Collections")
+
+
+def _taxonomy(table, title):
+    if request.method == "POST":
+        f = request.form
+        name = (f.get("name") or "").strip()[:80]
+        if f.get("id"):
+            execute(f"UPDATE {table} SET name=?, description=?, sort_order=?, is_active=? WHERE id=?",
+                    (name, (f.get("description") or "")[:500], int(f.get("sort_order") or 0), 1 if f.get("is_active") else 0, int(f["id"])))
+        elif name:
+            slug = slugify(f.get("slug") or name)
+            if query(f"SELECT 1 FROM {table} WHERE slug=?", (slug,), one=True):
+                flash("That name is already used.", "err")
+                return redirect(request.url)
+            execute(f"INSERT INTO {table}(slug, name, description, sort_order) VALUES (?,?,?,?)",
+                    (slug, name, (f.get("description") or "")[:500], int(f.get("sort_order") or 0)))
+        audit(f"{table}.save", table, f.get("id") or name)
+        flash("Saved.", "ok")
+        return redirect(request.url)
+    rows = catalog.categories(active_only=False) if table == "categories" else catalog.collections(active_only=False)
+    return render_template("admin/taxonomy.html", rows=rows, title=title, table=table)
+
+
+# ---------------- orders ----------------
+@bp.get("/orders")
+@role_required("staff")
+def orders_list():
+    st = request.args.get("status") or ""
+    q = (request.args.get("q") or "").strip()
+    sql, args = "SELECT * FROM orders WHERE 1=1", []
+    if st:
+        sql += " AND status=?"; args.append(st)
+    if q:
+        sql += " AND (number LIKE ? OR email LIKE ?)"; args += [f"%{q}%", f"%{q}%"]
+    rows = query(sql + " ORDER BY created_at DESC LIMIT 300", tuple(args))
+    return render_template("admin/orders.html", rows=rows, st=st, q=q, labels=orders.LABELS)
+
+
+@bp.get("/orders/<number>")
+@role_required("staff")
+def order_detail(number):
+    o = query("SELECT * FROM orders WHERE number=?", (number,), one=True) or abort(404)
+    pr = payments.for_order(o["id"])
+    return render_template("admin/order.html", o=o, pr=pr, pays=payments.payments_for(pr["id"]) if pr else [],
+                           items=orders.items(o["id"]), events=orders.events(o["id"]),
+                           refunds=query("SELECT * FROM refunds WHERE order_id=? ORDER BY id DESC", (o["id"],)),
+                           next_states=sorted(orders.TRANSITIONS.get(o["status"], set())), labels=orders.LABELS)
+
+
+@bp.post("/orders/<number>/status")
+@role_required("staff")
+def order_status(number):
+    o = query("SELECT * FROM orders WHERE number=?", (number,), one=True) or abort(404)
+    new = request.form.get("status")
+    msg = (request.form.get("message") or "").strip()[:500]
+    if new == "paid" and o["status"] in ("needs_review", "expired"):
+        pr = payments.for_order(o["id"])
+        if not payments.payments_for(pr["id"]):
+            flash("Attach the on-chain payment before marking this order paid.", "err")
+            return redirect(url_for("admin.order_detail", number=number))
+    con = get_db()
+    try:
+        with transaction(con):
+            orders.set_status(o["id"], new, msg, current_user()["id"], con=con)
+    except orders.OrderError as e:
+        flash(str(e), "err")
+    else:
+        audit("order.status", "order", number, to=new, message=msg)
+        flash("Order updated.", "ok")
+    return redirect(url_for("admin.order_detail", number=number))
+
+
+@bp.post("/orders/<number>/note")
+@role_required("staff")
+def order_note(number):
+    o = query("SELECT * FROM orders WHERE number=?", (number,), one=True) or abort(404)
+    msg = (request.form.get("message") or "").strip()[:500]
+    if msg:
+        orders.add_event(o["id"], o["status"], msg, current_user()["id"])
+        audit("order.note", "order", number)
+    return redirect(url_for("admin.order_detail", number=number))
+
+
+@bp.post("/orders/<number>/check-payment")
+@role_required("staff")
+def order_check_payment(number):
+    o = query("SELECT * FROM orders WHERE number=?", (number,), one=True) or abort(404)
+    pr = payments.for_order(o["id"])
+    try:
+        payments.check(pr["id"])
+        flash("Checked the blockchain.", "ok")
+    except chain.ChainError as e:
+        flash(f"Couldn't read the blockchain: {e}", "err")
+    return redirect(url_for("admin.order_detail", number=number))
+
+
+@bp.post("/orders/<number>/attach-payment")
+@role_required("admin")
+def order_attach_payment(number):
+    o = query("SELECT * FROM orders WHERE number=?", (number,), one=True) or abort(404)
+    pr = payments.for_order(o["id"])
+    txid = (request.form.get("txid") or "").strip().lower()
+    try:
+        status = payments.attach_manual(pr["id"], txid, int(request.form.get("vout") or 0), current_user()["id"])
+    except (payments.PaymentError, chain.ChainError, ValueError) as e:
+        flash(str(e), "err")
+    else:
+        audit("payment.attach", "order", number, txid=txid, result=status)
+        flash(f"Payment attached ({status}). Review the amount before changing the order status.", "ok")
+    return redirect(url_for("admin.order_detail", number=number))
+
+
+@bp.post("/refunds/<int:rid>")
+@role_required("admin")
+def refund_action(rid):
+    r = query("SELECT * FROM refunds WHERE id=?", (rid,), one=True) or abort(404)
+    o = query("SELECT * FROM orders WHERE id=?", (r["order_id"],), one=True)
+    act = request.form.get("action")
+    con = get_db()
+    try:
+        if act == "approve" and r["status"] == "requested":
+            amt = parse_doge(request.form.get("amount") or "0")
+            if amt <= 0 or amt > o["total_koinu"] + 100_000:
+                raise ValueError("Refund amount must be more than 0 and no more than the order total.")
+            execute("UPDATE refunds SET status='approved', amount_koinu=?, decided_by=?, updated_at=? WHERE id=?",
+                    (amt, current_user()["id"], now(), rid))
+        elif act == "reject" and r["status"] == "requested":
+            with transaction(con):
+                con.execute("UPDATE refunds SET status='rejected', decided_by=?, updated_at=? WHERE id=?", (current_user()["id"], now(), rid))
+                prev = con.execute("SELECT status FROM order_events WHERE order_id=? AND status NOT IN ('refund_requested') "
+                                   "ORDER BY at DESC, id DESC LIMIT 1", (o["id"],)).fetchone()
+                orders.set_status(o["id"], prev["status"] if prev else "paid", "Refund request declined: " +
+                                  (request.form.get("message") or "")[:300], current_user()["id"], con=con, force=True)
+        elif act == "sent" and r["status"] == "approved":
+            txid = (request.form.get("txid") or "").strip().lower()
+            outs, _ = chain.received(r["refund_address"])
+            got = sum(x.value_koinu for x in outs if x.txid == txid)
+            if got < r["amount_koinu"]:
+                raise ValueError("That transaction doesn't send the approved amount to the customer's refund address (yet).")
+            with transaction(con):
+                con.execute("UPDATE refunds SET status='verified', txid=?, updated_at=? WHERE id=?", (txid, now(), rid))
+                orders.set_status(o["id"], "refunded", f"Refund sent on chain: {txid[:16]}…", current_user()["id"], con=con)
+        else:
+            raise ValueError("That action isn't available for this refund.")
+    except (ValueError, chain.ChainError, orders.OrderError) as e:
+        flash(str(e), "err")
+    else:
+        audit("refund." + act, "order", o["number"], refund=rid)
+        flash("Refund updated.", "ok")
+    return redirect(url_for("admin.order_detail", number=o["number"]))
+
+
+# ---------------- settings, shipping, taxes, rates ----------------
+@bp.route("/settings", methods=["GET", "POST"])
+@role_required("admin")
+def settings_page():
+    if request.method == "POST":
+        changed = {}
+        for k in settings.DEFAULTS:
+            t = settings.DEFAULTS[k][0]
+            if t == "bool":
+                raw = "1" if request.form.get(k) else "0"
+            elif k in request.form:
+                raw = request.form[k]
+            else:
+                continue
+            if k == "receiving_address" and raw.strip() and not is_address(raw.strip()):
+                flash("The receiving address isn't a valid Dogecoin address. Nothing was saved.", "err")
+                return redirect(request.url)
+            if k == "ecosystem_fee_koinu":
+                try:
+                    raw = str(parse_doge(raw))
+                except ValueError as e:
+                    flash(f"Ecosystem fee: {e}", "err")
+                    return redirect(request.url)
+            old = settings.get(k)
+            try:
+                new = settings.set_value(k, raw, current_user()["id"])
+            except ValueError as e:
+                flash(f"{settings.DEFAULTS[k][2]}: {e}", "err")
+                return redirect(request.url)
+            if new != old:
+                changed[k] = {"from": old, "to": new}
+        audit("settings.update", "settings", "", changed=changed)
+        flash("Settings saved." if changed else "No changes.", "ok")
+        return redirect(request.url)
+    return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings())
+
+
+@bp.route("/shipping", methods=["GET", "POST"])
+@role_required("admin")
+def shipping():
+    if request.method == "POST":
+        f = request.form
+        try:
+            if f.get("kind") == "zone":
+                countries = ",".join(c.strip().upper() for c in (f.get("countries") or "").split(",") if c.strip())
+                execute("INSERT INTO shipping_zones(name, countries, sort_order) VALUES (?,?,?)",
+                        ((f.get("name") or "")[:60], countries or "*", int(f.get("sort_order") or 0)))
+            elif f.get("kind") == "rate":
+                cur = f.get("currency") if f.get("currency") in ("DOGE", "CAD", "USD") else "DOGE"
+                execute("INSERT INTO shipping_rates(zone_id, name, currency, price_minor, carrier_note) VALUES (?,?,?,?,?)",
+                        (int(f["zone_id"]), (f.get("name") or "")[:60], cur, _price_from_form(cur, f.get("price")),
+                         (f.get("carrier_note") or "")[:200]))
+            elif f.get("kind") == "toggle_rate":
+                execute("UPDATE shipping_rates SET is_active = 1 - is_active WHERE id=?", (int(f["id"]),))
+            elif f.get("kind") == "delete_zone":
+                execute("DELETE FROM shipping_zones WHERE id=?", (int(f["id"]),))
+        except (ValueError, KeyError) as e:
+            flash(f"Couldn't save: {e}", "err")
+        else:
+            audit("shipping.update", "shipping", f.get("kind"))
+            flash("Shipping updated.", "ok")
+        return redirect(request.url)
+    zones = query("SELECT * FROM shipping_zones ORDER BY sort_order, id")
+    rates = query("SELECT * FROM shipping_rates ORDER BY zone_id, price_minor")
+    return render_template("admin/shipping.html", zones=zones, rates=rates)
+
+
+@bp.route("/taxes", methods=["GET", "POST"])
+@role_required("admin")
+def taxes():
+    if request.method == "POST":
+        f = request.form
+        if f.get("kind") == "toggle":
+            execute("UPDATE tax_rates SET is_active = 1 - is_active WHERE id=?", (int(f["id"]),))
+        else:
+            try:
+                from decimal import Decimal
+                bp_ = int(Decimal(f.get("rate_percent") or "0") * 100)
+                if not 0 <= bp_ <= 10000:
+                    raise ValueError("rate must be 0–100%")
+                execute("INSERT INTO tax_rates(country, region, name, rate_bp, applies_to_shipping) VALUES (?,?,?,?,?)",
+                        ((f.get("country") or "").upper()[:2], (f.get("region") or "").upper()[:3], (f.get("name") or "")[:40],
+                         bp_, 1 if f.get("applies_to_shipping") else 0))
+            except Exception as e:
+                flash(f"Couldn't save: {e}", "err")
+                return redirect(request.url)
+        audit("tax.update", "tax", f.get("kind") or "add")
+        flash("Taxes updated.", "ok")
+        return redirect(request.url)
+    return render_template("admin/taxes.html", rows=query("SELECT * FROM tax_rates ORDER BY country, region"))
+
+
+@bp.route("/rates", methods=["GET", "POST"])
+@role_required("admin")
+def rates():
+    if request.method == "POST":
+        try:
+            if request.form.get("kind") == "fetch":
+                got = fx.fetch_coingecko()
+                flash(f"Fetched from CoinGecko: {', '.join(got) or 'nothing'}.", "ok")
+            else:
+                fx.record(request.form.get("currency"), request.form.get("rate"), "manual:" + (current_user()["email"] or "admin"))
+                flash("Rate saved.", "ok")
+            audit("fx.update", "fx", request.form.get("kind") or "manual")
+        except Exception as e:
+            flash(f"Couldn't update the rate: {e}", "err")
+        return redirect(request.url)
+    return render_template("admin/rates.html", rows=query("SELECT * FROM fx_rates ORDER BY fetched_at DESC LIMIT 50"),
+                           cad=fx.latest("CAD"), usd=fx.latest("USD"))
+
+
+# ---------------- users, sellers, audit ----------------
+@bp.route("/users", methods=["GET", "POST"])
+@role_required("admin")
+def users():
+    if request.method == "POST":
+        uid, role = int(request.form["id"]), request.form.get("role")
+        if role not in ROLE_RANK:
+            abort(400)
+        if uid == current_user()["id"] and role != "admin":
+            flash("You can't remove your own admin role.", "err")
+        else:
+            execute("UPDATE users SET role=?, is_active=? WHERE id=?", (role, 1 if request.form.get("is_active") else 0, uid))
+            audit("user.role", "user", uid, role=role)
+            flash("User updated.", "ok")
+        return redirect(request.url)
+    return render_template("admin/users.html", rows=query("SELECT * FROM users ORDER BY created_at DESC LIMIT 500"), roles=ROLE_RANK)
+
+
+@bp.route("/sellers", methods=["GET", "POST"])
+@role_required("admin")
+def sellers():
+    if request.method == "POST":
+        f = request.form
+        addr = (f.get("receiving_address") or "").strip()
+        if addr and not is_address(addr):
+            flash("That receiving address isn't a valid Dogecoin address.", "err")
+            return redirect(request.url)
+        status = f.get("status") if f.get("status") in ("pending", "approved", "suspended") else "pending"
+        if f.get("id"):
+            execute("UPDATE sellers SET name=?, description=?, receiving_address=?, status=? WHERE id=?",
+                    ((f.get("name") or "")[:80], (f.get("description") or "")[:500], addr or None, status, int(f["id"])))
+        else:
+            execute("INSERT INTO sellers(slug, name, description, receiving_address, status, created_at) VALUES (?,?,?,?,?,?)",
+                    (slugify(f.get("name") or "seller"), (f.get("name") or "")[:80], (f.get("description") or "")[:500],
+                     addr or None, status, now()))
+        audit("seller.save", "seller", f.get("id") or f.get("name"), status=status, address=addr)
+        flash("Seller saved.", "ok")
+        return redirect(request.url)
+    return render_template("admin/sellers.html", rows=query("SELECT * FROM sellers ORDER BY is_house DESC, name"))
+
+
+@bp.get("/audit")
+@role_required("admin")
+def audit_log():
+    rows = query("SELECT a.*, u.email, u.wallet_address FROM audit_log a LEFT JOIN users u ON u.id=a.actor_user_id "
+                 "ORDER BY a.id DESC LIMIT 500")
+    return render_template("admin/audit.html", rows=rows)

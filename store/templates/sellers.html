@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Brands and sellers — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap"><div class="listing-top"><div><h1>Brands and sellers</h1><p class="muted">Each seller is approved by Dogecoin.Store and paid directly to their own Dogecoin wallet.</p></div></div>
+  <div class="tiles">{% for s in sellers %}<a class="tile" href="{{ url_for('shop.seller', slug=s.slug) }}"><b>{{ s.name }}</b><span>{{ s.n }} products</span></a>{% else %}<div class="empty">No sellers yet.</div>{% endfor %}</div>
+  <div class="section"></div></div>
+{% endblock %}

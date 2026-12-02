@@ -1,0 +1,60 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Order {{ o.number }}{% endblock %}
+{% block admin %}
+<h1>Order {{ o.number }} <span class="pill">{{ o.status|status_label }}</span></h1>
+<p class="muted">{{ o.email }} · placed {{ o.created_at|when }} · <a href="{{ url_for('checkout.order', token=o.public_token) }}">customer view</a></p>
+<div class="split">
+  <div>
+    <h3>Items</h3>
+    <div class="scroll"><table class="tbl"><tr><th>Item</th><th>Qty</th><th class="num">Unit</th><th class="num">Line</th></tr>
+    {% for it in items %}<tr><td>{{ it.title }}<div class="help">{{ it.variant_label }}{% if it.unit_price_currency != 'DOGE' %} · listed {{ it.unit_price_minor|fiat(it.unit_price_currency) }}{% endif %}</div></td><td>{{ it.quantity }}</td><td class="num">Ð {{ it.unit_koinu|doge }}</td><td class="num">Ð {{ it.line_koinu|doge }}</td></tr>{% endfor %}</table></div>
+    {% if o.ship_name %}<h3 class="section-h">Ship to</h3><p>{{ o.ship_name }}<br>{{ o.ship_line1 }}{% if o.ship_line2 %}, {{ o.ship_line2 }}{% endif %}<br>{{ o.ship_city }} {{ o.ship_region }} {{ o.ship_postal }} {{ o.ship_country }}{% if o.ship_phone %}<br>{{ o.ship_phone }}{% endif %}</p><p class="help">Method: {{ o.shipping_rate_name }}</p>{% endif %}
+    {% if o.note %}<p><b>Customer note:</b> {{ o.note }}</p>{% endif %}
+
+    <h3 class="section-h">Update status</h3>
+    <form method="post" action="{{ url_for('admin.order_status', number=o.number) }}" class="panel">{{ m.csrf() }}
+      <div class="form-row"><div class="field"><label for="st">New status</label><select id="st" name="status">{% for s in next_states %}<option value="{{ s }}">{{ labels[s] }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="msg">Message for the customer timeline (tracking number, carrier…)</label><input id="msg" name="message"></div></div>
+      <button class="btn" {% if not next_states %}disabled{% endif %}>Update</button>
+    </form>
+    <form method="post" action="{{ url_for('admin.order_note', number=o.number) }}" class="toolbar section-h">{{ m.csrf() }}<input name="message" placeholder="Add a note to the timeline" aria-label="Note"><button class="btn ghost sm">Add note</button></form>
+
+    <h3 class="section-h">Timeline</h3>
+    <ol class="timeline">{% for e in events %}<li><b>{{ e.status|status_label }}</b> · <span class="muted">{{ e.at|when }}</span>{% if e.message %}<br>{{ e.message }}{% endif %}</li>{% endfor %}</ol>
+  </div>
+  <aside>
+    <div class="panel">
+      <h3>Payment</h3>
+      {{ m.totals(o) }}
+      {% if pr %}
+      <table class="totals"><tr><td>Request</td><td>{{ pr.status }}</td></tr><tr><td>Exact amount</td><td>Ð {{ pr.amount_koinu|doge_exact }}</td></tr>
+        <tr><td>To</td><td><code class="small">{{ pr.address }}</code></td></tr><tr><td>Confirmations</td><td>{{ pr.confirmations }} / {{ pr.required_confirmations }}</td></tr>
+        <tr><td>Window ends</td><td>{{ pr.expires_at|when }}</td></tr></table>
+      {% for p in pays %}<p class="note">{{ p.txid }}:{{ p.vout }} · Ð {{ p.value_koinu|doge }} · {{ p.confirmations }} conf · {{ p.source }}</p>{% endfor %}
+      <form method="post" action="{{ url_for('admin.order_check_payment', number=o.number) }}">{{ m.csrf() }}<button class="btn ghost sm">Check blockchain now</button></form>
+      {% if me.role == 'admin' %}
+      <details class="facts"><summary>Attach a payment by transaction ID</summary>
+        <form method="post" action="{{ url_for('admin.order_attach_payment', number=o.number) }}">{{ m.csrf() }}
+          <div class="field"><label for="tx">Transaction ID</label><input id="tx" name="txid" required></div>
+          <div class="field"><label for="vo">Output index</label><input id="vo" name="vout" value="0" inputmode="numeric"></div>
+          <button class="btn ghost sm">Verify and attach</button>
+          <p class="help">For customers who sent a different amount. The output is checked on chain and can't be reused for another order.</p>
+        </form></details>
+      {% endif %}
+      {% endif %}
+    </div>
+    {% for r in refunds %}
+    <div class="panel section-h"><h3>Refund <span class="pill">{{ r.status }}</span></h3>
+      <p class="small">To <code>{{ r.refund_address }}</code>{% if r.amount_koinu %} · Ð {{ r.amount_koinu|doge }}{% endif %}</p>{% if r.reason %}<p class="small muted">“{{ r.reason }}”</p>{% endif %}
+      {% if me.role == 'admin' and r.status == 'requested' %}
+      <form method="post" action="{{ url_for('admin.refund_action', rid=r.id) }}">{{ m.csrf() }}<input type="hidden" name="action" value="approve">
+        <div class="field"><label for="ra{{ r.id }}">Amount to refund (DOGE)</label><input id="ra{{ r.id }}" name="amount" value="{{ (o.total_koinu|doge).replace(',','') }}"></div><button class="btn sm">Approve</button></form>
+      <form method="post" action="{{ url_for('admin.refund_action', rid=r.id) }}" class="section-h">{{ m.csrf() }}<input type="hidden" name="action" value="reject"><input name="message" placeholder="Reason (shown to customer)" aria-label="Reason"><button class="btn ghost sm">Decline</button></form>
+      {% elif me.role == 'admin' and r.status == 'approved' %}
+      <p class="help">Send Ð {{ r.amount_koinu|doge }} from the store wallet to the address above, then record the transaction. It's verified on chain.</p>
+      <form method="post" action="{{ url_for('admin.refund_action', rid=r.id) }}">{{ m.csrf() }}<input type="hidden" name="action" value="sent"><div class="field"><label for="rt{{ r.id }}">Refund transaction ID</label><input id="rt{{ r.id }}" name="txid" required></div><button class="btn sm">Verify refund</button></form>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </aside>
+</div>
+{% endblock %}

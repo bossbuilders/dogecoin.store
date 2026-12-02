@@ -1,0 +1,27 @@
+{% macro product_card(p) %}
+{% set main, approx = price(p) %}
+<a class="card" href="{{ url_for('shop.product', slug=p.slug) }}">
+  <div class="ph"><img src="{{ p.image|img }}" alt="{{ p.image_alt or p.title }}" loading="lazy" width="600" height="600"></div>
+  <div class="t">{{ p.title }}</div>
+  {% if p.subtitle %}<div class="s">{{ p.subtitle }}</div>{% endif %}
+  <div class="price">{{ main }}{% if approx %}<span class="approx">{{ approx }}</span>{% endif %}</div>
+</a>
+{% endmacro %}
+
+{% macro grid(items, empty="Nothing here yet.") %}
+{% if items %}<div class="grid">{% for p in items %}{{ product_card(p) }}{% endfor %}</div>
+{% else %}<div class="empty">{{ empty }}</div>{% endif %}
+{% endmacro %}
+
+{% macro csrf() %}<input type="hidden" name="_csrf" value="{{ csrf_token() }}">{% endmacro %}
+
+{% macro totals(o) %}
+<table class="totals">
+  <tr><td>Products</td><td>Ð {{ o.subtotal_koinu|doge }}</td></tr>
+  {% if o.shipping_koinu or o.shipping_rate_name %}<tr><td>Shipping{% if o.shipping_rate_name %} · {{ o.shipping_rate_name }}{% endif %}</td><td>Ð {{ o.shipping_koinu|doge }}</td></tr>{% endif %}
+  {% if o.tax_koinu %}<tr><td>Tax</td><td>Ð {{ o.tax_koinu|doge }}</td></tr>{% endif %}
+  {% if o.discount_koinu %}<tr><td>Discount</td><td>−Ð {{ o.discount_koinu|doge }}</td></tr>{% endif %}
+  {% if o.ecosystem_fee_koinu %}<tr><td>{{ S.ecosystem_fee_label }}</td><td>Ð {{ o.ecosystem_fee_koinu|doge }}</td></tr>{% endif %}
+  <tr class="grand"><td>Total</td><td>Ð {{ o.total_koinu|doge }}</td></tr>
+</table>
+{% endmacro %}

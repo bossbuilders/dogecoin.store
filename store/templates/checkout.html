@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Checkout — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap">
+  <form method="post" class="split" novalidate>
+    {{ m.csrf() }}
+    <div>
+      <h1>Checkout</h1>
+      {% if errors %}<div class="errors" role="alert">{% for e in errors %}<p>{{ e }}</p>{% endfor %}</div>{% endif %}
+      <h3 class="section-h">Contact</h3>
+      <div class="field"><label for="email">Email for your receipt and tracking</label><input id="email" name="email" type="email" autocomplete="email" value="{{ email }}" required></div>
+      {% if not me %}<p class="note">Have an account? <a href="{{ url_for('account.login', next=url_for('checkout.checkout')) }}">Sign in</a>, or continue as a guest.</p>{% endif %}
+
+      {% if q and q.requires_shipping or not q %}
+      <h3>Shipping address</h3>
+      <div class="field"><label for="name">Full name</label><input id="name" name="name" autocomplete="name" value="{{ ship.name or '' }}"></div>
+      <div class="field"><label for="line1">Street address</label><input id="line1" name="line1" autocomplete="address-line1" value="{{ ship.line1 or '' }}"></div>
+      <div class="field"><label for="line2">Apartment, suite (optional)</label><input id="line2" name="line2" autocomplete="address-line2" value="{{ ship.line2 or '' }}"></div>
+      <div class="form-row three">
+        <div class="field"><label for="city">City</label><input id="city" name="city" autocomplete="address-level2" value="{{ ship.city or '' }}"></div>
+        <div class="field"><label for="region">Province / state</label><input id="region" name="region" autocomplete="address-level1" value="{{ ship.region or '' }}" placeholder="QC"></div>
+        <div class="field"><label for="postal_code">Postal code</label><input id="postal_code" name="postal_code" autocomplete="postal-code" value="{{ ship.postal_code or '' }}"></div>
+      </div>
+      <div class="form-row">
+        <div class="field"><label for="country">Country code</label><input id="country" name="country" autocomplete="country" maxlength="2" value="{{ ship.country or 'CA' }}" placeholder="CA, US, FR…"></div>
+        <div class="field"><label for="phone">Phone (optional, for the carrier)</label><input id="phone" name="phone" autocomplete="tel" value="{{ ship.phone or '' }}"></div>
+      </div>
+      {% if me %}<label class="check"><input type="checkbox" name="save_address" value="1" {% if not saved %}checked{% endif %}> Save this address to my account</label>{% endif %}
+
+      <h3>Shipping method</h3>
+      {% if rates %}
+      <fieldset class="opt"><legend class="sr">Shipping method</legend>
+        {% for r in rates %}<label class="check"><input type="radio" name="shipping_rate_id" value="{{ r.id }}" {% if (rate_id == r.id) or (not rate_id and loop.first) %}checked{% endif %}>
+          {{ r.name }} — {{ ('Ð ' ~ (r.price_minor|doge)) if r.currency == 'DOGE' else (r.price_minor|fiat(r.currency)) }}{% if r.carrier_note %} <span class="muted small">({{ r.carrier_note }})</span>{% endif %}</label>{% endfor %}
+      </fieldset>
+      {% else %}
+      <p class="muted">Enter your country and press <b>Update totals</b> to see shipping options. If none appear, we don't ship there yet.</p>
+      {% endif %}
+      {% endif %}
+      <div class="field"><label for="note">Order note (optional)</label><textarea id="note" name="note" rows="2" maxlength="500"></textarea></div>
+      <button class="btn ghost" name="place" value="0">Update totals</button>
+    </div>
+
+    <aside class="panel">
+      <h3>Order summary</h3>
+      {% if q %}
+      <ul class="lines compact">{% for l in q.lines %}<li><div>{{ l.product.title }}<div class="meta">{{ l.label }} × {{ l.quantity }}</div></div><div>Ð {{ l.line_koinu|doge }}</div></li>{% endfor %}</ul>
+      <table class="totals">
+        <tr><td>Products</td><td>Ð {{ q.subtotal_koinu|doge }}</td></tr>
+        {% if q.requires_shipping %}<tr><td>Shipping</td><td>{% if q.shipping_rate %}Ð {{ q.shipping_koinu|doge }}{% else %}<span class="muted">—</span>{% endif %}</td></tr>{% endif %}
+        {% for t in q.tax_lines %}<tr><td>{{ t.name }} ({{ t.rate_bp / 100 }}%)</td><td>Ð {{ t.koinu|doge }}</td></tr>{% endfor %}
+        {% if q.fee_koinu %}<tr><td>{{ q.fee_label }}</td><td>Ð {{ q.fee_koinu|doge }}</td></tr>{% endif %}
+        <tr class="grand"><td>Total</td><td>Ð {{ q.total_koinu|doge }}</td></tr>
+      </table>
+      {% if q.fx %}<p class="note">Rate used: 1 DOGE = {{ (q.fx.rate_micro / 1000000)|round(6) }} {{ q.fx.currency }} · {{ q.fx.source }} · {{ q.fx.fetched_at|when }}. Locked for {{ S.payment_window_minutes }} minutes once you place the order.</p>{% endif %}
+      <p class="note">The {{ S.ecosystem_fee_label|lower }} is kept separate from product prices. Your wallet adds the Dogecoin network fee, which goes to the network, not to the store. You'll get exact payment details on the next page.</p>
+      <button class="btn block" name="place" value="1" {% if not q.lines %}disabled{% endif %}>Place order and pay with Ð</button>
+      {% endif %}
+    </aside>
+  </form>
+</div>
+{% endblock %}
