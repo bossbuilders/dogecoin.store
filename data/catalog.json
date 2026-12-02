@@ -74,7 +74,7 @@
           "id": "dogexec-genesis",
           "title": "DOGExecutive — Genesis",
           "kind": "nft",
-          "description": "Governance share NFT for the Dogecoin.Store DAO. Pay here and keep your receipt; Boss Builders verifies it on-chain and issues the NFT through BossOS.",
+          "description": "The founding NFT of the Dogecoin.Store DAO. Release details are coming soon.",
           "price_doge": null,
           "image": "assets/dogexecutive.png",
           "nft_id": null,
@@ -82,5 +82,9 @@
         }
       ]
     }
-  ]
+  ],
+  "contact": {
+    "submit_url": "https://github.com/bossbuilders/dogecoin.store/issues/new",
+    "genesis_url": "https://bossbuilders.ca"
+  }
 }

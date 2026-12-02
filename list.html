@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>List my business — Dogecoin.Store</title>
+  <meta name="description" content="List your business on Dogecoin.Store for free and take Dogecoin straight to your own wallet.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#F7C948">
+  <link rel="icon" href="assets/sticker.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="wrap">
+      <a class="logo" href="./"><img src="assets/sticker.svg" alt="">Dogecoin.Store</a>
+      <nav aria-label="Main"><a href="./#find">Find a business</a></nav>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="wrap">
+      <h1>List my business</h1>
+      <p>Listing is free. Customers pay your Dogecoin wallet directly, and Dogecoin.Store never touches the money. It takes about five minutes.</p>
+
+      <section class="form-step" aria-labelledby="s1">
+        <h2 id="s1">1. Tell us what you sell</h2>
+        <div class="grid2">
+          <div class="wide"><label for="m-name">Business name</label><input id="m-name" maxlength="80" autocomplete="organization"></div>
+          <div><label for="m-cat">Category <span class="hint">e.g. Food, Taxi, Services</span></label><input id="m-cat" maxlength="40"></div>
+          <div><label for="m-url">Website <span class="hint">optional</span></label><input id="m-url" type="url" maxlength="200" placeholder="https://"></div>
+          <div class="wide"><label for="m-desc">What customers should know</label><input id="m-desc" maxlength="200"></div>
+          <div><label for="m-item">Something you sell</label><input id="m-item" maxlength="80"></div>
+          <div><label for="m-price">Price in DOGE <span class="hint">optional</span></label><input id="m-price" type="number" min="0" step="0.01" inputmode="decimal"></div>
+          <div class="wide"><label class="check"><input id="m-tip" type="checkbox" checked> Let customers send tips</label></div>
+        </div>
+      </section>
+
+      <section class="form-step" aria-labelledby="s2">
+        <h2 id="s2">2. Prove the wallet is yours</h2>
+        <p class="quiet">Paste the Dogecoin address you want to be paid at. Then sign one message with that wallet, so nobody (including us) can ever swap in a different address.</p>
+        <label for="m-ctrl">Your Dogecoin address <span class="hint">starts with D</span></label>
+        <input id="m-ctrl" maxlength="40" spellcheck="false" autocomplete="off" autocapitalize="off">
+        <details class="tech">
+          <summary>Get paid at a different address, like a DAO or multisig treasury</summary>
+          <label for="m-addr">Payment address <span class="hint">D…, 9… or A…</span></label>
+          <input id="m-addr" maxlength="40" spellcheck="false" autocomplete="off" autocapitalize="off">
+        </details>
+        <p id="m-msg" class="msg" role="status"></p>
+        <button id="m-gen" class="btn" type="button">Create the message to sign</button>
+
+        <div id="m-sign" class="hidden">
+          <p class="small sign-help">In your Dogecoin wallet, open <b>Sign message</b>, choose the address above, and paste this whole message, both lines included. OG Wallet and Dogecoin Core both have this.</p>
+          <pre id="m-tosign" class="to-sign"></pre>
+          <button id="m-copy" class="mini" type="button">Copy message</button>
+          <label for="m-sig">Signature from your wallet</label>
+          <input id="m-sig" spellcheck="false" autocomplete="off" autocapitalize="off">
+          <div class="actions"><button id="m-verify" class="btn" type="button">Check signature</button></div>
+        </div>
+      </section>
+
+      <section class="form-step hidden" id="m-done" aria-labelledby="s3">
+        <h2 id="s3">3. Send it to us</h2>
+        <p>Your wallet is verified. Send the listing and we'll publish it, usually within a day.</p>
+        <div class="actions">
+          <a id="m-submit" class="btn" href="#" target="_blank" rel="noopener">Send my listing</a>
+          <button id="m-copyout" class="btn line" type="button">Copy listing</button>
+          <a class="btn line" href="assets/sticker.svg" download="dogecoin-accepted-sticker.svg">Download the sticker</a>
+        </div>
+        <p class="small quiet">Sending opens a pre-filled form on GitHub. If you'd rather not use GitHub, copy the listing and send it to Boss Builders.</p>
+        <details class="tech"><summary>View the listing</summary><pre id="m-out" class="to-sign"></pre></details>
+      </section>
+    </div>
+  </main>
+
+  <footer class="foot"><div class="wrap"><p>Dogecoin.Store is part of <a href="https://bossbuilders.ca">BossOS by Boss Builders</a>.</p></div></footer>
+  <script type="module" src="assets/list.js"></script>
+</body>
+</html>
