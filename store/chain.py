@@ -1,0 +1,131 @@
+"""Blockchain read adapters for payment verification.
+
+Each adapter answers one question: which outputs has this address received?
+Configure with STORE_CHAIN_ADAPTERS ("blockcypher", "rpc", or "blockcypher,rpc").
+With two adapters, an output only counts when both report it with the same
+value, and the lower confirmation count wins.
+"""
+import datetime as dt
+import json
+from dataclasses import dataclass
+from decimal import Decimal
+
+import requests
+from flask import current_app
+
+from .money import KOINU
+
+
+@dataclass(frozen=True)
+class Output:
+    txid: str
+    vout: int
+    value_koinu: int
+    confirmations: int
+    seen_at: int          # unix seconds the tx was first seen/confirmed (best effort)
+
+
+class ChainError(Exception):
+    pass
+
+
+def _iso(ts):
+    if not ts:
+        return 0
+    try:
+        return int(dt.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp())
+    except ValueError:
+        return 0
+
+
+class BlockCypher:
+    name = "blockcypher"
+    URL = "https://api.blockcypher.com/v1/doge/main/addrs/{addr}"
+
+    def received(self, address):
+        params = {"limit": 200}
+        tok = current_app.config.get("BLOCKCYPHER_TOKEN")
+        if tok:
+            params["token"] = tok
+        try:
+            r = requests.get(self.URL.format(addr=address), params=params, timeout=current_app.config["CHAIN_TIMEOUT"])
+        except requests.RequestException as e:
+            raise ChainError(f"blockcypher unreachable: {e.__class__.__name__}")
+        if r.status_code != 200:
+            raise ChainError(f"blockcypher HTTP {r.status_code}")
+        d = r.json()
+        out = []
+        for t in (d.get("unconfirmed_txrefs") or []) + (d.get("txrefs") or []):
+            if t.get("tx_input_n") != -1:
+                continue  # spends from this address, not receipts
+            out.append(Output(t["tx_hash"], int(t["tx_output_n"]), int(t["value"]), int(t.get("confirmations") or 0),
+                              _iso(t.get("received") or t.get("confirmed"))))
+        return out
+
+
+class DogecoinRPC:
+    """Own Dogecoin Core node. The receiving address must be imported watch-only:
+    `dogecoin-cli importaddress <address> "dogecoin.store" false` (then rescan once)."""
+    name = "rpc"
+
+    def _call(self, method, params):
+        c = current_app.config
+        if not c.get("DOGE_RPC_URL"):
+            raise ChainError("rpc not configured")
+        try:
+            r = requests.post(c["DOGE_RPC_URL"], auth=(c.get("DOGE_RPC_USER") or "", c.get("DOGE_RPC_PASSWORD") or ""),
+                              json={"jsonrpc": "1.0", "id": "store", "method": method, "params": params},
+                              timeout=c["CHAIN_TIMEOUT"])
+        except requests.RequestException as e:
+            raise ChainError(f"rpc unreachable: {e.__class__.__name__}")
+        d = json.loads(r.text, parse_float=Decimal)
+        if d.get("error"):
+            raise ChainError(f"rpc error: {d['error'].get('message')}")
+        return d["result"]
+
+    def received(self, address):
+        out = []
+        for t in self._call("listtransactions", ["*", 1000, 0, True]):
+            if t.get("category") != "receive" or t.get("address") != address:
+                continue
+            out.append(Output(t["txid"], int(t["vout"]), int(Decimal(t["amount"]) * KOINU),
+                              int(t.get("confirmations") or 0), int(t.get("timereceived") or t.get("time") or 0)))
+        return out
+
+
+class FakeChain:
+    """Test adapter: outputs come from app.config['FAKE_CHAIN'][address]."""
+    name = "fake"
+
+    def received(self, address):
+        if current_app.config.get("FAKE_CHAIN_DOWN"):
+            raise ChainError("fake chain down")
+        return [Output(**o) for o in current_app.config.setdefault("FAKE_CHAIN", {}).get(address, [])]
+
+
+ADAPTERS = {"blockcypher": BlockCypher, "rpc": DogecoinRPC, "fake": FakeChain}
+
+
+def received(address):
+    """Returns (outputs, sources). Raises ChainError only if every adapter failed."""
+    names = [n.strip() for n in current_app.config["CHAIN_ADAPTERS"].split(",") if n.strip()]
+    results, errors = {}, []
+    for n in names:
+        try:
+            results[n] = {(o.txid, o.vout): o for o in ADAPTERS[n]().received(address)}
+        except ChainError as e:
+            errors.append(str(e))
+    if not results:
+        raise ChainError("; ".join(errors) or "no chain adapter configured")
+    if len(results) == 1:
+        (src, outs), = results.items()
+        return list(outs.values()), [src]
+    # Cross-check: keep outputs every responding adapter agrees on.
+    sets = list(results.values())
+    agreed = []
+    for key, o in sets[0].items():
+        others = [s.get(key) for s in sets[1:]]
+        if all(x is not None and x.value_koinu == o.value_koinu for x in others):
+            agreed.append(Output(o.txid, o.vout, o.value_koinu, min([o.confirmations] + [x.confirmations for x in others]),
+                                 min([o.seen_at] + [x.seen_at for x in others if x.seen_at]) or o.seen_at))
+    return agreed, list(results)

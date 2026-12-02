@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Sign with your wallet — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap narrow">
+  <h1>Sign this message</h1>
+  <p class="muted">In OG Wallet or your Dogecoin wallet, open <b>Sign message</b>, choose <code>{{ address }}</code>, and paste this whole message, both lines included. It expires in 10 minutes and works once.</p>
+  {% if error %}<div class="errors" role="alert"><p>{{ error }}</p></div>{% endif %}
+  <pre class="msg" id="msg">{{ message }}</pre>
+  <form method="post" action="{{ url_for('account.wallet_verify') }}">{{ m.csrf() }}
+    <input type="hidden" name="nonce" value="{{ nonce }}"><input type="hidden" name="next" value="{{ next }}">
+    <div class="field"><label for="sig">Signature from your wallet</label><textarea id="sig" name="signature" rows="3" spellcheck="false" required></textarea></div>
+    <button class="btn block">{{ 'Sign in' if purpose == 'login' else 'Link wallet' }}</button>
+  </form>
+  <p class="note">This message only proves you control the address. It can't move funds. Never paste your private key or recovery phrase anywhere.</p>
+</div>
+{% endblock %}

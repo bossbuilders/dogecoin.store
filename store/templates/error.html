@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap err-page"><div class="code">{{ code }}</div><h1>{{ title }}</h1><p class="muted">{{ description }}</p><a class="btn" href="{{ url_for('shop.home') }}">Back to the store</a></div>
+{% endblock %}

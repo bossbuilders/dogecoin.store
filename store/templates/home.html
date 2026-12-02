@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block main %}
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <h1>Shop. Create.<br><em>Pay with Ð.</em></h1>
+      <p>Premium apparel and everyday goods from the BossOS ecosystem, paid wallet to wallet in Dogecoin. No card, no middleman, nothing held on your behalf.</p>
+      <div class="actions">
+        <a class="btn" href="{{ url_for('shop.shop') }}">Shop the collection</a>
+        <a class="btn ghost" href="{{ url_for('shop.info', page='design-your-own') }}">Design your own</a>
+      </div>
+    </div>
+    <div class="hero-art">
+      <img src="{{ url_for('static', filename='img/products/hoodie.svg') }}" alt="Black BossOS hoodie with a gold Ð" width="720" height="720">
+      <div class="tag"><b>Ð</b>Paid on the Dogecoin blockchain</div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="head"><div><h2>Featured</h2></div><a class="btn ghost sm" href="{{ url_for('shop.featured') }}">See all featured</a></div>
+    {{ m.grid(featured, "Featured products will appear here.") }}
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="head"><div><h2>Shop by category</h2></div></div>
+    <div class="tiles">
+      {% for c in nav_categories %}<a class="tile" href="{{ url_for('shop.category', slug=c.slug) }}"><b>{{ c.name }}</b><span>{{ c.n }}</span></a>{% endfor %}
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="head"><div><h2>New arrivals</h2></div><a class="btn ghost sm" href="{{ url_for('shop.new_arrivals') }}">See everything new</a></div>
+    {{ m.grid(new) }}
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="head"><div><h2>Paying with Dogecoin is simple</h2><p>No account needed, and you don't need to own DOGE before you browse.</p></div>
+      <a class="btn ghost sm" href="{{ url_for('shop.info', page='dogecoin-payments') }}">How it works</a></div>
+    <ol class="band">
+      <li><b>Check out</b>Add to your bag and enter where to ship. You'll see every cost on its own line before you pay.</li>
+      <li><b>Scan and send</b>Pay the exact amount from OG Wallet or any Dogecoin wallet. The QR code fills it in for you.</li>
+      <li><b>Confirmed on chain</b>We watch the Dogecoin blockchain and confirm your order as soon as the payment settles.</li>
+    </ol>
+  </div>
+</section>
+
+{% if collections %}
+<section class="section">
+  <div class="wrap">
+    <div class="head"><div><h2>Collections</h2></div></div>
+    <div class="tiles">{% for c in collections %}<a class="tile" href="{{ url_for('shop.collection', slug=c.slug) }}"><b>{{ c.name }}</b><span>{{ c.description }}</span></a>{% endfor %}</div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{% block atitle %}Admin{% endblock %} — {{ S.store_name }} admin{% endblock %}
+{% block footer %}{% endblock %}
+{% block main %}
+{% set ep = request.endpoint %}
+<div class="admin">
+  <nav aria-label="Admin">
+    <a href="{{ url_for('admin.dashboard') }}" {% if ep == 'admin.dashboard' %}aria-current="page"{% endif %}>Overview</a>
+    <h4>Sell</h4>
+    <a href="{{ url_for('admin.orders_list') }}" {% if ep.startswith('admin.order') %}aria-current="page"{% endif %}>Orders</a>
+    <a href="{{ url_for('admin.products') }}" {% if ep.startswith('admin.product') %}aria-current="page"{% endif %}>Products</a>
+    <a href="{{ url_for('admin.categories') }}" {% if ep == 'admin.categories' %}aria-current="page"{% endif %}>Categories</a>
+    <a href="{{ url_for('admin.collections') }}" {% if ep == 'admin.collections' %}aria-current="page"{% endif %}>Collections</a>
+    {% if me.role == 'admin' %}
+    <h4>Money and delivery</h4>
+    <a href="{{ url_for('admin.settings_page') }}" {% if ep == 'admin.settings_page' %}aria-current="page"{% endif %}>Payments and settings</a>
+    <a href="{{ url_for('admin.rates') }}" {% if ep == 'admin.rates' %}aria-current="page"{% endif %}>Exchange rates</a>
+    <a href="{{ url_for('admin.shipping') }}" {% if ep == 'admin.shipping' %}aria-current="page"{% endif %}>Shipping</a>
+    <a href="{{ url_for('admin.taxes') }}" {% if ep == 'admin.taxes' %}aria-current="page"{% endif %}>Taxes</a>
+    <h4>People</h4>
+    <a href="{{ url_for('admin.sellers') }}" {% if ep == 'admin.sellers' %}aria-current="page"{% endif %}>Sellers</a>
+    <a href="{{ url_for('admin.users') }}" {% if ep == 'admin.users' %}aria-current="page"{% endif %}>Users and roles</a>
+    <a href="{{ url_for('admin.audit_log') }}" {% if ep == 'admin.audit_log' %}aria-current="page"{% endif %}>Audit log</a>
+    {% endif %}
+    <h4>Store</h4>
+    <a href="{{ url_for('shop.home') }}">View storefront</a>
+  </nav>
+  <main>{% block admin %}{% endblock %}</main>
+</div>
+{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "admin/base.html" %}{% block atitle %}Products{% endblock %}
+{% block admin %}
+<h1>Products</h1>
+<form class="toolbar" method="get">
+  <input name="q" value="{{ q }}" placeholder="Search products" aria-label="Search products">
+  <select name="status" aria-label="Status"><option value="">All statuses</option>{% for s in ('active','draft','archived') %}<option {% if status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+  <button class="btn ghost sm">Filter</button>
+  <a class="btn sm" href="{{ url_for('admin.product_edit') }}">Add product</a>
+</form>
+<div class="scroll"><table class="tbl"><tr><th>Product</th><th>Category</th><th>Status</th><th class="num">Price</th></tr>
+{% for p in rows %}{% set main, approx = price(p) %}<tr><td><a href="{{ url_for('admin.product_edit', pid=p.id) }}">{{ p.title }}</a>{% if p.subtitle %}<div class="help">{{ p.subtitle }}</div>{% endif %}{% if p.is_sample %}<div class="help">sample data</div>{% endif %}</td>
+<td>{{ p.category_name or '—' }}</td><td>{{ p.status }}{% if p.is_featured %} · featured{% endif %}</td><td class="num">{{ main }}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">No products.</td></tr>{% endfor %}</table></div>
+{% endblock %}

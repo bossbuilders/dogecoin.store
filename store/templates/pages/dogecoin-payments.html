@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block title %}{{ title }} — {{ S.store_name }}{% endblock %}
+{% block main %}<div class="wrap"><article class="prose">
+<h1>Paying with Dogecoin</h1>
+<p>Every order is paid in Dogecoin (Ð), wallet to wallet. Here's exactly what happens.</p>
+<h2>1. Place your order</h2>
+<p>Checkout shows every cost on its own line: products, shipping, tax if it applies, and the {{ S.ecosystem_fee_label|lower }} ({% if S.ecosystem_fee_koinu %}currently Ð {{ S.ecosystem_fee_koinu|doge }} per order{% else %}currently none{% endif %}). If a product is priced in Canadian or US dollars, we convert it at a current rate and show you the rate, its source and when it was taken.</p>
+<h2>2. Send the exact amount</h2>
+<p>You'll get a QR code, an address and an exact amount. The amount includes a tiny matching code, under 0.001 DOGE, so we can tell your payment apart from everyone else's. Send it from OG Wallet or any Dogecoin wallet in a single transaction.</p>
+<p>Your wallet adds the Dogecoin network fee. That fee goes to the network, not to us.</p>
+<p>You have {{ S.payment_window_minutes }} minutes to pay. Prices and stock are held until then.</p>
+<h2>3. Confirmation</h2>
+<p>We watch the public blockchain. Once your payment has {{ S.required_confirmations }} confirmations (Dogecoin targets about one block a minute), your order is marked paid. Payments that arrive late or with the wrong amount aren't lost: they're flagged for a person to review.</p>
+<h2>Refunds</h2>
+<p>Approved refunds are sent from the store's wallet to a Dogecoin address you give us, for the DOGE amount on your order. Blockchain payments can't be reversed by anyone else, so always double-check the address before you send.</p>
+<h2>Safety</h2>
+<p>We will never ask for your private key, recovery phrase or WIF. Anyone who does is not us.</p>
+</article></div>{% endblock %}

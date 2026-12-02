@@ -1,0 +1,16 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Payments and settings{% endblock %}
+{% block admin %}
+<h1>Payments and settings</h1>
+<form method="post" class="panel">{{ m.csrf() }}
+{% for k, d in defs.items() %}{% set t, default, label, help = d %}
+  <div class="field">
+  {% if t == 'bool' %}<label class="check"><input type="checkbox" name="{{ k }}" value="1" {% if values[k] %}checked{% endif %}> {{ label }}</label>
+  {% elif k == 'ecosystem_fee_koinu' %}<label for="{{ k }}">Ecosystem fee per order (DOGE)</label><input id="{{ k }}" name="{{ k }}" value="{{ (values[k]|doge).replace(',','') }}" inputmode="decimal">
+  {% else %}<label for="{{ k }}">{{ label }}</label><input id="{{ k }}" name="{{ k }}" value="{{ values[k] }}" {% if t == 'int' %}inputmode="numeric"{% endif %} {% if k == 'receiving_address' %}spellcheck="false" autocomplete="off"{% endif %}>{% endif %}
+  {% if help %}<p class="help">{{ help }}</p>{% endif %}
+  </div>
+{% endfor %}
+  <button class="btn">Save settings</button>
+  <p class="help">Every change is recorded in the audit log with the old and new value.</p>
+</form>
+{% endblock %}

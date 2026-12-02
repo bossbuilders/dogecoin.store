@@ -1,0 +1,9 @@
+[Unit]
+Description=Dogecoin.Store backup
+
+[Service]
+Type=oneshot
+User=dogestore
+WorkingDirectory=/opt/dogecoin-store
+EnvironmentFile=/etc/dogecoin-store/store.env
+ExecStart=/opt/dogecoin-store/.venv/bin/flask --app store.app backup

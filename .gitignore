@@ -1,2 +1,9 @@
 __pycache__/
 *.pyc
+# Dogecoin.Store app runtime data (database, uploads, backups) — never commit
+instance/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+store.env
+.env

@@ -1,0 +1,10 @@
+{% extends "admin/base.html" %}{% block atitle %}Orders{% endblock %}
+{% block admin %}
+<h1>Orders</h1>
+<form class="toolbar" method="get"><input name="q" value="{{ q }}" placeholder="Order number or email" aria-label="Search orders">
+  <select name="status" aria-label="Status"><option value="">All statuses</option>{% for k, v in labels.items() %}<option value="{{ k }}" {% if st == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+  <button class="btn ghost sm">Filter</button></form>
+<div class="scroll"><table class="tbl"><tr><th>Order</th><th>Email</th><th>Status</th><th>Placed</th><th class="num">Total</th></tr>
+{% for o in rows %}<tr><td><a href="{{ url_for('admin.order_detail', number=o.number) }}">{{ o.number }}</a></td><td>{{ o.email }}</td><td>{{ o.status|status_label }}</td><td>{{ o.created_at|when }}</td><td class="num">Ð {{ o.total_koinu|doge }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No orders match.</td></tr>{% endfor %}</table></div>
+{% endblock %}

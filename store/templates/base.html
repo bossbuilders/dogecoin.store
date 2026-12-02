@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ S.store_name }} — {{ S.tagline }}{% endblock %}</title>
+  <meta name="description" content="{% block description %}Premium merchandise and custom products, paid wallet-to-wallet in Dogecoin. Part of the BossOS ecosystem.{% endblock %}">
+  <meta name="theme-color" content="#0b0b0b">
+  {% if env != 'production' %}<meta name="robots" content="noindex">{% endif %}
+  <link rel="icon" href="{{ url_for('static', filename='img/mark.svg') }}" type="image/svg+xml">
+  <link rel="preload" href="{{ url_for('static', filename='fonts/cardo-regular.woff') }}" as="font" type="font/woff" crossorigin>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/store.css') }}">
+</head>
+<body>
+  <a class="sr" href="#main">Skip to content</a>
+  {% if S.announcement %}<div class="announce">{{ S.announcement }}</div>{% endif %}
+  <header class="top">
+    <div class="wrap">
+      <a class="logo" href="{{ url_for('shop.home') }}" aria-label="{{ S.store_name }} home"><span class="d" aria-hidden="true">Ð</span><span>Dogecoin<span class="tld">.Store</span></span></a>
+      <form class="search" action="{{ url_for('shop.shop') }}" role="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <label class="sr" for="site-q">Search products</label>
+        <input id="site-q" name="q" type="search" placeholder="Search tees, hoodies, mugs…" value="{{ request.args.get('q','') if request.endpoint == 'shop.shop' else '' }}">
+      </form>
+      <div class="tools">
+        {% if not me %}
+        <a class="tool wallet" href="{{ url_for('account.login') }}#wallet" title="Sign in with OG Wallet or any Dogecoin wallet">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h2"/><path d="M3 9h15a3 3 0 0 1 3 3"/></svg><span class="lbl">OG Wallet</span></a>
+        {% elif me.wallet_address %}
+        <a class="tool wallet" href="{{ url_for('account.home') }}" title="Wallet {{ me.wallet_address }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h2"/></svg><span class="lbl">{{ me.wallet_address[:5] }}…{{ me.wallet_address[-4:] }}</span></a>
+        {% endif %}
+        <a class="tool" href="{{ url_for('account.home') if me else url_for('account.login') }}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span class="lbl">{{ 'Account' if me else 'Sign in' }}</span></a>
+        {% if me and me.role in ('staff','admin') %}<a class="tool" href="{{ url_for('admin.dashboard') }}"><span class="lbl">Admin</span><span class="sr">Admin</span></a>{% endif %}
+        <a class="tool" href="{{ url_for('checkout.bag') }}" aria-label="Bag, {{ cart_count }} items">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 8h14l-1 12H6z"/><path d="M9 8a3 3 0 0 1 6 0"/></svg><span class="lbl">Bag</span>{% if cart_count %}<span class="count">{{ cart_count }}</span>{% endif %}</a>
+      </div>
+    </div>
+    <nav class="cats" aria-label="Categories">
+      <div class="wrap">
+        <a href="{{ url_for('shop.new_arrivals') }}">New arrivals</a>
+        <a href="{{ url_for('shop.shop') }}">Shop all</a>
+        {% for c in nav_categories if c.n %}<a href="{{ url_for('shop.category', slug=c.slug) }}" {% if request.view_args and request.view_args.get('slug') == c.slug %}aria-current="page"{% endif %}>{{ c.name }}</a>{% endfor %}
+        <a href="{{ url_for('shop.collections') }}">Collections</a>
+        <a class="accent" href="{{ url_for('shop.info', page='design-your-own') }}">Design your own</a>
+        <a href="https://bossbuilders.ca" rel="noopener">BossOS</a>
+      </div>
+    </nav>
+  </header>
+
+  {% with msgs = get_flashed_messages(with_categories=true) %}{% if msgs %}
+  <div class="wrap flashes" role="status">{% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}</div>
+  {% endif %}{% endwith %}
+
+  <main id="main">{% block main %}{% endblock %}</main>
+
+  {% block footer %}
+  <footer class="foot">
+    <div class="wrap">
+      <div class="cols">
+        <div>
+          <a class="logo" href="{{ url_for('shop.home') }}"><span class="d" aria-hidden="true">Ð</span><span>Dogecoin<span class="tld">.Store</span></span></a>
+          <p class="small muted">{{ S.tagline }} Making Dogecoin useful in everyday commerce. Payments go wallet to wallet; we never hold customer funds.</p>
+        </div>
+        <div><h4>Shop</h4><ul>
+          <li><a href="{{ url_for('shop.new_arrivals') }}">New arrivals</a></li>
+          <li><a href="{{ url_for('shop.featured') }}">Featured</a></li>
+          <li><a href="{{ url_for('shop.collections') }}">Collections</a></li>
+          <li><a href="{{ url_for('shop.sellers') }}">Brands and sellers</a></li>
+          <li><a href="{{ url_for('shop.info', page='design-your-own') }}">Design your own</a></li>
+        </ul></div>
+        <div><h4>Help</h4><ul>
+          <li><a href="{{ url_for('shop.info', page='dogecoin-payments') }}">Paying with Dogecoin</a></li>
+          <li><a href="{{ url_for('shop.info', page='shipping-returns') }}">Shipping and returns</a></li>
+          <li><a href="{{ url_for('checkout.track') }}">Track an order</a></li>
+          <li><a href="{{ url_for('shop.info', page='support') }}">Support</a></li>
+        </ul></div>
+        <div><h4>Dogecoin.Store</h4><ul>
+          <li><a href="{{ url_for('shop.info', page='about') }}">About</a></li>
+          <li><a href="https://bossbuilders.ca" rel="noopener">BossOS</a></li>
+          <li><a href="{{ url_for('account.home') if me else url_for('account.login') }}">Your account</a></li>
+        </ul></div>
+      </div>
+      <p class="legal">Operated by Bâtisseurs Entrepreneurs Inc., a software and technology services company. Dogecoin.Store does not custody customer funds.</p>
+    </div>
+  </footer>
+  {% endblock %}
+  {% block scripts %}{% endblock %}
+</body>
+</html>

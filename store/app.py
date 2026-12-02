@@ -1,0 +1,189 @@
+"""Dogecoin.Store application factory.
+
+Run locally:  STORE_ENV=development flask --app store.app init-db && flask --app store.app seed-dev && flask --app store.app run -p 5080
+Production:   gunicorn -w 3 -b 127.0.0.1:5080 'store.app:create_app()'   (see deploy/)
+"""
+import datetime as dt
+import os
+import shutil
+import sqlite3
+import time
+from pathlib import Path
+
+import click
+from flask import Flask, render_template, request, send_from_directory, session, url_for
+from werkzeug.middleware.proxy_fix import ProxyFix
+
+from . import catalog, fx, money, orders, settings
+from .config import get_config
+from .db import close_db, migrate, now
+from .security import check_csrf, csrf_token, current_user, security_headers
+
+
+def create_app(env=None, overrides=None):
+    app = Flask(__name__, instance_relative_config=False)
+    cfg = get_config(env)
+    app.config.from_object(cfg)
+    if overrides:
+        app.config.update(overrides)
+    cfg.finalize(app)
+    if not app.config.get("SECRET_KEY"):
+        raise RuntimeError("STORE_SECRET_KEY must be set for staging/production.")
+    if os.environ.get("STORE_BEHIND_PROXY", "1") == "1":
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+    migrate(app.config["DATABASE"])
+    app.teardown_appcontext(close_db)
+
+    @app.before_request
+    def _csrf():
+        check_csrf()
+
+    app.after_request(security_headers)
+
+    _register_filters(app)
+    _register_context(app)
+    _register_errors(app)
+    _register_cli(app)
+
+    from .views import account, admin, api, shop, checkout
+    app.register_blueprint(shop.bp)
+    app.register_blueprint(checkout.bp)
+    app.register_blueprint(account.bp)
+    app.register_blueprint(admin.bp)
+    app.register_blueprint(api.bp)
+
+    @app.get("/media/<path:name>")
+    def media(name):
+        resp = send_from_directory(app.config["UPLOAD_DIR"], name, max_age=86400 * 30)
+        resp.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self'"
+        return resp
+
+    @app.get("/healthz")
+    def healthz():
+        return {"ok": True, "service": "dogecoin.store", "env": app.config["ENV"], "time": now()}
+
+    return app
+
+
+def _register_filters(app):
+    app.jinja_env.filters["doge"] = lambda k, places=None: money.doge_str(k or 0, places)
+    app.jinja_env.filters["doge_exact"] = lambda k: money.doge_exact(k or 0)
+    app.jinja_env.filters["fiat"] = lambda c, cur="CAD": money.fiat_str(c or 0, cur)
+    app.jinja_env.filters["status_label"] = lambda s: orders.LABELS.get(s, s)
+    app.jinja_env.filters["when"] = lambda t: dt.datetime.fromtimestamp(int(t or 0), dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+    def img(path):
+        if not path:
+            return url_for("static", filename="img/placeholder.svg")
+        kind, _, rest = path.partition(":")
+        return url_for("static", filename=rest) if kind == "static" else url_for("media", name=rest)
+    app.jinja_env.filters["img"] = img
+
+    def price(p, variant=None):
+        """Display a product price in its own currency, plus approx. secondary currency."""
+        minor = variant["price_minor_override"] if variant and variant["price_minor_override"] is not None else p["price_minor"]
+        cur = p["price_currency"]
+        if cur == "DOGE":
+            main = "Ð " + money.doge_str(minor)
+            disp = settings.get("display_currency")
+            r = fx.latest(disp) if disp else None
+            approx = f"≈ {money.fiat_str(money.koinu_to_fiat_cents(minor, r['rate_micro']), disp)}" if (r and minor) else ""
+            return main, approx
+        main = money.fiat_str(minor, cur)
+        r = fx.latest(cur)
+        approx = f"≈ Ð {money.doge_str(money.fiat_to_koinu(minor, r['rate_micro']), 2)}" if r else ""
+        return main, approx
+    app.jinja_env.globals["price"] = price
+
+
+def _register_context(app):
+    @app.context_processor
+    def ctx():
+        cart = session.get("cart") or []
+        return {
+            "csrf_token": csrf_token,
+            "me": current_user(),
+            "cart_count": sum(int(i.get("quantity", 0)) for i in cart),
+            "S": settings.all_settings(),
+            "nav_categories": catalog.categories(),
+            "env": app.config["ENV"],
+        }
+
+
+def _register_errors(app):
+    for code, title in ((400, "That request didn't work"), (403, "You don't have access to this page"),
+                        (404, "We couldn't find that page"), (413, "That file is too large"),
+                        (429, "Slow down a little"), (500, "Something went wrong on our side")):
+        def handler(e, code=code, title=title):
+            desc = getattr(e, "description", "") if code != 500 else "The team has been notified in the server log. Try again in a moment."
+            if code == 404:
+                desc = "The link may be old, or the item is no longer available."
+            return render_template("error.html", code=code, title=title, description=desc), code
+        app.register_error_handler(code, handler)
+
+
+def _register_cli(app):
+    @app.cli.command("init-db")
+    def init_db():
+        """Apply migrations (safe to re-run)."""
+        click.echo(f"Database: {app.config['DATABASE']} — migrations applied: {migrate(app.config['DATABASE']) or 'none'}")
+
+    @app.cli.command("create-admin")
+    @click.argument("email")
+    def create_admin(email):
+        """Create or promote an admin. Prompts for a password (never pass it as an argument)."""
+        from .db import execute, query
+        from .security import hash_password, password_problem
+        pw = click.prompt("Password", hide_input=True, confirmation_prompt=True)
+        if (p := password_problem(pw)):
+            raise click.ClickException(p)
+        row = query("SELECT id FROM users WHERE email=?", (email,), one=True)
+        if row:
+            execute("UPDATE users SET role='admin', password_hash=? WHERE id=?", (hash_password(pw), row["id"]))
+        else:
+            execute("INSERT INTO users(email, password_hash, role, created_at) VALUES (?,?, 'admin', ?)",
+                    (email.lower(), hash_password(pw), now()))
+        click.echo(f"Admin ready: {email}")
+
+    @app.cli.command("seed-dev")
+    def seed_dev():
+        """Load development sample data (refuses to run in production)."""
+        if app.config["ENV"] == "production":
+            raise click.ClickException("seed-dev never runs in production.")
+        from .seed import seed
+        click.echo(seed())
+
+    @app.cli.command("check-payments")
+    def check_payments():
+        """Reconcile open payment requests with the blockchain. Run every minute from a timer."""
+        from .payments import reconcile_open
+        done, failed = reconcile_open()
+        click.echo(f"checked={done} chain_errors={failed}")
+
+    @app.cli.command("fetch-rates")
+    def fetch_rates():
+        """Fetch DOGE/CAD and DOGE/USD from CoinGecko (only if you've chosen that source)."""
+        click.echo(fx.fetch_coingecko())
+
+    @app.cli.command("backup")
+    @click.option("--dest", default=None, help="Backup directory (default: DATA_DIR/backups)")
+    def backup(dest):
+        """Consistent online SQLite backup + uploads copy. Keep the newest 30."""
+        data = Path(app.config["DATA_DIR"])
+        dest = Path(dest or data / "backups")
+        dest.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        target = dest / f"store-{stamp}.sqlite"
+        src = sqlite3.connect(app.config["DATABASE"])
+        dst = sqlite3.connect(target)
+        with dst:
+            src.backup(dst)
+        src.close(); dst.close()
+        up = dest / f"uploads-{stamp}"
+        shutil.copytree(app.config["UPLOAD_DIR"], up)
+        for old in sorted(dest.glob("store-*.sqlite"))[:-30]:
+            old.unlink()
+        for old in sorted(dest.glob("uploads-*"))[:-30]:
+            shutil.rmtree(old)
+        click.echo(f"Backup written: {target} and {up}")

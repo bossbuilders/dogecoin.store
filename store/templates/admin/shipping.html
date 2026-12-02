@@ -1,0 +1,22 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Shipping{% endblock %}
+{% block admin %}
+<h1>Shipping</h1>
+<p class="muted">Enter the rates your carriers or fulfillment partners actually charge. Checkout only offers destinations that have an active rate.</p>
+{% for z in zones %}
+<div class="panel section-h"><h3>{{ z.name }} <span class="help">{{ 'Rest of world' if z.countries == '*' else z.countries }}</span></h3>
+  <table class="tbl"><tr><th>Rate</th><th class="num">Price</th><th>Note</th><th>Active</th></tr>
+  {% for r in rates if r.zone_id == z.id %}<tr><td>{{ r.name }}</td><td class="num">{{ ('Ð ' ~ (r.price_minor|doge)) if r.currency == 'DOGE' else (r.price_minor|fiat(r.currency)) }}</td><td class="help">{{ r.carrier_note }}</td>
+    <td><form method="post" class="inline">{{ m.csrf() }}<input type="hidden" name="kind" value="toggle_rate"><input type="hidden" name="id" value="{{ r.id }}"><button class="link">{{ 'On' if r.is_active else 'Off' }}</button></form></td></tr>
+  {% else %}<tr><td colspan="4" class="muted">No rates yet.</td></tr>{% endfor %}</table>
+  <form method="post" class="toolbar section-h">{{ m.csrf() }}<input type="hidden" name="kind" value="rate"><input type="hidden" name="zone_id" value="{{ z.id }}">
+    <input name="name" placeholder="Rate name" required aria-label="Rate name"><input name="price" placeholder="Price" required aria-label="Price">
+    <select name="currency" aria-label="Currency"><option>DOGE</option><option>CAD</option><option>USD</option></select>
+    <input name="carrier_note" placeholder="Carrier / source" aria-label="Carrier note"><button class="btn ghost sm">Add rate</button></form>
+</div>
+{% endfor %}
+<h3 class="section-h">Add a zone</h3>
+<form method="post" class="panel">{{ m.csrf() }}<input type="hidden" name="kind" value="zone">
+  <div class="form-row"><div class="field"><label for="zn">Name</label><input id="zn" name="name" required></div>
+  <div class="field"><label for="zc">Country codes</label><input id="zc" name="countries" placeholder="CA or US,MX or * for rest of world"></div></div>
+  <button class="btn ghost">Add zone</button></form>
+{% endblock %}

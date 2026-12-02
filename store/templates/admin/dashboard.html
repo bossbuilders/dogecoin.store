@@ -1,0 +1,16 @@
+{% extends "admin/base.html" %}{% block atitle %}Overview{% endblock %}
+{% block admin %}
+<h1>Overview</h1>
+{% if checks %}<div class="todo"><b>Before customers can buy</b><ul>{% for msg, link in checks %}<li><a href="{{ link }}">{{ msg }}</a></li>{% endfor %}</ul></div>{% endif %}
+<div class="stats">
+  <a class="stat" href="{{ url_for('admin.orders_list', status='pending_payment') }}"><b>{{ stats.pending }}</b><span>Awaiting payment</span></a>
+  <a class="stat" href="{{ url_for('admin.orders_list', status='paid') }}"><b>{{ stats.to_ship }}</b><span>To prepare and ship</span></a>
+  <a class="stat" href="{{ url_for('admin.orders_list', status='needs_review') }}"><b>{{ stats.review }}</b><span>Need review or refund</span></a>
+  <a class="stat" href="{{ url_for('admin.products') }}"><b>{{ stats.products }}</b><span>Active products</span></a>
+  <div class="stat"><b>Ð {{ stats.paid_koinu|doge(0) }}</b><span>Paid orders, all time</span></div>
+</div>
+<h3>Recent orders</h3>
+<div class="scroll"><table class="tbl"><tr><th>Order</th><th>Email</th><th>Status</th><th>Placed</th><th class="num">Total</th></tr>
+{% for o in recent %}<tr><td><a href="{{ url_for('admin.order_detail', number=o.number) }}">{{ o.number }}</a></td><td>{{ o.email }}</td><td>{{ o.status|status_label }}</td><td>{{ o.created_at|when }}</td><td class="num">Ð {{ o.total_koinu|doge }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No orders yet.</td></tr>{% endfor %}</table></div>
+{% endblock %}

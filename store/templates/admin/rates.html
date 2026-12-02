@@ -1,0 +1,17 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Exchange rates{% endblock %}
+{% block admin %}
+<h1>Exchange rates</h1>
+<p class="muted">Used to convert CAD/USD prices to DOGE and to show approximate prices. Checkout refuses rates older than {{ S.fx_max_age_minutes or 'the configured' }} minutes rather than guessing.</p>
+<div class="stats">
+  <div class="stat"><b>{% if cad %}{{ (cad.rate_micro/1000000)|round(6) }}{% else %}—{% endif %}</b><span>CAD per DOGE{% if cad %} · {{ cad.source }}{% else %} · no current rate{% endif %}</span></div>
+  <div class="stat"><b>{% if usd %}{{ (usd.rate_micro/1000000)|round(6) }}{% else %}—{% endif %}</b><span>USD per DOGE{% if usd %} · {{ usd.source }}{% else %} · no current rate{% endif %}</span></div>
+</div>
+<form method="post" class="panel">{{ m.csrf() }}<input type="hidden" name="kind" value="manual">
+  <div class="form-row three"><div class="field"><label for="cur">Currency</label><select id="cur" name="currency"><option>CAD</option><option>USD</option></select></div>
+  <div class="field"><label for="rate">Price of 1 DOGE</label><input id="rate" name="rate" inputmode="decimal" required></div><div class="field"><label>&nbsp;</label><button class="btn ghost block">Save manual rate</button></div></div>
+  <p class="help">Record where the number came from in your own notes; the store logs who entered it and when.</p></form>
+<form method="post" class="toolbar section-h">{{ m.csrf() }}<input type="hidden" name="kind" value="fetch"><button class="btn ghost sm">Fetch from CoinGecko</button><span class="help">Only if you've chosen CoinGecko as a source and reviewed their terms.</span></form>
+<h3 class="section-h">History</h3>
+<table class="tbl"><tr><th>When</th><th>Currency</th><th class="num">Rate</th><th>Source</th></tr>
+{% for r in rows %}<tr><td>{{ r.fetched_at|when }}</td><td>{{ r.currency }}</td><td class="num">{{ (r.rate_micro/1000000)|round(6) }}</td><td>{{ r.source }}</td></tr>{% endfor %}</table>
+{% endblock %}

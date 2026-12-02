@@ -1,0 +1,15 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Sellers{% endblock %}
+{% block admin %}
+<h1>Sellers</h1>
+<p class="muted">Orders from a single approved seller with a receiving address are paid straight to that seller's wallet. Everything else is paid to the house address.</p>
+{% for s in rows %}
+<form method="post" class="panel section-h">{{ m.csrf() }}<input type="hidden" name="id" value="{{ s.id }}">
+  <div class="form-row three"><div class="field"><label>Name</label><input name="name" value="{{ s.name }}"></div>
+  <div class="field"><label>Status</label><select name="status">{% for st in ('pending','approved','suspended') %}<option {% if s.status == st %}selected{% endif %}>{{ st }}</option>{% endfor %}</select></div>
+  <div class="field"><label>{% if s.is_house %}House seller{% else %}Receiving address{% endif %}</label>{% if s.is_house %}<p class="help">Uses the house receiving address in settings.</p>{% else %}<input name="receiving_address" value="{{ s.receiving_address or '' }}" spellcheck="false">{% endif %}</div></div>
+  <div class="field"><label>Description</label><input name="description" value="{{ s.description }}"></div><button class="btn ghost sm">Save</button></form>
+{% endfor %}
+<h3 class="section-h">Add a seller</h3>
+<form method="post" class="panel">{{ m.csrf() }}<div class="form-row"><div class="field"><label for="sn">Name</label><input id="sn" name="name" required></div><div class="field"><label for="sa">Receiving address</label><input id="sa" name="receiving_address" spellcheck="false"></div></div>
+<div class="field"><label for="sd">Description</label><input id="sd" name="description"></div><input type="hidden" name="status" value="pending"><button class="btn ghost">Add seller</button></form>
+{% endblock %}

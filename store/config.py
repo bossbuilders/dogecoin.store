@@ -1,0 +1,104 @@
+"""Environment-based configuration.
+
+Secrets are read from the environment (or an untracked instance/store.env loaded by
+the process manager). Nothing secret is committed to the repository.
+"""
+import os
+from pathlib import Path
+
+
+def _bool(v, default=False):
+    if v is None:
+        return default
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+class Config:
+    ENV = "development"
+    TESTING = False
+    DEBUG = False
+
+    # Paths: never inside BossOS's /mnt/dogestoredata/dstore tree.
+    DATA_DIR = Path(os.environ.get("STORE_DATA_DIR", Path(__file__).resolve().parent.parent / "instance"))
+    DATABASE = None  # set in finalize()
+    UPLOAD_DIR = None
+
+    SECRET_KEY = os.environ.get("STORE_SECRET_KEY")
+    SESSION_COOKIE_NAME = "ds_session"
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    SESSION_COOKIE_SECURE = True
+    PERMANENT_SESSION_LIFETIME = 60 * 60 * 24 * 14
+    MAX_CONTENT_LENGTH = 12 * 1024 * 1024  # uploads
+
+    PUBLIC_BASE_URL = os.environ.get("STORE_PUBLIC_URL", "https://dogecoin.store")
+
+    # Blockchain adapters: "blockcypher", "rpc", or "blockcypher,rpc" (cross-check)
+    CHAIN_ADAPTERS = os.environ.get("STORE_CHAIN_ADAPTERS", "blockcypher")
+    DOGE_RPC_URL = os.environ.get("DOGE_RPC_URL")          # e.g. http://127.0.0.1:22555
+    DOGE_RPC_USER = os.environ.get("DOGE_RPC_USER")
+    DOGE_RPC_PASSWORD = os.environ.get("DOGE_RPC_PASSWORD")
+    BLOCKCYPHER_TOKEN = os.environ.get("BLOCKCYPHER_TOKEN")  # optional, raises rate limits
+    CHAIN_TIMEOUT = float(os.environ.get("STORE_CHAIN_TIMEOUT", "8"))
+
+    # Optional BossOS integration (off unless configured). Never required for store operation.
+    BOSSOS_URL = os.environ.get("BOSSOS_URL", "https://bossbuilders.ca")
+    BOSSOS_HEALTH_PATH = "/healthz"
+
+    RATE_LIMITS = {
+        "login": (10, 300),          # 10 per 5 min per IP
+        "register": (5, 3600),
+        "checkout": (20, 600),
+        "payment_check": (60, 300),
+        "wallet_challenge": (20, 600),
+        "upload": (30, 3600),
+    }
+
+    @classmethod
+    def finalize(cls, app):
+        data = Path(app.config["DATA_DIR"])
+        data.mkdir(parents=True, exist_ok=True)
+        app.config.setdefault("DATABASE", None)
+        if not app.config["DATABASE"]:
+            app.config["DATABASE"] = str(data / "store.sqlite")
+        if not app.config.get("UPLOAD_DIR"):
+            app.config["UPLOAD_DIR"] = str(data / "uploads")
+        Path(app.config["UPLOAD_DIR"]).mkdir(parents=True, exist_ok=True)
+
+
+class DevelopmentConfig(Config):
+    ENV = "development"
+    DEBUG = True
+    SESSION_COOKIE_SECURE = False
+    SECRET_KEY = os.environ.get("STORE_SECRET_KEY") or "dev-only-not-secret"
+    PUBLIC_BASE_URL = os.environ.get("STORE_PUBLIC_URL", "http://127.0.0.1:5080")
+
+
+class TestingConfig(DevelopmentConfig):
+    ENV = "testing"
+    TESTING = True
+    DEBUG = False
+    CHAIN_ADAPTERS = "fake"
+
+
+class StagingConfig(Config):
+    ENV = "staging"
+
+
+class ProductionConfig(Config):
+    ENV = "production"
+
+
+CONFIGS = {
+    "development": DevelopmentConfig,
+    "testing": TestingConfig,
+    "staging": StagingConfig,
+    "production": ProductionConfig,
+}
+
+
+def get_config(name=None):
+    name = (name or os.environ.get("STORE_ENV") or "development").lower()
+    if name not in CONFIGS:
+        raise RuntimeError(f"Unknown STORE_ENV {name!r}")
+    return CONFIGS[name]

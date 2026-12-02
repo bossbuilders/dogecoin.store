@@ -1,0 +1,11 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Users and roles{% endblock %}
+{% block admin %}
+<h1>Users and roles</h1>
+<p class="muted">Staff manage products and orders. Admins also manage money settings, sellers, users and the audit log. Merchants will manage their own products once the merchant dashboard ships.</p>
+<div class="scroll"><table class="tbl"><tr><th>User</th><th>Joined</th><th>Last sign-in</th><th>Role</th><th>Active</th><th></th></tr>
+{% for u in rows %}{% set f = 'u' ~ u.id %}<tr>
+  <td>{{ u.email or '' }}{% if u.wallet_address %}<div class="help">{{ u.wallet_address }}</div>{% endif %}</td><td>{{ u.created_at|when }}</td><td>{{ u.last_login_at|when if u.last_login_at else '—' }}</td>
+  <td><select form="{{ f }}" name="role" aria-label="Role">{% for r in roles %}<option {% if u.role == r %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></td>
+  <td><input form="{{ f }}" type="checkbox" name="is_active" value="1" {% if u.is_active %}checked{% endif %} aria-label="Active"></td><td><form id="{{ f }}" method="post">{{ m.csrf() }}<input type="hidden" name="id" value="{{ u.id }}"><button class="btn ghost sm">Save</button></form></td></tr>{% endfor %}
+</table></div>
+{% endblock %}

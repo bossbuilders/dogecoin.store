@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}{{ title }} — {{ S.store_name }}{% endblock %}
+{% block main %}<div class="wrap"><article class="prose">
+<h1>Support</h1>
+<p>Most answers are on your order page: status, payment, tracking and refunds. Find it from the link in your confirmation or with <a href="{{ url_for('checkout.track') }}">Track an order</a>.</p>
+{% if S.support_email %}<p>Still stuck? Email <a href="mailto:{{ S.support_email }}">{{ S.support_email }}</a> with your order number.</p>
+{% else %}<p>A support mailbox is being set up. Until then, contact Boss Builders through <a href="https://bossbuilders.ca" rel="noopener">bossbuilders.ca</a> with your order number.</p>{% endif %}
+<h2>Common questions</h2>
+<p><b>I sent the wrong amount.</b> Don't send again. Contact support with your order number and transaction ID. We'll match it by hand.</p>
+<p><b>My payment window closed.</b> If you sent the payment, it's still watched and flagged for review. If you didn't, place the order again.</p>
+<p><b>Someone asked for my recovery phrase.</b> That isn't us. We never ask for keys, phrases or WIFs.</p>
+</article></div>{% endblock %}

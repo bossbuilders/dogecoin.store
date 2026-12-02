@@ -1,0 +1,17 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}{{ title }}{% endblock %}
+{% block admin %}
+<h1>{{ title }}</h1>
+<div class="scroll"><table class="tbl"><tr><th>Name</th><th>Description</th><th>Order</th><th>Visible</th><th></th></tr>
+{% for r in rows %}{% set f = 'row' ~ r.id %}<tr>
+  <td><input form="{{ f }}" name="name" value="{{ r.name }}" aria-label="Name"><div class="help">/{{ r.slug }}</div></td>
+  <td><input form="{{ f }}" name="description" value="{{ r.description }}" aria-label="Description"></td>
+  <td><input form="{{ f }}" name="sort_order" value="{{ r.sort_order }}" inputmode="numeric" aria-label="Sort order"></td>
+  <td><input form="{{ f }}" type="checkbox" name="is_active" value="1" {% if r.is_active %}checked{% endif %} aria-label="Visible"></td>
+  <td><form id="{{ f }}" method="post">{{ m.csrf() }}<input type="hidden" name="id" value="{{ r.id }}"><button class="btn ghost sm">Save</button></form></td></tr>{% endfor %}
+</table></div>
+<h3 class="section-h">Add</h3>
+<form method="post" class="panel">{{ m.csrf() }}
+  <div class="form-row"><div class="field"><label for="n">Name</label><input id="n" name="name" required></div><div class="field"><label for="d">Description</label><input id="d" name="description"></div></div>
+  <button class="btn">Add</button><p class="help">New {{ table }} appear in the store navigation as soon as they have active products.</p>
+</form>
+{% endblock %}

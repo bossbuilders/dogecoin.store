@@ -1,0 +1,16 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Taxes{% endblock %}
+{% block admin %}
+<h1>Taxes</h1>
+<p class="muted">Add only the taxes you're registered to collect, as confirmed by your accountant. Each applies to orders shipping to that country and, if set, province or state.</p>
+<table class="tbl"><tr><th>Where</th><th>Name</th><th class="num">Rate</th><th>On shipping</th><th>Active</th></tr>
+{% for t in rows %}<tr><td>{{ t.country }}{% if t.region %}-{{ t.region }}{% endif %}</td><td>{{ t.name }}</td><td class="num">{{ t.rate_bp / 100 }}%</td><td>{{ 'Yes' if t.applies_to_shipping else 'No' }}</td>
+<td><form method="post" class="inline">{{ m.csrf() }}<input type="hidden" name="kind" value="toggle"><input type="hidden" name="id" value="{{ t.id }}"><button class="link">{{ 'On' if t.is_active else 'Off' }}</button></form></td></tr>
+{% else %}<tr><td colspan="5" class="muted">No taxes configured.</td></tr>{% endfor %}</table>
+<form method="post" class="panel section-h">{{ m.csrf() }}
+  <div class="form-row three"><div class="field"><label for="c">Country</label><input id="c" name="country" maxlength="2" placeholder="CA" required></div>
+  <div class="field"><label for="r">Province/state (optional)</label><input id="r" name="region" maxlength="3" placeholder="QC"></div>
+  <div class="field"><label for="p">Rate %</label><input id="p" name="rate_percent" inputmode="decimal" required></div></div>
+  <div class="form-row"><div class="field"><label for="n">Name</label><input id="n" name="name" placeholder="GST" required></div>
+  <label class="check"><input type="checkbox" name="applies_to_shipping" value="1" checked> Applies to shipping</label></div>
+  <button class="btn ghost">Add tax</button></form>
+{% endblock %}

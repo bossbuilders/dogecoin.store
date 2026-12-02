@@ -1,0 +1,192 @@
+"""Bag, checkout, Dogecoin payment page, order pages and guest tracking."""
+import re
+
+from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, session, url_for
+
+from .. import catalog, chain, orders, payments, pricing, settings
+from ..db import now, query
+from ..doge import payment_uri
+from ..money import doge_exact
+from ..security import audit, current_user, rate_limit
+
+bp = Blueprint("checkout", __name__)
+EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
+COUNTRY = re.compile(r"^[A-Z]{2}$")
+
+
+def _cart():
+    return session.setdefault("cart", [])
+
+
+def _save(cart):
+    session["cart"] = [i for i in cart if i["quantity"] > 0][:50]
+    session.modified = True
+
+
+@bp.post("/bag/add")
+def bag_add():
+    try:
+        vid, qty = int(request.form["variant_id"]), int(request.form.get("quantity", 1))
+    except (KeyError, ValueError):
+        abort(400, description="Choose an option before adding to your bag.")
+    v = catalog.variant(vid)
+    p = catalog.product(pid=v["product_id"]) if v and v["is_active"] else None
+    if not p:
+        abort(404)
+    cart = _cart()
+    for it in cart:
+        if it["variant_id"] == vid:
+            it["quantity"] = min(99, it["quantity"] + max(1, qty))
+            break
+    else:
+        cart.append({"variant_id": vid, "quantity": max(1, min(qty, 99))})
+    _save(cart)
+    flash(f"Added {p['title']} to your bag.", "ok")
+    return redirect(request.form.get("next") or url_for("checkout.bag"))
+
+
+@bp.post("/bag/update")
+def bag_update():
+    cart = _cart()
+    for it in cart:
+        key = f"qty_{it['variant_id']}"
+        if key in request.form:
+            try:
+                it["quantity"] = max(0, min(99, int(request.form[key])))
+            except ValueError:
+                pass
+    if request.form.get("remove"):
+        cart = [i for i in cart if str(i["variant_id"]) != request.form["remove"]]
+    _save(cart)
+    return redirect(url_for("checkout.bag"))
+
+
+@bp.get("/bag")
+def bag():
+    err = None
+    try:
+        q = pricing.quote(_cart())
+    except pricing.PricingError as e:
+        q, err = None, str(e)
+    return render_template("bag.html", q=q, error=err)
+
+
+def _ship_from_form(f):
+    ship = {k: (f.get(k) or "").strip()[:120] for k in ("name", "line1", "line2", "city", "region", "postal_code", "country", "phone")}
+    ship["country"] = ship["country"].upper()
+    return ship
+
+
+@bp.route("/checkout", methods=["GET", "POST"])
+def checkout():
+    cart = _cart()
+    if not cart:
+        return redirect(url_for("checkout.bag"))
+    if not settings.get("checkout_enabled"):
+        flash("Checkout is paused right now. Your bag is saved.", "err")
+        return redirect(url_for("checkout.bag"))
+    me = current_user()
+    f = request.form if request.method == "POST" else {}
+    ship = _ship_from_form(f) if f else {"country": (request.args.get("country") or "CA").upper()}
+    saved = query("SELECT * FROM addresses WHERE user_id=? ORDER BY id DESC LIMIT 1", (me["id"],), one=True) if me else None
+    if not f and saved:
+        ship = {k: saved[k] for k in ("name", "line1", "line2", "city", "region", "postal_code", "country", "phone")}
+    rate_id = int(f.get("shipping_rate_id") or 0) or None
+    errors, q = [], None
+    try:
+        q = pricing.quote(cart, ship.get("country"), ship.get("region"), rate_id)
+    except pricing.PricingError as e:
+        errors.append(str(e))
+    zone, rates = pricing.shipping_options(ship.get("country"))
+    email = (f.get("email") or (me["email"] if me and me["email"] else "")).strip()
+    if request.method == "POST" and f.get("place") == "1":
+        rate_limit("checkout")
+        if not EMAIL.match(email):
+            errors.append("Enter an email address so we can send your receipt and tracking.")
+        if q and q.requires_shipping:
+            missing = [k for k in ("name", "line1", "city", "country") if not ship.get(k)]
+            if missing or not COUNTRY.match(ship.get("country", "")):
+                errors.append("Fill in your name, street address, city and country.")
+        if q and q.errors:
+            errors += q.errors
+        if not errors and q:
+            try:
+                o = orders.create(q, email, me["id"] if me else None, ship if q.requires_shipping else None,
+                                  note=(f.get("note") or "")[:500])
+            except (orders.OrderError, payments.PaymentError, pricing.PricingError) as e:
+                errors.append(str(e))
+            else:
+                if me and f.get("save_address") and q.requires_shipping:
+                    from ..db import execute
+                    execute("INSERT INTO addresses(user_id, name, line1, line2, city, region, postal_code, country, phone, created_at)"
+                            " VALUES (?,?,?,?,?,?,?,?,?,?)", (me["id"], ship["name"], ship["line1"], ship["line2"], ship["city"],
+                                                              ship["region"], ship["postal_code"], ship["country"], ship["phone"], now()))
+                audit("order.create", "order", o["number"], total_koinu=o["total_koinu"])
+                session["cart"] = []
+                session.setdefault("my_orders", []).append(o["public_token"])
+                session.modified = True
+                return redirect(url_for("checkout.pay", token=o["public_token"]))
+    return render_template("checkout.html", q=q, ship=ship, rates=rates, zone=zone, rate_id=rate_id, email=email,
+                           errors=errors, saved=saved)
+
+
+def _order_or_404(token):
+    o = orders.by_token(token)
+    if not o:
+        abort(404)
+    return o
+
+
+@bp.get("/pay/<token>")
+def pay(token):
+    o = _order_or_404(token)
+    pr = payments.for_order(o["id"])
+    if o["status"] != "pending_payment" or not pr or pr["status"] not in ("awaiting", "seen"):
+        return redirect(url_for("checkout.order", token=token))
+    uri = payment_uri(pr["address"], pr["amount_koinu"], settings.get("store_name"), f"Order {o['number']}")
+    return render_template("pay.html", o=o, pr=pr, uri=uri, amount=doge_exact(pr["amount_koinu"]),
+                           items=orders.items(o["id"]), seconds_left=max(0, pr["expires_at"] - now()))
+
+
+@bp.post("/pay/<token>/check")
+def pay_check(token):
+    o = _order_or_404(token)
+    rate_limit("payment_check", token[:12])
+    pr = payments.for_order(o["id"])
+    if not pr:
+        abort(404)
+    try:
+        pr = payments.check(pr["id"])
+        chain_ok = True
+    except chain.ChainError:
+        chain_ok = False
+    o = orders.by_token(token)
+    return jsonify({
+        "order_status": o["status"], "order_label": orders.LABELS[o["status"]],
+        "payment_status": pr["status"], "confirmations": pr["confirmations"],
+        "required_confirmations": pr["required_confirmations"], "seconds_left": max(0, pr["expires_at"] - now()),
+        "chain_ok": chain_ok, "order_url": url_for("checkout.order", token=token),
+    })
+
+
+@bp.get("/orders/<token>")
+def order(token):
+    o = _order_or_404(token)
+    pr = payments.for_order(o["id"])
+    refunds = query("SELECT * FROM refunds WHERE order_id=? ORDER BY id DESC", (o["id"],))
+    return render_template("order.html", o=o, pr=pr, pays=payments.payments_for(pr["id"]) if pr else [],
+                           items=orders.items(o["id"]), events=orders.events(o["id"]), refunds=refunds)
+
+
+@bp.route("/track", methods=["GET", "POST"])
+def track():
+    err = None
+    if request.method == "POST":
+        rate_limit("login", "track")
+        number = (request.form.get("number") or "").strip().upper()
+        email = (request.form.get("email") or "").strip().lower()
+        o = query("SELECT public_token FROM orders WHERE number=? AND email=?", (number, email), one=True)
+        if o:
+            return redirect(url_for("checkout.order", token=o["public_token"]))
+        err = "We couldn't find an order with that number and email."
+    return render_template("track.html", error=err)

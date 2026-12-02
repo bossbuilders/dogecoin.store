@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Pay for order {{ o.number }} — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap">
+  <div class="pay" id="pay" data-check="{{ url_for('checkout.pay_check', token=o.public_token) }}" data-csrf="{{ csrf_token() }}"
+       data-uri="{{ uri }}" data-seconds="{{ seconds_left }}" data-order="{{ url_for('checkout.order', token=o.public_token) }}">
+    <div>
+      <div class="qrbox"><img id="qr" alt="QR code with the Dogecoin payment details for order {{ o.number }}" width="300" height="300"></div>
+      <a class="btn block" href="{{ uri }}">Open my Dogecoin wallet</a>
+    </div>
+    <div>
+      <p class="muted">Order {{ o.number }}</p>
+      <h1>Send exactly</h1>
+      <div class="amount" id="amount">Ð {{ amount }}</div>
+      <div class="copyrow"><button class="btn ghost sm" type="button" data-copy="{{ amount }}">Copy amount</button></div>
+      <p class="label">To this Dogecoin address</p>
+      <div class="copyrow"><code id="addr">{{ pr.address }}</code><button class="btn ghost sm" type="button" data-copy="{{ pr.address }}">Copy address</button></div>
+
+      <div class="status waiting" id="status" role="status" aria-live="polite"><i></i><span id="status-text">Waiting for your payment. This page updates on its own.</span></div>
+      <p class="small muted">Time left to pay: <b id="timer">{{ (seconds_left // 60) }}:{{ '%02d' % (seconds_left % 60) }}</b>. Your order is held until then.</p>
+
+      <div class="panel">
+        <h3>What you're paying for</h3>
+        {{ m.totals(o) }}
+        <table class="totals"><tr><td>Payment matching code</td><td>Ð {{ pr.match_code_koinu|doge_exact }}</td></tr></table>
+        <p class="note">The matching code is a tiny amount (under 0.001 DOGE) added so we can tell your payment apart from anyone else's. Send the full amount above in one transaction. Your wallet adds the Dogecoin network fee separately.</p>
+      </div>
+
+      <details class="facts">
+        <summary>Paying with OG Wallet</summary>
+        <p>Open OG Wallet on bossbuilders.ca, choose Send, and paste the address and exact amount above, or scan the QR code. One-tap OG Wallet checkout is coming once the BossOS integration is approved.</p>
+      </details>
+      <details class="facts">
+        <summary>Order details for developers</summary>
+        <p>BossPay proof: <code>{{ pr.op_return_text }}</code></p>
+        <p>Confirmations required: {{ pr.required_confirmations }}. Payments are verified on the public Dogecoin blockchain. We never ask for your private key or recovery phrase.</p>
+      </details>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/qrcode-generator.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pay.js') }}"></script>
+{% endblock %}
