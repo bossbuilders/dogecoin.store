@@ -3,108 +3,134 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Dogecoin.Store — Dogecoin Marketplace</title>
-  <meta name="description" content="Dogecoin.Store: a non-custodial Dogecoin marketplace for business owners and DOGExecutive NFTs, part of the BossOS ecosystem.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.blockcypher.com https://bossbuilders.ca; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <title>Dogecoin.Store — Spend Dogecoin at real businesses</title>
+  <meta name="description" content="Find shops and services that take Dogecoin, and pay them straight from your own wallet. Part of BossOS by Boss Builders.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.blockcypher.com https://bossbuilders.ca; object-src 'none'; base-uri 'self'; form-action 'none'">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <link rel="icon" href="assets/dogexecutive.png">
+  <meta name="theme-color" content="#F7C948">
+  <meta property="og:title" content="Dogecoin.Store — Spend Dogecoin at real businesses">
+  <meta property="og:description" content="Find shops and services that take Dogecoin. Pay straight from your own wallet.">
+  <link rel="icon" href="assets/sticker.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/archivo-black.woff" as="font" type="font/woff" crossorigin>
   <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
-  <header class="top">
-    <a class="brand" href="./"><img src="assets/dogexecutive.png" alt="" width="36" height="36"><b>Dogecoin<span>.Store</span></b></a>
-    <nav>
-      <a href="#market">Marketplace</a>
-      <a href="#merchants">Sell here</a>
-      <a href="#how">How it works</a>
-    </nav>
+  <header class="bar">
+    <div class="wrap">
+      <a class="logo" href="./"><img src="assets/sticker.svg" alt="">Dogecoin.Store</a>
+      <nav aria-label="Main">
+        <a href="#find">Find a business</a>
+        <a href="list.html">List my business</a>
+      </nav>
+    </div>
   </header>
-
-  <div id="status" class="status checking" role="status">
-    <span class="dot"></span><span id="status-text">Checking BossOS…</span>
-    <a id="status-link" class="hidden" href="https://bossbuilders.ca">Open BossOS →</a>
-  </div>
 
   <main>
     <section class="hero">
-      <div>
-        <h1>Pay Dogecoin businesses directly.</h1>
-        <p>Dogecoin.Store is the always-on marketplace of the BossOS ecosystem. Your DOGE goes straight from your wallet to the merchant — we never hold funds or keys.</p>
-        <div class="row">
-          <a class="btn primary" href="#market">Browse the marketplace</a>
-          <a class="btn ghost" href="#merchants">List your business</a>
+      <div class="wrap">
+        <div>
+          <h1>Spend Dogecoin at real businesses.</h1>
+          <p>Dogecoin.Store lists shops and services that take DOGE. You pay the business straight from your own wallet: no account, no middleman, no card fees.</p>
+          <div class="actions">
+            <a class="btn" href="#find">Find a business</a>
+            <a class="btn line" href="list.html">List my business</a>
+          </div>
+        </div>
+        <img class="sticker" src="assets/sticker.svg" alt="Round window sticker reading Dogecoin accepted, Dogecoin.Store" width="432" height="432">
+      </div>
+    </section>
+
+    <section class="directory" id="find" aria-labelledby="find-h">
+      <div class="wrap">
+        <div class="dir-head">
+          <div>
+            <h2 id="find-h">Businesses that take Dogecoin</h2>
+            <p class="quiet">Every business here gets paid in DOGE directly. Dogecoin.Store never holds your coins.</p>
+          </div>
+          <div class="search" role="search">
+            <input id="q" type="search" placeholder="Search by name or what they sell" aria-label="Search businesses">
+            <select id="cat" aria-label="Category"><option value="">All categories</option></select>
+          </div>
+        </div>
+        <ul id="list" class="list" aria-live="polite"><li class="empty quiet">Loading businesses…</li></ul>
+        <p class="opening">Dogecoin.Store opened in December 2026. The first businesses are joining now, and <a href="list.html">listing yours is free</a>.</p>
+
+        <details class="how">
+          <summary>How paying with Dogecoin works here</summary>
+          <ol>
+            <li>Pick a business and tap <b>Pay in DOGE</b>.</li>
+            <li>Scan the QR code with any Dogecoin wallet, or tap <b>Open my wallet</b> on your phone.</li>
+            <li>Tap <b>Check my payment</b>. We look it up on the public Dogecoin blockchain and give you a receipt to keep.</li>
+            <li>The business uses your receipt to fulfil the order.</li>
+          </ol>
+          <p class="small quiet">Every business signs its own listing with its Dogecoin wallet. If anyone changes the payment address, the signature breaks and this page stops taking payments for that business. Blockchain payments can't be reversed, so check the business name before you send.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="biz" aria-labelledby="biz-h">
+      <div class="wrap">
+        <div>
+          <h2 id="biz-h">Take Dogecoin at your business.</h2>
+          <p>No payment processor and no monthly fee. Customers pay your wallet directly, so every coin they send is yours.</p>
+          <div class="actions">
+            <a class="btn" href="list.html">List my business</a>
+            <a class="btn line" href="assets/sticker.svg" download="dogecoin-accepted-sticker.svg">Download the sticker</a>
+          </div>
+        </div>
+        <ol class="steps">
+          <li><b>Tell us what you sell</b><span>Name, category and what customers can buy. Prices are optional.</span></li>
+          <li><b>Prove the wallet is yours</b><span>Sign one message in your Dogecoin wallet. Nobody can change where your payments go without it.</span></li>
+          <li><b>Put the sticker on your door</b><span>Let walk-in customers know you take DOGE.</span></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="genesis" aria-labelledby="gen-h">
+      <div class="wrap">
+        <img src="assets/dogexecutive.png" alt="DOGExecutive: a Shiba Inu in a suit and red tie" width="240" height="240" loading="lazy">
+        <div>
+          <h2 id="gen-h">DOGExecutive Genesis</h2>
+          <p>The founding NFT of the Dogecoin.Store DAO, the group that decides how this marketplace is run. DOGExecutive holders vote on proposals through BossOS.</p>
+          <ul class="facts">
+            <li>Issued through BossOS</li>
+            <li>Proposals pass at 69%</li>
+            <li>Release details coming soon</li>
+          </ul>
+          <a class="btn" id="gen-cta" href="https://bossbuilders.ca">Ask Boss Builders about Genesis</a>
         </div>
       </div>
-      <img class="hero-img" src="assets/dogexecutive.png" alt="DOGExecutive">
-    </section>
-
-    <section id="market">
-      <div class="section-head">
-        <h2>Marketplace</h2>
-        <div class="filters">
-          <input id="q" type="search" placeholder="Search businesses and items" aria-label="Search">
-          <select id="cat" aria-label="Category"><option value="">All categories</option></select>
-        </div>
-      </div>
-      <div id="grid" class="grid"><p class="muted">Loading catalog…</p></div>
-    </section>
-
-    <section id="merchants" class="panel">
-      <h2>List your Dogecoin business</h2>
-      <p class="muted">Your listing is signed by your own Dogecoin wallet, using the same DOGE-ACTION:v1 signatures as BossOS and OG Wallet. Nobody, including us, can change your payment address without the signature breaking. Nothing leaves this page.</p>
-      <div class="form">
-        <label>Business name<input id="m-name" maxlength="80"></label>
-        <label>Category<input id="m-cat" maxlength="40" placeholder="e.g. Food, Transport, Services"></label>
-        <label class="wide">Short description<input id="m-desc" maxlength="200"></label>
-        <label class="wide">Controller wallet (signs your listing, starts with D)<input id="m-ctrl" maxlength="40" spellcheck="false" autocomplete="off"></label>
-        <label class="wide">Payment address (optional: a DOGExecutive / DAO treasury 9… address; defaults to controller)<input id="m-addr" maxlength="40" spellcheck="false" autocomplete="off"></label>
-        <label>First item<input id="m-item" maxlength="80"></label>
-        <label>Price (DOGE)<input id="m-price" type="number" min="0" step="0.01"></label>
-        <label class="check wide"><input id="m-tip" type="checkbox" checked> Accept tips</label>
-      </div>
-      <p id="m-msg" class="msg"></p>
-      <button id="m-gen" class="btn primary" type="button">1. Prepare listing</button>
-      <div id="m-sign" class="hidden">
-        <p class="small muted">Sign this exact message (both lines) with your controller wallet: OG Wallet's message signer, or Dogecoin Core <code>signmessage</code>.</p>
-        <pre id="m-tosign" class="code"></pre>
-        <button id="m-copy" class="mini" type="button">Copy message</button>
-        <label class="stack">Signature (base64)<input id="m-sig" spellcheck="false" autocomplete="off"></label>
-        <button id="m-verify" class="btn primary" type="button">2. Verify signature</button>
-      </div>
-      <pre id="m-out" class="code hidden"></pre>
-    </section>
-
-    <section id="how" class="panel">
-      <h2>How it works</h2>
-      <ol class="steps">
-        <li><b>Pick an item.</b> Each listing is signed by the merchant's own Dogecoin wallet, and the page checks that signature before it lets you pay.</li>
-        <li><b>Pay from any wallet.</b> Scan the QR code or open it in OG Wallet, Dogecoin Core or any Dogecoin wallet.</li>
-        <li><b>Confirm on-chain.</b> This page checks the public Dogecoin blockchain for your payment and gives you a receipt.</li>
-        <li><b>Fulfilment.</b> Your receipt carries a BossPay payment intent and the transaction ID, so the merchant, or BossOS for DOGExecutive NFTs, can verify and fulfil the order.</li>
-      </ol>
-      <p class="muted small">Dogecoin.Store is a static site with no server or database, so it stays up when BossOS is down. Payments are final on the blockchain; check the address before you send.</p>
     </section>
   </main>
 
   <footer class="foot">
-    <span>Dogecoin.Store · part of the <a href="https://bossbuilders.ca">BossOS</a> ecosystem · Do Only Good Everyday</span>
+    <div class="wrap">
+      <p>Dogecoin.Store is part of <a href="https://bossbuilders.ca">BossOS by Boss Builders</a>.</p>
+      <p><span id="status" class="status"><i></i><span id="status-text">Checking BossOS</span></span></p>
+    </div>
   </footer>
 
-  <dialog id="pay">
-    <form method="dialog" class="close-row"><button class="x" aria-label="Close">×</button></form>
-    <h3 id="p-title"></h3>
-    <p id="p-merchant" class="muted"></p>
-    <label id="p-amount-wrap">Amount (DOGE)<input id="p-amount" type="number" min="1" step="0.01"></label>
-    <div id="p-qr" class="qr"></div>
-    <p class="addr-line">Send to <code id="p-addr"></code> <button id="p-copy" class="mini" type="button">Copy</button></p>
-    <p class="muted small">Order reference <code id="p-ref"></code></p>
-    <p class="muted small proof">BossPay proof <code id="p-proof"></code> <button id="p-copy-intent" class="mini" type="button">Copy payment intent</button></p>
-    <div class="row">
-      <a id="p-open" class="btn primary" href="#">Open in wallet</a>
-      <button id="p-check" class="btn ghost" type="button">I've paid — check</button>
+  <dialog id="pay" aria-labelledby="p-title">
+    <div class="sheet-top">
+      <div><h3 id="p-title"></h3><p id="p-merchant" class="quiet small"></p></div>
+      <form method="dialog"><button class="close" aria-label="Close">×</button></form>
     </div>
-    <p id="p-result" class="msg"></p>
-    <button id="p-receipt" class="btn hidden" type="button">Download receipt</button>
+    <label for="p-amount">Amount in DOGE</label>
+    <input id="p-amount" type="number" min="0" step="0.01" inputmode="decimal">
+    <div id="p-qr" class="qr"></div>
+    <div class="addr">Paying <code id="p-addr"></code> <button id="p-copy" class="mini" type="button">Copy</button></div>
+    <div class="actions">
+      <a id="p-open" class="btn" href="#">Open my wallet</a>
+      <button id="p-check" class="btn line" type="button">Check my payment</button>
+    </div>
+    <p id="p-result" class="msg" role="status"></p>
+    <button id="p-receipt" class="btn small hidden" type="button">Save my receipt</button>
+    <details class="tech">
+      <summary>Order details</summary>
+      <p>Order <code id="p-ref"></code></p>
+      <p>Payment proof <code id="p-proof"></code></p>
+      <button id="p-copy-intent" class="mini" type="button">Copy BossPay intent</button>
+    </details>
   </dialog>
 
   <script src="assets/qrcode-generator.js"></script>
