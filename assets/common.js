@@ -50,7 +50,49 @@ export async function isDogeAddress(a) { return (await addressVersion(a)) !== nu
 export async function isP2PKH(a) { return (await addressVersion(a)) === 0x1e; }
 
 export async function loadCatalog() {
-  const r = await fetch("data/catalog.json", { cache: "no-store" });
+  const r = await fetch(new URL("../data/catalog.json", import.meta.url), { cache: "no-store" });
   if (!r.ok) throw new Error("catalog HTTP " + r.status);
   return r.json();
+}
+
+// ---- display helpers shared by ÐTag pages ----
+export function doge(k, places) {
+  const v = BigInt(k);
+  const neg = v < 0n, a = neg ? -v : v;
+  const whole = (a / KOINU).toLocaleString("en-US");
+  let f = (a % KOINU).toString().padStart(8, "0");
+  f = places === undefined ? f.replace(/0+$/, "") : f.slice(0, places).replace(/0+$/, "");
+  return (neg ? "−" : "") + "Ð " + whole + (f ? "." + f : "");
+}
+export function pct(bps) { return (bps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 }) + "%"; }
+export function shortAddr(a) { return a ? a.slice(0, 6) + "…" + a.slice(-5) : ""; }
+export function when(t) {
+  if (!t) return "pending";
+  return new Date(t * 1000).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+export function qrDataUrl(text, cell = 6) {
+  const q = qrcode(0, "M"); q.addData(text); q.make();
+  return q.createDataURL(cell, 2);
+}
+export function wireCopy(root = document) {
+  root.querySelectorAll("[data-copy]").forEach((b) => {
+    if (b.dataset.wired) return;
+    b.dataset.wired = "1";
+    b.addEventListener("click", () => {
+      const label = b.textContent;
+      navigator.clipboard?.writeText(b.dataset.copy).then(() => { b.textContent = "Copied"; setTimeout(() => (b.textContent = label), 1400); }, () => {});
+    });
+  });
+}
+export function copyBtn(text, label = "Copy") {
+  const b = el("button", "btn ghost sm", label); b.type = "button"; b.dataset.copy = text; return b;
+}
+export function b64urlEncode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = ""; for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+export function b64urlDecode(s) {
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 }

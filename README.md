@@ -1,31 +1,32 @@
 # Dogecoin.Store
 
-**Shop. Create. Pay with Ð.** The retail and commerce gateway of the BossOS ecosystem.
+**Accept, reward and trace Dogecoin.** Live at [dogecoin.store](https://dogecoin.store).
 
 This repository holds two things:
 
 | Part | Path | Status |
 |---|---|---|
-| **Dogecoin.Store app**: catalog, bag, checkout, accounts, non-custodial Dogecoin payments, admin | `store/` | v0.1, development / staging. Not in production |
-| **Static fallback marketplace**: currently live on GitHub Pages | `index.html`, `list.html`, `assets/`, `data/` | live |
+| **ÐTags**: a Dogecoin QR for any product or service, with a signed split that pays everyone who took part. Non-custodial, traced on the blockchain, no BossOS changes. | `index.html`, `t.html`, `create.html`, `accept.html`, `earnings.html`, `how.html`, `assets/`, `data/` | **Live** on GitHub Pages |
+| **Store app**: catalog, bag, checkout, accounts, admin, non-custodial DOGE payments | `store/` | Development / staging. Needs a server (see `docs/DEPLOY.md`) |
 
-Operated by Bâtisseurs Entrepreneurs Inc. The store never holds customer funds or keys:
-customers pay the seller's address from their own wallet, and payments are verified on the
-Dogecoin blockchain.
+Operated by Bâtisseurs Entrepreneurs Inc. Dogecoin.Store never holds customer or stakeholder funds or keys.
 
-## Quick start (development)
+## ÐTags
+
+* How it works: [docs/DTAG.md](docs/DTAG.md)
+* Published ÐTags: `data/catalog.json` (validated in CI: `python3 scripts/validate_catalog.py`)
+* Tests: `python3 tests/test_doge_crypto.py && python3 tests/test_dtag.py && node --test tests/js/*.test.mjs`
+
+## Store app (development)
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev.txt
 export STORE_ENV=development STORE_DATA_DIR=./instance STORE_BEHIND_PROXY=0
 flask --app store.app seed-dev && flask --app store.app create-admin you@example.com
-flask --app store.app run -p 5080        # http://127.0.0.1:5080, admin at /admin
+flask --app store.app run -p 5080
 python3 -m pytest tests/app -q
 ```
 
 ## Docs
 
-* [Assessment & plan](docs/ASSESSMENT.md): what BossOS provides, what was built, what needs other services, risks
-* [Deploy](docs/DEPLOY.md): DigitalOcean, Google Cloud, Mac fallback, static fallback
-* [API](docs/API.md) · [Database](docs/DATABASE.md) · [Security review](docs/SECURITY.md) · [Backup & recovery](docs/BACKUP.md)
-* [Static fallback design](docs/FALLBACK.md) · [Strategy](docs/STRATEGY.md)
+[ÐTags](docs/DTAG.md) · [Assessment & plan](docs/ASSESSMENT.md) · [Deploy](docs/DEPLOY.md) · [API](docs/API.md) · [Database](docs/DATABASE.md) · [Security](docs/SECURITY.md) · [Backup](docs/BACKUP.md) · [Strategy](docs/STRATEGY.md)

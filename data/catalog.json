@@ -1,90 +1,10 @@
 {
-  "version": 2,
-  "updated": "2026-12-01",
-  "notes": "Static catalog for Dogecoin.Store. Each merchant controls its own receiving address and signs its entry with its controller wallet as a DOGE-ACTION:v1 'marketplace.listing.publish' message (see docs/FALLBACK.md). Dogecoin.Store never holds funds or keys. A listing with an empty 'address' is shown but cannot take payment.",
-  "primary": {
-    "name": "BossOS (Boss Builders)",
-    "url": "https://bossbuilders.ca",
-    "health": "https://bossbuilders.ca/healthz"
-  },
-  "explorer": {
-    "address_api": "https://api.blockcypher.com/v1/doge/main/addrs/{address}?limit=50",
-    "tx_url": "https://blockchair.com/dogecoin/transaction/{txid}",
-    "address_url": "https://blockchair.com/dogecoin/address/{address}"
-  },
-  "merchants": [
-    {
-      "id": "bossbuilders",
-      "name": "Boss Builders",
-      "category": "Business systems",
-      "description": "Websites, apps, dashboards, bookings and payments for Dogecoin business owners. Part of the BossOS ecosystem.",
-      "url": "https://bossbuilders.ca",
-      "enterprise_id": null,
-      "controller_address": "",
-      "address": "",
-      "dtag": null,
-      "tip_jar": true,
-      "foundation": {
-        "dogenterprise_nft_id": null,
-        "dogexecutive_nft_id": null,
-        "dao_id": null
-      },
-      "verified": true,
-      "listings": [
-        {
-          "id": "bb-starter",
-          "title": "Business Starter Package",
-          "kind": "service",
-          "description": "Get a Dogecoin-ready business presence set up inside BossOS.",
-          "price_doge": null,
-          "nft_id": null,
-          "dtag": null
-        },
-        {
-          "id": "bb-creator-launch",
-          "title": "Creator Asset Launch",
-          "kind": "service",
-          "description": "Launch a creator asset in the BossOS ecosystem.",
-          "price_doge": null,
-          "nft_id": null,
-          "dtag": null
-        }
-      ]
-    },
-    {
-      "id": "dogexecutive",
-      "name": "DOGExecutive NFTs",
-      "category": "NFTs",
-      "description": "DOGExecutive NFTs represent ownership shares and voting weight inside a DOGEnterprise DAO. Minting stays in BossOS; this page is the fallback catalog.",
-      "url": "https://bossbuilders.ca",
-      "enterprise_id": null,
-      "controller_address": "",
-      "address": "",
-      "dtag": null,
-      "tip_jar": true,
-      "foundation": {
-        "dogenterprise_nft_id": null,
-        "dogexecutive_nft_id": null,
-        "dao_id": null
-      },
-      "verified": true,
-      "image": "assets/dogexecutive.png",
-      "listings": [
-        {
-          "id": "dogexec-genesis",
-          "title": "DOGExecutive — Genesis",
-          "kind": "nft",
-          "description": "The founding NFT of the Dogecoin.Store DAO. Release details are coming soon.",
-          "price_doge": null,
-          "image": "assets/dogexecutive.png",
-          "nft_id": null,
-          "dtag": null
-        }
-      ]
-    }
-  ],
-  "contact": {
-    "submit_url": "https://github.com/bossbuilders/dogecoin.store/issues/new",
-    "genesis_url": "https://bossbuilders.ca"
-  }
+  "version": 3,
+  "updated": "2026-12-02",
+  "notes": "Dogecoin.Store ÐTag catalog. Each ÐTag is a product or service with its own receiving address. The address signs the listing and every split-policy version; each stakeholder signs to accept their share. Sales, shares and payouts are read from the Dogecoin blockchain. Dogecoin.Store never holds funds or keys.",
+  "primary": { "name": "BossOS (Boss Builders)", "url": "https://bossbuilders.ca", "health": "https://bossbuilders.ca/healthz" },
+  "og_wallet": { "sign": "https://bossbuilders.ca/wallet/hub#wallet-sign", "send": "https://bossbuilders.ca/wallet/hub#wallet-send" },
+  "settings": { "min_confirmations": 1, "suggested_min_payout_doge": "1" },
+  "submit_url": "https://github.com/bossbuilders/dogecoin.store/issues/new",
+  "tags": []
 }

@@ -22,14 +22,19 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Validate catalog (addresses, ids, prices)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Test and validate (signatures, ledger, catalog)
         run: |
           python3 tests/test_doge_crypto.py
+          python3 tests/test_dtag.py
+          node --test tests/js/*.test.mjs
           python3 scripts/validate_catalog.py data/catalog.json
       - name: Assemble site (public files only)
         run: |
           mkdir -p _site
-          cp -r index.html list.html CNAME .nojekyll assets data _site/
+          cp -r index.html t.html create.html accept.html earnings.html how.html list.html 404.html CNAME .nojekyll assets data _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
