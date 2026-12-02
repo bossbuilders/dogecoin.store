@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""Validate data/catalog.json before it is published.
+"""Validate data/catalog.json (v3, ÐTags) before it is published. Standard library only.
 
-Checks structure, unique ids, prices and Dogecoin address checksums
-(P2PKH 0x1e 'D...' and P2SH 0x16 '9.../A...'). Standard library only.
+Every ÐTag must have: an ID derived from its address, a listing signed by the tag's
+wallet, and split-policy versions signed by the tag's wallet. Stakeholders who haven't
+signed their acceptance yet leave that version 'pending' (allowed, but it won't be used).
 Usage: python3 scripts/validate_catalog.py [path]
 """
+import base64
 import hashlib
 import json
 import re
 import sys
 from decimal import Decimal, InvalidOperation
 
-from doge_crypto import check_merchant_signature
+from doge_crypto import build_action_message, verify_message
 
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+LISTING_FIELDS = ["id", "address", "business", "category", "kind", "title", "description", "price_doge", "url", "image"]
+KINDS = {"product", "service", "event", "reward", "referral", "donation"}
 
 
 def b58decode(s):
@@ -24,88 +28,143 @@ def b58decode(s):
             return None
         n = n * 58 + i
     raw = n.to_bytes((n.bit_length() + 7) // 8, "big") if n else b""
-    pad = len(s) - len(s.lstrip("1"))
-    return b"\x00" * pad + raw
+    return b"\x00" * (len(s) - len(s.lstrip("1"))) + raw
 
 
-def is_doge_address(addr):
+def is_doge_address(addr, p2pkh_only=False):
     if not isinstance(addr, str) or not re.fullmatch(r"[DA9][1-9A-HJ-NP-Za-km-z]{25,34}", addr):
         return False
     raw = b58decode(addr)
-    if raw is None or len(raw) != 25 or raw[0] not in (0x1E, 0x16):
+    if raw is None or len(raw) != 25 or raw[0] not in ((0x1E,) if p2pkh_only else (0x1E, 0x16)):
         return False
-    chk = hashlib.sha256(hashlib.sha256(raw[:21]).digest()).digest()[:4]
-    return chk == raw[21:]
+    return hashlib.sha256(hashlib.sha256(raw[:21]).digest()).digest()[:4] == raw[21:]
 
 
-def valid_price(p):
-    if p is None:
-        return True
-    try:
-        d = Decimal(str(p))
-    except InvalidOperation:
-        return False
-    return d > 0 and -d.as_tuple().exponent <= 8
+def canonical(o):
+    return json.dumps(o, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-def validate(cat, warnings=None):
-    errors = []
-    warnings = warnings if warnings is not None else []
-    for key in ("version", "primary", "explorer", "merchants"):
-        if key not in cat:
-            errors.append(f"missing top-level '{key}'")
-    for key in ("url", "health"):
-        if not str(cat.get("primary", {}).get(key, "")).startswith("https://"):
-            errors.append(f"primary.{key} must be https")
-    seen_m, seen_l = set(), set()
-    for m in cat.get("merchants", []):
-        mid = m.get("id")
-        if not mid or not re.fullmatch(r"[a-z0-9-]{1,40}", mid):
-            errors.append(f"merchant id invalid: {mid!r}")
-        if mid in seen_m:
-            errors.append(f"duplicate merchant id: {mid}")
-        seen_m.add(mid)
-        if not m.get("name"):
-            errors.append(f"{mid}: missing name")
-        addr = m.get("address", "")
-        if addr and not is_doge_address(addr):
-            errors.append(f"{mid}: invalid Dogecoin address {addr!r}")
-        ctrl = m.get("controller_address", "")
-        if ctrl and not (is_doge_address(ctrl) and ctrl.startswith("D")):
-            errors.append(f"{mid}: controller_address must be a valid D... address")
-        status, reason = check_merchant_signature(m)
-        if status == "invalid":
-            errors.append(f"{mid}: listing signature invalid ({reason})")
-        elif status == "unsigned" and addr:
-            warnings.append(f"{mid}: takes payments but is not signed by its controller wallet")
-        for url_key in ("url", "image"):
-            u = m.get(url_key)
-            if u and not (u.startswith("https://") or u.startswith("assets/")):
-                errors.append(f"{mid}: {url_key} must be https or a local asset")
-        for l in m.get("listings", []):
-            lid = l.get("id")
-            if not lid or lid in seen_l:
-                errors.append(f"{mid}: missing or duplicate listing id {lid!r}")
-            seen_l.add(lid)
-            if not l.get("title"):
-                errors.append(f"{mid}/{lid}: missing title")
-            if not valid_price(l.get("price_doge")):
-                errors.append(f"{mid}/{lid}: bad price_doge {l.get('price_doge')!r}")
-    return errors
+def tag_id_for(address):
+    return "DSTAG-" + base64.b32encode(hashlib.sha256(address.encode()).digest()[:5]).decode()
+
+
+def listing_core(tag):
+    return {k: tag[k] for k in LISTING_FIELDS if tag.get(k) not in (None, "")}
+
+
+def policy_core(tag, v):
+    return {"tag_id": tag["id"], "address": tag["address"], "version": v["version"], "effective_from": v["effective_from"],
+            "allocations": [{"name": a["name"], "role": a["role"], "address": a["address"], "bps": a["bps"]} for a in v["allocations"]]}
+
+
+def policy_hash(tag, v):
+    return hashlib.sha256(hashlib.sha256(canonical(policy_core(tag, v)).encode()).digest()).hexdigest()
+
+
+def _sig_ok(address, message, s):
+    return bool(s) and all(s.get(k) for k in ("nonce", "timestamp", "sig")) and verify_message(address, message, s["sig"])
+
+
+def check_tag(tag):
+    """Returns (errors, warnings, version_status)."""
+    errors, warnings, status = [], [], {}
+    tid = tag.get("id", "?")
+    addr = tag.get("address", "")
+    if not is_doge_address(addr, p2pkh_only=True):
+        return [f"{tid}: address must be a valid D… wallet address"], [], {}
+    if tid != tag_id_for(addr):
+        errors.append(f"{tid}: ID doesn't match its address (expected {tag_id_for(addr)})")
+    if tag.get("kind") not in KINDS:
+        errors.append(f"{tid}: kind must be one of {sorted(KINDS)}")
+    if not tag.get("title"):
+        errors.append(f"{tid}: missing title")
+    p = tag.get("price_doge")
+    if p is not None:
+        try:
+            d = Decimal(str(p))
+            if d <= 0 or -d.as_tuple().exponent > 8:
+                raise InvalidOperation
+        except InvalidOperation:
+            errors.append(f"{tid}: bad price_doge {p!r}")
+    for k in ("url", "image"):
+        v = tag.get(k)
+        if v and not (v.startswith("https://") or v.startswith("assets/")):
+            errors.append(f"{tid}: {k} must be https or a local asset")
+    ls = tag.get("listing_signature") or {}
+    msg = build_action_message("dtag.listing.publish", addr, ls.get("nonce", ""), ls.get("timestamp", 0), listing=listing_core(tag))
+    if not _sig_ok(addr, msg, ls):
+        errors.append(f"{tid}: listing isn't signed by the tag's wallet")
+    last = -1
+    for v in tag.get("versions") or []:
+        ver = v.get("version")
+        allocs = v.get("allocations") or []
+        problems = []
+        if sum(a.get("bps", 0) for a in allocs) != 10000 or any(not isinstance(a.get("bps"), int) or a["bps"] <= 0 for a in allocs):
+            problems.append("shares must be positive whole basis points totalling 10000")
+        if len({a.get("address") for a in allocs}) != len(allocs):
+            problems.append("duplicate stakeholder")
+        for a in allocs:
+            if not is_doge_address(a.get("address", "")) or not a.get("name") or not a.get("role"):
+                problems.append(f"bad stakeholder {a.get('name')!r}")
+        if v.get("effective_from", -1) <= last:
+            problems.append("versions must start in order")
+        last = v.get("effective_from", last)
+        ps = v.get("signature") or {}
+        if not problems:
+            pmsg = build_action_message("dtag.policy.publish", addr, ps.get("nonce", ""), ps.get("timestamp", 0), policy=policy_core(tag, v))
+            if not _sig_ok(addr, pmsg, ps):
+                problems.append("split isn't signed by the tag's wallet")
+            elif v["effective_from"] < int(ps["timestamp"]):
+                problems.append("split starts before it was signed")
+        waiting = []
+        if not problems:
+            h = policy_hash(tag, v)
+            for a in allocs:
+                if a["address"] == addr:
+                    continue
+                acc = next((x for x in v.get("accepts") or [] if x.get("address") == a["address"]), {})
+                amsg = build_action_message("dtag.split.accept", a["address"], acc.get("nonce", ""), acc.get("timestamp", 0),
+                                            accept={"tag_id": tag["id"], "tag_address": addr, "version": ver, "bps": a["bps"], "policy_hash": h})
+                if not _sig_ok(a["address"], amsg, acc):
+                    waiting.append(a["name"])
+        if problems:
+            errors.append(f"{tid} v{ver}: " + "; ".join(problems))
+            status[ver] = "invalid"
+        elif waiting:
+            warnings.append(f"{tid} v{ver}: waiting for acceptance from {', '.join(waiting)} (not used until then)")
+            status[ver] = "pending"
+        else:
+            status[ver] = "active"
+    if not tag.get("versions"):
+        warnings.append(f"{tid}: no split policy yet; all sales stay with the business")
+    return errors, warnings, status
+
+
+def validate(cat):
+    errors, warnings = [], []
+    if cat.get("version") != 3:
+        errors.append("catalog version must be 3")
+    seen = set()
+    for t in cat.get("tags", []):
+        if t.get("id") in seen:
+            errors.append(f"duplicate tag {t.get('id')}")
+        seen.add(t.get("id"))
+        e, w, _ = check_tag(t)
+        errors += e
+        warnings += w
+    return errors, warnings
 
 
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else "data/catalog.json"
     with open(path, encoding="utf-8") as f:
         cat = json.load(f)
-    warnings = []
-    errors = validate(cat, warnings)
+    errors, warnings = validate(cat)
     for w in warnings:
         print("WARNING:", w)
     for e in errors:
         print("ERROR:", e)
-    n = sum(len(m.get("listings", [])) for m in cat.get("merchants", []))
-    print(f"{len(cat.get('merchants', []))} merchants, {n} listings, {len(errors)} errors")
+    print(f"{len(cat.get('tags', []))} ÐTags, {len(errors)} errors, {len(warnings)} warnings")
     sys.exit(1 if errors else 0)
 
 

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accept a ÐTag split — Dogecoin.Store</title>
+  <meta name="description" content="Review and accept your share of a ÐTag.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.blockcypher.com https://bossbuilders.ca; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#0b0b0b">
+  <meta property="og:title" content="Accept a ÐTag split — Dogecoin.Store">
+  <meta property="og:description" content="Review and accept your share of a ÐTag.">
+  <link rel="icon" href="assets/sticker.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/cardo-regular.woff" as="font" type="font/woff" crossorigin>
+  <link rel="stylesheet" href="assets/store.css">
+</head>
+<body>
+  <a class="sr" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="wrap">
+      <a class="logo" href="./" aria-label="Dogecoin.Store home"><span class="d" aria-hidden="true">Ð</span><span>Dogecoin<span class="tld">.Store</span></span></a>
+      <span></span>
+      <div class="tools">
+        <a class="tool hide-m" href="./#explore"><span class="lbl">Explore</span><span class="sr">Explore ÐTags</span></a>
+        <a class="tool hide-m" href="earnings.html"><span class="lbl">My earnings</span><span class="sr">My earnings</span></a>
+        <a class="tool wallet" href="https://bossbuilders.ca/wallet/hub" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h2"/><path d="M3 9h15a3 3 0 0 1 3 3"/></svg><span class="lbl">OG Wallet</span></a>
+        <a class="btn sm" href="create.html">Create a ÐTag</a>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap narrow-wide">
+      <div class="page-intro"><h1>You've been added to a ÐTag</h1>
+        <p class="muted">A business wants to share sales of a product or service with you. Check the details. If you agree, sign with your own wallet and send the acceptance code back to them. Signing proves the address is yours and accepts this split. It can't move any funds.</p></div>
+      <div id="bad" class="errors hidden">This link is incomplete or damaged. Ask the business to send it again.</div>
+      <div id="view" class="hidden">
+        <div class="panel">
+          <p class="tag-id" id="a-id"></p>
+          <h2 id="a-title"></h2>
+          <p class="muted" id="a-by"></p>
+          <p class="price" id="a-you"></p>
+          <div id="a-split"></div>
+          <p class="note">You're paid from the ÐTag's wallet by the business. Dogecoin.Store tracks what you've earned and what's been paid on the blockchain, but it never holds the money.</p>
+        </div>
+        <section class="form-step">
+          <h2>Sign to accept</h2>
+          <p class="muted">In OG Wallet, open <b>Sign Message</b>, choose <code id="a-addr"></code>, and sign this message exactly as shown, including the first line.</p>
+          <pre class="msg" id="a-msg"></pre>
+          <div class="actions"><button class="btn ghost sm" type="button" id="a-copy">Copy message</button><a class="btn ghost sm" id="a-og" href="#" target="_blank" rel="noopener">Open OG Wallet Sign Message</a></div>
+          <div class="field section-h"><label for="a-sig">Signature from your wallet</label><textarea id="a-sig" rows="3" spellcheck="false"></textarea></div>
+          <button class="btn" type="button" id="a-verify">Accept this split</button>
+          <p class="msg" id="a-res" role="status"></p>
+          <div id="a-done" class="hidden"><p>Send this acceptance code back to the business:</p><pre class="msg" id="a-code"></pre><button class="btn ghost sm" type="button" id="a-copy-code">Copy acceptance code</button></div>
+        </section>
+      </div>
+      <div class="section"></div>
+    </div>
+  </main>
+  <footer class="foot">
+    <div class="wrap">
+      <div class="cols">
+        <div>
+          <a class="logo" href="./"><span class="d" aria-hidden="true">Ð</span><span>Dogecoin<span class="tld">.Store</span></span></a>
+          <p class="small muted">Accept, reward and trace Dogecoin. Payments go wallet to wallet; Dogecoin.Store never holds funds or keys.</p>
+          <p class="small"><span id="status" class="status-dot">Checking BossOS…</span></p>
+        </div>
+        <div><h4>ÐTags</h4><ul>
+          <li><a href="./#explore">Explore</a></li>
+          <li><a href="create.html">Create a ÐTag</a></li>
+          <li><a href="earnings.html">My earnings</a></li>
+          <li><a href="assets/sticker.svg" download="dogecoin-accepted-sticker.svg">Window sticker</a></li>
+        </ul></div>
+        <div><h4>Help</h4><ul>
+          <li><a href="how.html">How ÐTags work</a></li>
+          <li><a href="how.html#safety">Safety</a></li>
+          <li><a href="https://github.com/bossbuilders/dogecoin.store" rel="noopener">Source code</a></li>
+        </ul></div>
+        <div><h4>Ecosystem</h4><ul>
+          <li><a href="https://bossbuilders.ca" rel="noopener">BossOS</a></li>
+          <li><a href="https://bossbuilders.ca/wallet/hub" rel="noopener">OG Wallet</a></li>
+        </ul></div>
+      </div>
+      <p class="legal">Operated by Bâtisseurs Entrepreneurs Inc., a software and technology services company. Dogecoin.Store does not custody customer or stakeholder funds. Dogecoin payments can't be reversed; check the details before you send.</p>
+    </div>
+  </footer>
+  <script src="assets/qrcode-generator.js"></script>
+  <script type="module" src="assets/accept.js"></script>
+</body>
+</html>

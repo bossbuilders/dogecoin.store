@@ -1,11 +1,17 @@
-# dogecoin.store
-Dogecoin.Store — Dogecoin-powered marketplace and independent BossOS ecosystem entry point.
+# Dogecoin.Store
 
-This is the **static, non-custodial fallback** for BossOS: it stays online when
-bossbuilders.ca is down. No server, no database, no keys. Buyers pay merchants'
-own Dogecoin addresses and payments are confirmed on the public blockchain.
+**Accept, reward and trace Dogecoin.** Live at [dogecoin.store](https://dogecoin.store).
 
-- Design and roadmap: [docs/FALLBACK.md](docs/FALLBACK.md)
-- Catalog: `data/catalog.json` (validate with `python3 scripts/validate_catalog.py`)
-- Local preview: `python3 -m http.server` then open http://localhost:8000
-- Deploys to GitHub Pages on push to `main` (`.github/workflows/pages.yml`)
+ÐTags give any product or service its own Dogecoin QR code, address and signed split, so
+everyone who took part in a sale gets their share. It's non-custodial, hosted on GitHub
+Pages, and needs no changes to BossOS. See [docs/DTAG.md](docs/DTAG.md).
+
+| Path | What |
+|---|---|
+| `index.html`, `t.html`, `create.html`, `accept.html`, `earnings.html`, `how.html` | The site |
+| `assets/ledger.js` | Sales, shares, payouts and balances from on-chain history |
+| `assets/verify.js` | DOGE-ACTION:v1 signature checks (OG Wallet compatible) |
+| `data/catalog.json` | Published ÐTags (validated in CI) |
+| `scripts/validate_catalog.py` | CI validator |
+
+Tests: `python3 tests/test_doge_crypto.py && python3 tests/test_dtag.py && node --test tests/js/*.test.mjs`

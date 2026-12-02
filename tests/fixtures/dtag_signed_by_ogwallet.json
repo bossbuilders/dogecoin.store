@@ -1,0 +1,61 @@
+{
+ "id": "DSTAG-UU52OSSE",
+ "address": "DNgkJakQ1dzztBQ6otVVtVhn6RT7xZ9ZJQ",
+ "business": "Café Doge ☕",
+ "category": "Food",
+ "kind": "product",
+ "title": "Latte",
+ "description": "Oat latte",
+ "price_doge": "25",
+ "url": "https://example.com",
+ "listing_signature": {
+  "nonce": "n1",
+  "timestamp": 1764700000,
+  "sig": "H8ZgIS/YmtRV8QzuXINO9w1xFF/SCE/w4dDGR+lrdblrJtDmow0PanO1qRF4F2uwvZngcorYtxX0sYJlXG4auvw="
+ },
+ "versions": [
+  {
+   "version": 1,
+   "effective_from": 1764700060,
+   "allocations": [
+    {
+     "name": "Café Doge",
+     "role": "owner",
+     "address": "DNgkJakQ1dzztBQ6otVVtVhn6RT7xZ9ZJQ",
+     "bps": 7000
+    },
+    {
+     "name": "Artist",
+     "role": "creator",
+     "address": "DKRGKZGjkENXbB5E5CrL4QJuHZhBxgwKrv",
+     "bps": 2000
+    },
+    {
+     "name": "Printer",
+     "role": "supplier",
+     "address": "DUPvcUCktRufEfkbmCpRpQ2Fqdb5Uv1tQS",
+     "bps": 1000
+    }
+   ],
+   "signature": {
+    "nonce": "n2",
+    "timestamp": 1764700000,
+    "sig": "IEA6hiVt2/fo7soV39yYke+3T/qqHLd+gVAoKZ/Wj1OcSC7SB5laTe9XLaeCye//4ezAZg1HzPHBLrVoHahho8M="
+   },
+   "accepts": [
+    {
+     "address": "DKRGKZGjkENXbB5E5CrL4QJuHZhBxgwKrv",
+     "nonce": "acc-artist",
+     "timestamp": 1764700010,
+     "sig": "IIk1h8XeN7AABjpA7nAyQcfkEZ/9kHCvoTQwbNYdkqvNaSC7hWpZXXDQdqy2Z3eD/vn/1KnIBJPGhoP38rUvinM="
+    },
+    {
+     "address": "DUPvcUCktRufEfkbmCpRpQ2Fqdb5Uv1tQS",
+     "nonce": "acc-printer",
+     "timestamp": 1764700010,
+     "sig": "IH+3hQbe5Uw4MSdBWDw8I/JiKiPC8alWCjScMzLxZurhcQ+mTokokGI6ztCqQEzujRMVreMwUf1S4uiw1udrTRE="
+    }
+   ]
+  }
+ ]
+}
