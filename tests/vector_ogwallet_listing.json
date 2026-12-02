@@ -1,0 +1,26 @@
+{
+  "merchant": {
+    "id": "cafe-doge",
+    "name": "Café Doge ☕",
+    "category": "Food",
+    "controller_address": "DAb5UKPYyvmMQiWC3icUW4gwv3UzMLMvyX",
+    "address": "DAb5UKPYyvmMQiWC3icUW4gwv3UzMLMvyX",
+    "tip_jar": true,
+    "verified": false,
+    "listings": [
+      {
+        "id": "cafe-doge-1",
+        "title": "Latte",
+        "kind": "product",
+        "price_doge": "12.5"
+      }
+    ],
+    "signature": {
+      "address": "DAb5UKPYyvmMQiWC3icUW4gwv3UzMLMvyX",
+      "nonce": "vector-nonce",
+      "timestamp": 1764633600,
+      "sig": "H4AEkKHwCDhwDswj5h1Dr+goW/KdM3z9IkUo3ysfpbomKG6qBGoa3fKiYODdJc6OWuYoX4A7jHU9rQj1zud2N2w="
+    }
+  },
+  "message": "DOGE-ACTION:v1\n{\"action\":\"marketplace.listing.publish\",\"address\":\"DAb5UKPYyvmMQiWC3icUW4gwv3UzMLMvyX\",\"merchant\":{\"address\":\"DAb5UKPYyvmMQiWC3icUW4gwv3UzMLMvyX\",\"category\":\"Food\",\"controller_address\":\"DAb5UKPYyvmMQiWC3icUW4gwv3UzMLMvyX\",\"id\":\"cafe-doge\",\"listings\":[{\"id\":\"cafe-doge-1\",\"kind\":\"product\",\"price_doge\":\"12.5\",\"title\":\"Latte\"}],\"name\":\"Café Doge ☕\",\"tip_jar\":true,\"verified\":false},\"nonce\":\"vector-nonce\",\"timestamp\":1764633600}"
+}
