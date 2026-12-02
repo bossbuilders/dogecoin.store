@@ -75,3 +75,15 @@ dialog label{display:flex;flex-direction:column;gap:5px;font-size:14px;color:var
 code{background:#0a0a0a;border:1px solid #222;border-radius:6px;padding:1px 5px;font-size:12px}
 .foot{text-align:center;color:var(--muted);font-size:13px;padding:30px 16px;border-top:1px solid #161616;margin-top:40px}
 @media (max-width:720px){.filters,.filters input,.filters select{width:100%}}
+.badge.ok{border-color:#1f6f4c;color:var(--ok)}
+.badge.bad{border-color:#7a2a2c;color:var(--danger)}
+.tags{display:flex;flex-wrap:wrap;gap:4px}
+.links{display:flex;gap:12px;flex-wrap:wrap}
+.row.tight{gap:8px;margin:6px 0 0}
+.grow{flex:1}
+.warn{color:var(--danger)}
+.form .check{flex-direction:row;align-items:center;gap:8px}
+.form .check input{width:auto}
+.stack{display:flex;flex-direction:column;gap:5px;font-size:14px;color:var(--muted);margin:12px 0}
+.proof code{word-break:break-all}
+#m-sign{margin-top:16px}

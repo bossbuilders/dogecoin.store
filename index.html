@@ -51,27 +51,36 @@
 
     <section id="merchants" class="panel">
       <h2>List your Dogecoin business</h2>
-      <p class="muted">Fill this in to generate your listing. Nothing is sent anywhere from this page — copy the result and send it to Boss Builders, or open a pull request on the catalog.</p>
+      <p class="muted">Your listing is signed by your own Dogecoin wallet, using the same DOGE-ACTION:v1 signatures as BossOS and OG Wallet. Nobody, including us, can change your payment address without the signature breaking. Nothing leaves this page.</p>
       <div class="form">
         <label>Business name<input id="m-name" maxlength="80"></label>
         <label>Category<input id="m-cat" maxlength="40" placeholder="e.g. Food, Transport, Services"></label>
         <label class="wide">Short description<input id="m-desc" maxlength="200"></label>
-        <label class="wide">Dogecoin receiving address<input id="m-addr" maxlength="40" spellcheck="false" autocomplete="off"></label>
+        <label class="wide">Controller wallet (signs your listing, starts with D)<input id="m-ctrl" maxlength="40" spellcheck="false" autocomplete="off"></label>
+        <label class="wide">Payment address (optional: a DOGExecutive / DAO treasury 9… address; defaults to controller)<input id="m-addr" maxlength="40" spellcheck="false" autocomplete="off"></label>
         <label>First item<input id="m-item" maxlength="80"></label>
         <label>Price (DOGE)<input id="m-price" type="number" min="0" step="0.01"></label>
+        <label class="check wide"><input id="m-tip" type="checkbox" checked> Accept tips</label>
       </div>
       <p id="m-msg" class="msg"></p>
-      <button id="m-gen" class="btn primary" type="button">Generate listing</button>
+      <button id="m-gen" class="btn primary" type="button">1. Prepare listing</button>
+      <div id="m-sign" class="hidden">
+        <p class="small muted">Sign this exact message (both lines) with your controller wallet: OG Wallet's message signer, or Dogecoin Core <code>signmessage</code>.</p>
+        <pre id="m-tosign" class="code"></pre>
+        <button id="m-copy" class="mini" type="button">Copy message</button>
+        <label class="stack">Signature (base64)<input id="m-sig" spellcheck="false" autocomplete="off"></label>
+        <button id="m-verify" class="btn primary" type="button">2. Verify signature</button>
+      </div>
       <pre id="m-out" class="code hidden"></pre>
     </section>
 
     <section id="how" class="panel">
       <h2>How it works</h2>
       <ol class="steps">
-        <li><b>Pick an item.</b> Every listing shows the merchant's own Dogecoin address.</li>
+        <li><b>Pick an item.</b> Each listing is signed by the merchant's own Dogecoin wallet, and the page checks that signature before it lets you pay.</li>
         <li><b>Pay from any wallet.</b> Scan the QR code or open it in OG Wallet, Dogecoin Core or any Dogecoin wallet.</li>
         <li><b>Confirm on-chain.</b> This page checks the public Dogecoin blockchain for your payment and gives you a receipt.</li>
-        <li><b>Fulfilment.</b> The merchant (or BossOS, for DOGExecutive NFTs) fulfils your order using your receipt reference.</li>
+        <li><b>Fulfilment.</b> Your receipt carries a BossPay payment intent and the transaction ID, so the merchant, or BossOS for DOGExecutive NFTs, can verify and fulfil the order.</li>
       </ol>
       <p class="muted small">Dogecoin.Store is a static site with no server or database, so it stays up when BossOS is down. Payments are final on the blockchain; check the address before you send.</p>
     </section>
@@ -89,6 +98,7 @@
     <div id="p-qr" class="qr"></div>
     <p class="addr-line">Send to <code id="p-addr"></code> <button id="p-copy" class="mini" type="button">Copy</button></p>
     <p class="muted small">Order reference <code id="p-ref"></code></p>
+    <p class="muted small proof">BossPay proof <code id="p-proof"></code> <button id="p-copy-intent" class="mini" type="button">Copy payment intent</button></p>
     <div class="row">
       <a id="p-open" class="btn primary" href="#">Open in wallet</a>
       <button id="p-check" class="btn ghost" type="button">I've paid — check</button>
@@ -98,6 +108,6 @@
   </dialog>
 
   <script src="assets/qrcode-generator.js"></script>
-  <script src="assets/app.js"></script>
+  <script type="module" src="assets/app.js"></script>
 </body>
 </html>

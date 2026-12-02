@@ -23,7 +23,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate catalog (addresses, ids, prices)
-        run: python3 scripts/validate_catalog.py data/catalog.json
+        run: |
+          python3 tests/test_doge_crypto.py
+          python3 scripts/validate_catalog.py data/catalog.json
       - name: Assemble site (public files only)
         run: |
           mkdir -p _site

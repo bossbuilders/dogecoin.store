@@ -11,6 +11,8 @@ import re
 import sys
 from decimal import Decimal, InvalidOperation
 
+from doge_crypto import check_merchant_signature
+
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
@@ -46,8 +48,9 @@ def valid_price(p):
     return d > 0 and -d.as_tuple().exponent <= 8
 
 
-def validate(cat):
+def validate(cat, warnings=None):
     errors = []
+    warnings = warnings if warnings is not None else []
     for key in ("version", "primary", "explorer", "merchants"):
         if key not in cat:
             errors.append(f"missing top-level '{key}'")
@@ -67,6 +70,14 @@ def validate(cat):
         addr = m.get("address", "")
         if addr and not is_doge_address(addr):
             errors.append(f"{mid}: invalid Dogecoin address {addr!r}")
+        ctrl = m.get("controller_address", "")
+        if ctrl and not (is_doge_address(ctrl) and ctrl.startswith("D")):
+            errors.append(f"{mid}: controller_address must be a valid D... address")
+        status, reason = check_merchant_signature(m)
+        if status == "invalid":
+            errors.append(f"{mid}: listing signature invalid ({reason})")
+        elif status == "unsigned" and addr:
+            warnings.append(f"{mid}: takes payments but is not signed by its controller wallet")
         for url_key in ("url", "image"):
             u = m.get(url_key)
             if u and not (u.startswith("https://") or u.startswith("assets/")):
@@ -87,7 +98,10 @@ def main():
     path = sys.argv[1] if len(sys.argv) > 1 else "data/catalog.json"
     with open(path, encoding="utf-8") as f:
         cat = json.load(f)
-    errors = validate(cat)
+    warnings = []
+    errors = validate(cat, warnings)
+    for w in warnings:
+        print("WARNING:", w)
     for e in errors:
         print("ERROR:", e)
     n = sum(len(m.get("listings", [])) for m in cat.get("merchants", []))
