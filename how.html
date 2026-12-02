@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How ÐTags work — Dogecoin.Store</title>
+  <meta name="description" content="Dogecoin QR codes with signed splits: how sales, shares and payouts work.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://api.blockcypher.com https://bossbuilders.ca; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#0b0b0b">
+  <meta property="og:title" content="How ÐTags work — Dogecoin.Store">
+  <meta property="og:description" content="Dogecoin QR codes with signed splits: how sales, shares and payouts work.">
+  <link rel="icon" href="assets/sticker.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/cardo-regular.woff" as="font" type="font/woff" crossorigin>
+  <link rel="stylesheet" href="assets/store.css">
+</head>
+<body>
+  <a class="sr" href="#main">Skip to content</a>
+  <header class="top">
+    <div class="wrap">
+      <a class="logo" href="./" aria-label="Dogecoin.Store home"><span class="d" aria-hidden="true">Ð</span><span>Dogecoin<span class="tld">.Store</span></span></a>
+      <span></span>
+      <div class="tools">
+        <a class="tool hide-m" href="./#explore"><span class="lbl">Explore</span><span class="sr">Explore ÐTags</span></a>
+        <a class="tool hide-m" href="earnings.html"><span class="lbl">My earnings</span><span class="sr">My earnings</span></a>
+        <a class="tool wallet" href="https://bossbuilders.ca/wallet/hub" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h2"/><path d="M3 9h15a3 3 0 0 1 3 3"/></svg><span class="lbl">OG Wallet</span></a>
+        <a class="btn sm" href="create.html">Create a ÐTag</a>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    <div class="wrap"><article class="prose">
+      <h1>How ÐTags work</h1>
+      <p>A ÐTag is a Dogecoin QR code for one product or service. It has its own Dogecoin address and a split: who gets what share of every sale. Customers pay in DOGE. The business pays each stakeholder their share. Everything is checked against the public Dogecoin blockchain.</p>
+
+      <h2>For customers</h2>
+      <p>Scan the ÐTag and pay from OG Wallet or any Dogecoin wallet. The page shows exactly who your payment is shared with before you pay. Tap <b>I've paid — check</b> to see your payment arrive and how it was split.</p>
+
+      <h2>For businesses</h2>
+      <ol>
+        <li><b>Create a ÐTag.</b> Describe the product or service and give it a fresh Dogecoin address from OG Wallet, used only for this ÐTag.</li>
+        <li><b>Set the split.</b> Your business, plus anyone who takes part: a designer, a supplier, a driver, whoever brought the customer. Shares must add up to exactly 100%.</li>
+        <li><b>Sign.</b> The ÐTag's wallet signs the listing and the split. Each stakeholder signs to accept their share from their own wallet.</li>
+        <li><b>Publish and print.</b> Your ÐTag gets a page and a printable QR card.</li>
+        <li><b>Settle.</b> The ÐTag page shows what each stakeholder is owed from confirmed sales. Pay them from the ÐTag's wallet in OG Wallet; the page counts each payout as soon as it's on the blockchain.</li>
+      </ol>
+
+      <h2>For stakeholders</h2>
+      <p>You'll get a link from the business showing the full split. If you agree, sign with your own wallet and send back the acceptance code. Check <a href="earnings.html">My earnings</a> any time to see what you've earned, been paid, and are owed.</p>
+
+      <h2>How the numbers are worked out</h2>
+      <ul>
+        <li>Every payment into a ÐTag's address from someone else is a sale.</li>
+        <li>Each sale is shared using the split that was in force at that moment. A split only applies once the ÐTag's wallet and every stakeholder have signed it. Changing a split creates a new version; past sales keep their original split.</li>
+        <li>Shares are worked out in whole koinu (0.00000001 DOGE). Any rounding remainder goes to the first line, the business.</li>
+        <li>A payment from the ÐTag's address to a stakeholder is a payout to them. What they're owed is what they've earned from confirmed sales, minus what they've been paid.</li>
+        <li>Sales made before any signed split, and the business's own share, stay in the ÐTag's wallet.</li>
+      </ul>
+
+      <h2 id="safety">Safety</h2>
+      <ul>
+        <li><b>No one in the middle holds the money.</b> Customers pay the ÐTag's wallet, which the business controls. Dogecoin.Store never has keys and never touches funds.</li>
+        <li><b>Nobody can change a ÐTag without signing.</b> If a price, address or share is edited without the right signatures, the page shows it and turns payments off.</li>
+        <li><b>We never ask for your private key or recovery phrase.</b> Signing a message only proves you control an address. It can't move funds. Anyone who asks for your keys is not us.</li>
+        <li><b>Dogecoin payments can't be reversed.</b> Check the ÐTag's name and the amount before you send.</li>
+        <li><b>ÐTags are public.</b> Names, addresses and shares are visible to anyone. Don't put private details in them.</li>
+        <li>Shares in a ÐTag are payments for taking part in a sale. They aren't an investment, and nothing here promises any return.</li>
+      </ul>
+
+      <h2>OG Wallet and BossOS</h2>
+      <p>ÐTags use OG Wallet's own Sign Message and Send screens, and the same DOGE-ACTION signatures as BossOS. They don't need BossOS to be online: if bossbuilders.ca is down, ÐTags keep working with any Dogecoin wallet.</p>
+    </article></div>
+  </main>
+  <footer class="foot">
+    <div class="wrap">
+      <div class="cols">
+        <div>
+          <a class="logo" href="./"><span class="d" aria-hidden="true">Ð</span><span>Dogecoin<span class="tld">.Store</span></span></a>
+          <p class="small muted">Accept, reward and trace Dogecoin. Payments go wallet to wallet; Dogecoin.Store never holds funds or keys.</p>
+          <p class="small"><span id="status" class="status-dot">Checking BossOS…</span></p>
+        </div>
+        <div><h4>ÐTags</h4><ul>
+          <li><a href="./#explore">Explore</a></li>
+          <li><a href="create.html">Create a ÐTag</a></li>
+          <li><a href="earnings.html">My earnings</a></li>
+          <li><a href="assets/sticker.svg" download="dogecoin-accepted-sticker.svg">Window sticker</a></li>
+        </ul></div>
+        <div><h4>Help</h4><ul>
+          <li><a href="how.html">How ÐTags work</a></li>
+          <li><a href="how.html#safety">Safety</a></li>
+          <li><a href="https://github.com/bossbuilders/dogecoin.store" rel="noopener">Source code</a></li>
+        </ul></div>
+        <div><h4>Ecosystem</h4><ul>
+          <li><a href="https://bossbuilders.ca" rel="noopener">BossOS</a></li>
+          <li><a href="https://bossbuilders.ca/wallet/hub" rel="noopener">OG Wallet</a></li>
+        </ul></div>
+      </div>
+      <p class="legal">Operated by Bâtisseurs Entrepreneurs Inc., a software and technology services company. Dogecoin.Store does not custody customer or stakeholder funds. Dogecoin payments can't be reversed; check the details before you send.</p>
+    </div>
+  </footer>
+  <script src="assets/qrcode-generator.js"></script>
+  <script type="module" src="assets/home-lite.js"></script>
+</body>
+</html>

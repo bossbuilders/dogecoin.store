@@ -1,9 +1,8 @@
-Copyright 2011 The Bitter Project Authors (https://github.com/solmatas/BitterPro)
-with Reserved Font Name "Bitter Pro".
+Copyright (c) 2002-2011, David J. Perry (hospes02@scholarsfonts.net)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
-https://openfontlicense.org
+http://scripts.sil.org/OFL
 
 
 -----------------------------------------------------------

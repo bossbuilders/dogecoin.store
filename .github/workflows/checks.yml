@@ -1,0 +1,20 @@
+name: Checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python3 tests/test_doge_crypto.py
+      - run: python3 tests/test_dtag.py
+      - run: node --test tests/js/*.test.mjs
+      - run: python3 scripts/validate_catalog.py data/catalog.json
