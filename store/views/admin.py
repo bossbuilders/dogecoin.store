@@ -22,6 +22,25 @@ def _price_to_form(currency, minor):
     return doge_str(minor).replace(",", "") if currency == "DOGE" else f"{minor / 100:.2f}"
 
 
+def _seller_scope():
+    """Staff and admins see every product. An approved merchant sees only their own seller's products."""
+    me = current_user()
+    if ROLE_RANK.get(me["role"], 0) >= ROLE_RANK["staff"]:
+        return None
+    s = query("SELECT * FROM sellers WHERE owner_user_id=? AND status='approved'", (me["id"],), one=True)
+    if not s:
+        abort(403)
+    return s
+
+
+def _scoped_product(pid):
+    p = catalog.product(pid=pid, include_inactive=True) or abort(404)
+    s = _seller_scope()
+    if s and p["seller_id"] != s["id"]:
+        abort(404)
+    return p, s
+
+
 @bp.get("/")
 @role_required("staff")
 def dashboard():
@@ -45,21 +64,21 @@ def dashboard():
 
 # ---------------- products ----------------
 @bp.get("/products")
-@role_required("staff")
+@role_required("merchant")
 def products():
     q = (request.args.get("q") or "").strip()
     status = request.args.get("status") or None
-    rows = catalog.products(q=q or None, status=status, sort="new", limit=500)
-    return render_template("admin/products.html", rows=rows, q=q, status=status)
+    sc = _seller_scope()
+    rows = catalog.products(q=q or None, status=status, sort="new", limit=500, seller_id=sc["id"] if sc else None)
+    return render_template("admin/products.html", rows=rows, q=q, status=status, merchant=sc)
 
 
 @bp.route("/products/new", methods=["GET", "POST"])
 @bp.route("/products/<int:pid>", methods=["GET", "POST"])
-@role_required("staff")
+@role_required("merchant")
 def product_edit(pid=None):
-    p = catalog.product(pid=pid, include_inactive=True) if pid else None
-    if pid and not p:
-        abort(404)
+    sc = _seller_scope()
+    p, _ = _scoped_product(pid) if pid else (None, sc)
     if request.method == "POST":
         f = request.form
         title = (f.get("title") or "").strip()[:140]
@@ -80,6 +99,13 @@ def product_edit(pid=None):
             requires_shipping=1 if f.get("requires_shipping") else 0, is_customizable=1 if f.get("is_customizable") else 0,
             status=f.get("status") if f.get("status") in ("draft", "active", "archived") else "draft",
             is_featured=1 if f.get("is_featured") else 0, weight_grams=int(f.get("weight_grams") or 0) or None, updated_at=now())
+        if sc:  # merchants: own seller only, no featuring, and going live needs an admin's approval
+            current = p["status"] if p else "draft"
+            fields.update(seller_id=sc["id"], is_featured=p["is_featured"] if p else 0)
+            if fields["status"] == "active" and current != "active":
+                fields["status"] = current
+            if f.get("submit_review") and fields["status"] != "active":
+                fields.update(review_requested_at=now(), review_note="")
         con = get_db()
         with transaction(con):
             if p:
@@ -93,25 +119,26 @@ def product_edit(pid=None):
                 pid = con.execute(f"INSERT INTO products({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))})",
                                   tuple(fields.values())).lastrowid
                 con.execute("INSERT INTO product_variants(product_id, sku) VALUES (?, NULL)", (pid,))
-            con.execute("DELETE FROM product_collections WHERE product_id=?", (pid,))
-            for cid in f.getlist("collections"):
-                con.execute("INSERT OR IGNORE INTO product_collections(product_id, collection_id) VALUES (?,?)", (pid, int(cid)))
+            if not sc:
+                con.execute("DELETE FROM product_collections WHERE product_id=?", (pid,))
+                for cid in f.getlist("collections"):
+                    con.execute("INSERT OR IGNORE INTO product_collections(product_id, collection_id) VALUES (?,?)", (pid, int(cid)))
         audit("product.save", "product", pid, status=fields["status"], price=f"{currency}:{price}")
-        flash("Product saved.", "ok")
+        flash("Sent for review. It goes live once it's approved." if sc and f.get("submit_review") else "Product saved.", "ok")
         return redirect(url_for("admin.product_edit", pid=pid))
     return render_template("admin/product_edit.html", p=p, variants=catalog.variants(pid, active_only=False) if p else [],
                            images=catalog.images(pid) if p else [], cats=catalog.categories(active_only=False),
                            cols=catalog.collections(active_only=False),
-                           sellers=query("SELECT * FROM sellers ORDER BY is_house DESC, name"),
+                           sellers=query("SELECT * FROM sellers ORDER BY is_house DESC, name"), merchant=sc,
                            in_cols={c["id"] for c in catalog.product_collections(pid)} if p else set(),
                            price_text=_price_to_form(p["price_currency"], p["price_minor"]) if p else "0",
                            compare_text=_price_to_form(p["price_currency"], p["compare_at_minor"]) if p else "")
 
 
 @bp.post("/products/<int:pid>/variants")
-@role_required("staff")
+@role_required("merchant")
 def variants_save(pid):
-    p = catalog.product(pid=pid, include_inactive=True) or abort(404)
+    p, _ = _scoped_product(pid)
     f = request.form
     con = get_db()
     try:
@@ -151,9 +178,9 @@ def variants_save(pid):
 
 
 @bp.post("/products/<int:pid>/images")
-@role_required("staff")
+@role_required("merchant")
 def images_upload(pid):
-    catalog.product(pid=pid, include_inactive=True) or abort(404)
+    _scoped_product(pid)
     rate_limit("upload")
     f = request.files.get("image")
     if not f:
@@ -173,8 +200,9 @@ def images_upload(pid):
 
 
 @bp.post("/products/<int:pid>/images/<int:iid>/delete")
-@role_required("staff")
+@role_required("merchant")
 def image_delete(pid, iid):
+    _scoped_product(pid)
     execute("DELETE FROM product_images WHERE id=? AND product_id=?", (iid, pid))
     audit("product.image_delete", "product", pid, image=iid)
     return redirect(url_for("admin.product_edit", pid=pid) + "#images")
@@ -343,6 +371,126 @@ def refund_action(rid):
     return redirect(url_for("admin.order_detail", number=o["number"]))
 
 
+# ---------------- approvals (each decision is signed in OG Wallet) ----------------
+APPROVAL_TARGETS = ("seller", "product", "ad", "ad_creative")
+
+
+@bp.get("/approvals")
+@role_required("admin")
+def approvals():
+    return render_template(
+        "admin/approvals.html",
+        sellers=query("SELECT s.*, u.wallet_address AS owner_wallet FROM sellers s LEFT JOIN users u ON u.id=s.owner_user_id "
+                      "WHERE s.status='pending' AND s.applied_at IS NOT NULL ORDER BY s.applied_at"),
+        products=query("SELECT p.*, s.name AS seller_name FROM products p LEFT JOIN sellers s ON s.id=p.seller_id "
+                       "WHERE p.review_requested_at IS NOT NULL AND p.status!='active' ORDER BY p.review_requested_at"),
+        ads=query("SELECT a.*, sl.name AS slot_name FROM ads a JOIN ad_slots sl ON sl.id=a.slot_id "
+                  "WHERE a.status='in_review' ORDER BY a.updated_at"),
+        creatives=query("SELECT a.*, sl.name AS slot_name FROM ads a JOIN ad_slots sl ON sl.id=a.slot_id "
+                        "WHERE a.pending_image_path IS NOT NULL AND a.status IN ('approved','in_review') ORDER BY a.updated_at"),
+        images={p_["id"]: catalog.images(p_["id"]) for p_ in query(
+            "SELECT id FROM products WHERE review_requested_at IS NOT NULL AND status!='active'")})
+
+
+def _approval_label(target, tid):
+    if target == "seller":
+        r = query("SELECT name FROM sellers WHERE id=?", (tid,), one=True)
+    elif target == "product":
+        r = query("SELECT title AS name FROM products WHERE id=?", (tid,), one=True)
+    else:
+        r = query("SELECT title AS name FROM ads WHERE id=?", (tid,), one=True)
+    return r["name"] if r else None
+
+
+@bp.post("/approvals/decide")
+@role_required("admin")
+def approvals_decide():
+    from .. import actions
+    f = request.form
+    target, decision = f.get("target"), f.get("decision")
+    if target not in APPROVAL_TARGETS or decision not in ("approve", "reject"):
+        abort(400)
+    tid = int(f.get("id") or 0)
+    name = _approval_label(target, tid) or abort(404)
+    label = {"seller": "seller", "product": "product", "ad": "ad", "ad_creative": "new ad image"}[target]
+    try:
+        token = actions.start("admin.decide", current_user(), {
+            "decision": decision, "target": target, "id": tid, "name": name, "note": (f.get("note") or "").strip()[:300]},
+            title=f"{decision.capitalize()} {label}: {name}", summary=f"Dogecoin.Store admin decision: {decision} {label} '{name}'.")
+    except actions.ActionError as e:
+        flash(str(e), "err")
+        return redirect(url_for("admin.approvals"))
+    return redirect(url_for("act.show", token=token))
+
+
+def _decide(payload, user, a):
+    from .. import actions, ads
+    fresh = query("SELECT role FROM users WHERE id=?", (user["id"],), one=True)
+    if not fresh or fresh["role"] != "admin":
+        raise actions.ActionError("Only an admin can approve.")
+    target, tid, ok, note, t = payload["target"], int(payload["id"]), payload["decision"] == "approve", payload["note"], now()
+    con = get_db()
+    with transaction(con):
+        if target == "seller":
+            sel = con.execute("SELECT * FROM sellers WHERE id=?", (tid,)).fetchone()
+            if not sel or sel["status"] != "pending":
+                raise actions.ActionError("That application was already decided.")
+            con.execute("UPDATE sellers SET status=?, reviewed_at=?, review_note=? WHERE id=?",
+                        ("approved" if ok else "suspended", t, note, tid))
+            if ok and sel["owner_user_id"]:
+                con.execute("UPDATE users SET role='merchant' WHERE id=? AND role='customer'", (sel["owner_user_id"],))
+        elif target == "product":
+            p_ = con.execute("SELECT * FROM products WHERE id=?", (tid,)).fetchone()
+            if not p_ or not p_["review_requested_at"]:
+                raise actions.ActionError("That product isn't waiting for review.")
+            con.execute("UPDATE products SET status=?, review_requested_at=NULL, review_note=?, updated_at=? WHERE id=?",
+                        ("active" if ok else p_["status"], note, t, tid))
+        elif target == "ad":
+            ads.decide(con, tid, ok, note)
+        else:
+            ads.decide_creative(con, tid, ok, note)
+    flash(f"{'Approved' if ok else 'Rejected'}: {payload['name']}.", "ok")
+    return url_for("admin.approvals")
+
+
+def _register_actions():
+    from .. import actions
+    actions.handler("admin.decide")(_decide)
+
+
+_register_actions()
+
+
+# ---------------- advertising ----------------
+@bp.route("/ads", methods=["GET", "POST"])
+@role_required("admin")
+def ads_page():
+    from .. import ads
+    if request.method == "POST":
+        if request.form.get("sync"):
+            try:
+                ads.sync(force=True)
+                flash("Checked the blockchain for ad payments.", "ok")
+            except chain.ChainError as e:
+                flash(f"Couldn't read the blockchain: {e}", "err")
+        else:
+            sid = int(request.form.get("slot_id") or 0)
+            try:
+                price = parse_doge(request.form.get("price") or "0")
+            except ValueError as e:
+                flash(f"Price: {e}", "err")
+                return redirect(url_for("admin.ads_page"))
+            execute("UPDATE ad_slots SET name=?, description=?, price_koinu_week=?, is_active=? WHERE id=?",
+                    ((request.form.get("name") or "")[:60], (request.form.get("description") or "")[:300], price,
+                     1 if request.form.get("is_active") else 0, sid))
+            audit("ads.slot", "ad_slot", sid, price=price)
+            flash("Ad space saved.", "ok")
+        return redirect(url_for("admin.ads_page"))
+    return render_template("admin/ads.html", slots=ads.slots(active_only=False), addr=ads.address(),
+                           rows=query("SELECT a.*, sl.name AS slot_name FROM ads a JOIN ad_slots sl ON sl.id=a.slot_id "
+                                      "ORDER BY a.created_at DESC LIMIT 200"), now=now())
+
+
 # ---------------- tip jar ----------------
 @bp.route("/tips", methods=["GET", "POST"])
 @role_required("admin")
@@ -383,6 +531,12 @@ def settings_page():
             if k == "receiving_address" and raw.strip() and not is_address(raw.strip()):
                 flash("The receiving address isn't a valid Dogecoin address. Nothing was saved.", "err")
                 return redirect(request.url)
+            if k == "ads_address" and raw.strip():
+                others = {(request.form.get(x) or settings.get(x) or "").strip() for x in ("receiving_address", "tip_address")}
+                if not is_address(raw.strip()) or raw.strip() in others:
+                    flash("The advertising address must be a valid Dogecoin address, separate from the order and tip addresses."
+                          " Nothing was saved.", "err")
+                    return redirect(request.url)
             if k == "tip_address" and raw.strip():
                 order_addr = (request.form.get("receiving_address") or settings.get("receiving_address") or "").strip()
                 if not is_address(raw.strip()):

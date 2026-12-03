@@ -1,0 +1,27 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Advertising{% endblock %}
+{% block admin %}
+<h1>Advertising</h1>
+{% if not addr %}<div class="errors"><p>Set an <b>Advertising address</b> in <a href="{{ url_for('admin.settings_page') }}">Payments and settings</a> to open ad sales.</p></div>
+{% else %}<p class="muted">Ads are paid to <code>{{ addr }}</code>. Review paid ads in <a href="{{ url_for('admin.approvals') }}">Approvals</a>.</p>
+<form method="post">{{ m.csrf() }}<button class="btn ghost sm" name="sync" value="1">Check for payments now</button> <a class="btn ghost sm" href="{{ url_for('ads.index') }}">Open the advertise page</a></form>{% endif %}
+
+<h2 class="section-h">Ad spaces</h2>
+{% for s in slots %}
+<form method="post" class="panel">{{ m.csrf() }}<input type="hidden" name="slot_id" value="{{ s.id }}">
+  <div class="form-row three">
+    <div class="field"><label>Name</label><input name="name" value="{{ s.name }}"></div>
+    <div class="field"><label>Price per week (DOGE)</label><input name="price" value="{{ s.price_koinu_week|doge|replace(',', '') }}" inputmode="decimal"></div>
+    <div class="field"><label>Size</label><p>{{ s.width }} × {{ s.height }} px · <code>{{ s.key }}</code></p></div>
+  </div>
+  <div class="field"><label>Description</label><input name="description" value="{{ s.description }}"></div>
+  <label class="check"><input type="checkbox" name="is_active" value="1" {% if s.is_active %}checked{% endif %}> On sale</label>
+  <button class="btn ghost sm">Save</button>
+</form>
+{% endfor %}
+
+<h2 class="section-h">Bookings</h2>
+<div class="scroll"><table class="tbl"><tr><th>Ad</th><th>Space</th><th>Dates</th><th>Status</th><th class="num">Ð</th></tr>
+{% for a in rows %}<tr><td><a href="{{ url_for('ads.show', ad_id=a.id) }}">{{ a.title }}</a><div class="help"><code>{{ a.wallet_address[:8] }}…</code></div></td><td>{{ a.slot_name }}</td>
+<td class="small">{{ a.starts_at|when }}<br>{{ a.ends_at|when }}</td><td>{{ a.status }}{% if a.pending_image_path %}<div class="help">new image waiting</div>{% endif %}</td><td class="num">{{ a.price_koinu|doge }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No bookings yet.</td></tr>{% endfor %}</table></div>
+{% endblock %}

@@ -29,6 +29,8 @@ DEFAULTS = {
                     "A Dogecoin address used ONLY for tips (not the order address). Every payment it receives shows on "
                     "the public tip wall. Blank hides the tip jar."),
     "tip_presets": ("str", "10, 42, 69, 420", "Tip amounts offered (DOGE)", "Comma-separated quick amounts."),
+    "ads_address": ("str", "", "Advertising address",
+                    "Where ad bookings are paid. Use an address only for ads, separate from orders and tips. Blank closes ad sales."),
     "tip_goal_doge": ("int", 0, "Tip jar goal (DOGE)", "Optional milestone shown under the jar. 0 picks the next round number."),
 }
 

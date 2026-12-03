@@ -1,0 +1,133 @@
+"""Seller portal: apply with OG Wallet, then manage your own products and orders once approved."""
+import re
+
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+
+from .. import actions, orders
+from ..catalog import slugify
+from ..db import execute, get_db, now, query, transaction
+from ..security import audit, current_user, login_required, role_required
+
+bp = Blueprint("sell", __name__, url_prefix="/sell")
+WEBSITE = re.compile(r"^https?://[^\s<>\"']{3,200}$")
+SHIP_STATES = ("processing", "shipped", "delivered")
+
+
+def my_seller(user):
+    if not user:
+        return None
+    return query("SELECT * FROM sellers WHERE owner_user_id=? ORDER BY id DESC LIMIT 1", (user["id"],), one=True)
+
+
+def _approved_seller():
+    s = my_seller(current_user())
+    if not s or s["status"] != "approved":
+        abort(403)
+    return s
+
+
+@bp.get("/")
+def home():
+    me = current_user()
+    s = my_seller(me)
+    ctx = {"s": s}
+    if s and s["status"] == "approved":
+        ctx.update(
+            products=query("SELECT status, COUNT(*) n FROM products WHERE seller_id=? GROUP BY status", (s["id"],)),
+            in_review=query("SELECT COUNT(*) n FROM products WHERE seller_id=? AND review_requested_at IS NOT NULL "
+                            "AND status!='active'", (s["id"],), one=True)["n"],
+            recent=_seller_orders(s["id"], limit=8))
+    return render_template("sell/home.html", **ctx)
+
+
+@bp.post("/apply")
+@login_required
+def apply():
+    me = current_user()
+    if not me["wallet_address"]:
+        flash("Link your OG Wallet first. Your shop is paid to that wallet and your application is signed with it.", "err")
+        return redirect(url_for("sell.home"))
+    s = my_seller(me)
+    if s and s["status"] in ("pending", "approved") and s["applied_at"]:
+        flash("You already have an application or a shop.", "err")
+        return redirect(url_for("sell.home"))
+    f = request.form
+    name = (f.get("business") or "").strip()[:60]
+    desc = (f.get("description") or "").strip()[:500]
+    web = (f.get("website") or "").strip()[:200]
+    errors = []
+    if len(name) < 2:
+        errors.append("Enter your business name.")
+    if web and not WEBSITE.match(web):
+        errors.append("The website must start with https://")
+    if errors:
+        for e in errors:
+            flash(e, "err")
+        return redirect(url_for("sell.home"))
+    token = actions.start("seller.apply", me, {
+        "business": name, "description": desc, "website": web, "receiving_address": me["wallet_address"]},
+        title="Apply to sell on Dogecoin.Store",
+        summary=f"Apply as {name}. Customer payments for your products will go to this wallet.")
+    return redirect(url_for("act.show", token=token))
+
+
+@actions.handler("seller.apply")
+def _apply(payload, user, a):
+    s = my_seller(user)
+    t = now()
+    con = get_db()
+    with transaction(con):
+        if s and s["status"] in ("pending", "approved") and s["applied_at"]:
+            raise actions.ActionError("You already have an application or a shop.")
+        if s:
+            con.execute("UPDATE sellers SET name=?, description=?, website=?, receiving_address=?, status='pending', applied_at=?,"
+                        " review_note='' WHERE id=?",
+                        (payload["business"], payload["description"], payload["website"], payload["receiving_address"], t, s["id"]))
+        else:
+            slug = slugify(payload["business"]) or "shop"
+            while con.execute("SELECT 1 FROM sellers WHERE slug=?", (slug,)).fetchone():
+                slug += "-2"
+            con.execute("INSERT INTO sellers(slug, name, description, website, receiving_address, owner_user_id, status, applied_at,"
+                        " created_at) VALUES (?,?,?,?,?,?, 'pending', ?, ?)",
+                        (slug, payload["business"], payload["description"], payload["website"], payload["receiving_address"],
+                         user["id"], t, t))
+    flash("Application signed and sent. You'll be able to add products as soon as it's approved.", "ok")
+    return url_for("sell.home")
+
+
+def _seller_orders(seller_id, limit=200):
+    return query("SELECT o.* FROM orders o WHERE o.id IN (SELECT order_id FROM order_items WHERE seller_id=?) "
+                 "ORDER BY o.created_at DESC LIMIT ?", (seller_id, limit))
+
+
+@bp.get("/orders")
+@role_required("merchant")
+def orders_list():
+    s = _approved_seller()
+    return render_template("sell/orders.html", s=s, rows=_seller_orders(s["id"]), labels=orders.LABELS)
+
+
+@bp.route("/orders/<number>", methods=["GET", "POST"])
+@role_required("merchant")
+def order(number):
+    s = _approved_seller()
+    o = query("SELECT * FROM orders WHERE number=? AND id IN (SELECT order_id FROM order_items WHERE seller_id=?)",
+              (number, s["id"]), one=True) or abort(404)
+    if request.method == "POST":
+        new = request.form.get("status")
+        msg = (request.form.get("message") or "").strip()[:500]
+        if new not in SHIP_STATES:
+            abort(400)
+        con = get_db()
+        try:
+            with transaction(con):
+                orders.set_status(o["id"], new, msg, current_user()["id"], con=con)
+        except orders.OrderError as e:
+            flash(str(e), "err")
+        else:
+            audit("order.status", "order", number, to=new, by="seller", seller=s["id"])
+            flash("Order updated.", "ok")
+        return redirect(url_for("sell.order", number=number))
+    nxt = [st for st in SHIP_STATES if st in orders.TRANSITIONS.get(o["status"], set())]
+    return render_template("sell/order.html", s=s, o=o, items=orders.items(o["id"]), events=orders.events(o["id"]),
+                           next_states=nxt, labels=orders.LABELS)

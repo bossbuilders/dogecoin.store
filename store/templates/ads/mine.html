@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}My ads — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap">
+  <h1>My ads</h1>
+  <div class="scroll"><table class="tbl"><tr><th>Ad</th><th>Space</th><th>Dates</th><th>Status</th></tr>
+  {% for a in rows %}<tr><td><a href="{{ url_for('ads.show', ad_id=a.id) }}">{{ a.title }}</a>{% if a.pending_image_path %}<div class="help">new image in review</div>{% endif %}</td>
+    <td>{{ a.slot_name }}</td><td class="small">{{ a.starts_at|when }}<br>{{ a.ends_at|when }}</td>
+    <td>{{ {'awaiting_payment':'Waiting for payment','in_review':'In review','approved':('Live' if a.starts_at <= now < a.ends_at else ('Scheduled' if a.starts_at > now else 'Finished')),'rejected':'Not approved','expired':'Payment window closed','cancelled':'Cancelled'}.get(a.status, a.status) }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">No ads yet. <a href="{{ url_for('ads.index') }}">Book one</a>.</td></tr>{% endfor %}
+  </table></div>
+</div>
+{% endblock %}

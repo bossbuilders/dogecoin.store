@@ -46,13 +46,16 @@ def create_app(env=None, overrides=None):
     _register_errors(app)
     _register_cli(app)
 
-    from .views import account, admin, api, shop, checkout, tips as tips_views
+    from .views import account, act, admin, ads as ads_views, api, sell, shop, checkout, tips as tips_views
     app.register_blueprint(shop.bp)
     app.register_blueprint(checkout.bp)
     app.register_blueprint(account.bp)
     app.register_blueprint(admin.bp)
     app.register_blueprint(api.bp)
     app.register_blueprint(tips_views.bp)
+    app.register_blueprint(act.bp)
+    app.register_blueprint(sell.bp)
+    app.register_blueprint(ads_views.bp)
 
     @app.get("/media/<path:name>")
     def media(name):
@@ -109,7 +112,36 @@ def _register_context(app):
             "S": settings.all_settings(),
             "nav_categories": catalog.categories(),
             "env": app.config["ENV"],
+            "ad_for": _ad_for,
+            "ad_open": _ad_open,
+            "ad_slot_ratio": _ad_ratio,
+            "pending_approvals": _pending_approvals(),
         }
+
+    def _ad_for(key):
+        from . import ads
+        return ads.live(key)
+
+    def _ad_open(key):
+        from . import ads
+        sl = ads.slot(key)
+        return bool(sl and sl["is_active"] and ads.address())
+
+    def _ad_ratio(key):
+        from . import ads
+        sl = ads.slot(key)
+        return f'{sl["width"]}/{sl["height"]}' if sl else "4/1"
+
+    def _pending_approvals():
+        u = current_user()
+        if not u or u["role"] != "admin":
+            return 0
+        from .db import query as q
+        return q("SELECT (SELECT COUNT(*) FROM sellers WHERE status='pending' AND applied_at IS NOT NULL)"
+                 " + (SELECT COUNT(*) FROM products WHERE review_requested_at IS NOT NULL AND status!='active')"
+                 " + (SELECT COUNT(*) FROM ads WHERE status='in_review')"
+                 " + (SELECT COUNT(*) FROM ads WHERE pending_image_path IS NOT NULL AND status IN ('approved','in_review')) AS n",
+                 one=True)["n"]
 
 
 def _register_errors(app):
@@ -181,12 +213,16 @@ def _register_cli(app):
         """Reconcile open payment requests with the blockchain. Run every minute from a timer."""
         from .payments import reconcile_open
         done, failed = reconcile_open()
-        from . import tips
+        from . import ads, tips
         try:
             new_tips = tips.sync(min_interval=tips.SYNC_EVERY_IDLE)
         except chain.ChainError:
             new_tips, failed = 0, failed + 1
-        click.echo(f"checked={done} chain_errors={failed} new_tips={new_tips}")
+        try:
+            ads_paid = ads.sync()
+        except chain.ChainError:
+            ads_paid, failed = 0, failed + 1
+        click.echo(f"checked={done} chain_errors={failed} new_tips={new_tips} ads_paid={ads_paid}")
 
     @app.cli.command("fetch-rates")
     def fetch_rates():

@@ -3,6 +3,7 @@
 {% block title %}{{ title }} — {{ S.store_name }}{% endblock %}
 {% block main %}
 <div class="wrap">
+  {% with key='shop' %}{% include "_ad.html" %}{% endwith %}
   <div class="listing-top">
     <div><h1>{{ title }}</h1>{% if description %}<p class="muted">{{ description }}</p>{% endif %}</div>
     {% if request.endpoint == 'shop.shop' %}

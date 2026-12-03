@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Sell on {{ S.store_name }}{% endblock %}
+{% block description %}Sell your products on Dogecoin.Store. Customers pay your wallet directly in Dogecoin.{% endblock %}
+{% block main %}
+<div class="wrap narrow sell">
+  {% if s and s.status == 'approved' %}
+  <h1>{{ s.name }}</h1>
+  <p class="muted">Your shop is open. Customers pay <code>{{ s.receiving_address[:6] }}…{{ s.receiving_address[-4:] }}</code> directly; the store never holds your Dogecoin.</p>
+  <div class="btn-row">
+    <a class="btn" href="{{ url_for('admin.product_edit') }}">Add a product</a>
+    <a class="btn ghost" href="{{ url_for('admin.products') }}">My products</a>
+    <a class="btn ghost" href="{{ url_for('sell.orders_list') }}">My orders</a>
+    <a class="btn ghost" href="{{ url_for('shop.seller', slug=s.slug) }}">View my shop page</a>
+  </div>
+  <dl class="tj-stats">
+    {% set counts = dict(products|map(attribute='status')|zip(products|map(attribute='n'))) %}
+    <div><dt>Live products</dt><dd>{{ counts.get('active', 0) }}</dd></div>
+    <div><dt>Drafts</dt><dd>{{ counts.get('draft', 0) }}</dd></div>
+    <div><dt>Waiting for approval</dt><dd>{{ in_review }}</dd></div>
+  </dl>
+  <h3 class="section-h">Recent orders</h3>
+  {% if recent %}<div class="scroll"><table class="tbl"><tr><th>Order</th><th>Placed</th><th>Status</th></tr>
+    {% for o in recent %}<tr><td><a href="{{ url_for('sell.order', number=o.number) }}">{{ o.number }}</a></td><td>{{ o.created_at|when }}</td><td>{{ o.status|status_label }}</td></tr>{% endfor %}
+  </table></div>{% else %}<p class="muted">No orders yet.</p>{% endif %}
+
+  {% elif s and s.status == 'pending' and s.applied_at %}
+  <h1>Application received</h1>
+  <p class="muted">{{ s.name }} is waiting for approval. Once it's approved you can add products here, and customers will pay <code>{{ s.receiving_address[:6] }}…{{ s.receiving_address[-4:] }}</code> directly.</p>
+
+  {% else %}
+  <h1>Sell on Dogecoin.Store</h1>
+  <p class="muted">List your products next to the BossOS ecosystem. Customers pay your wallet directly in Dogecoin. The store never holds your money, and you ship your own orders.</p>
+  <ol class="steps-list">
+    <li>Apply with your OG Wallet. You sign the application; that wallet is where you get paid.</li>
+    <li>We review it. Approval is signed by the store's admin wallet.</li>
+    <li>Add your products. Each new product is reviewed once before it goes live.</li>
+  </ol>
+  {% if s and s.status == 'suspended' %}<div class="errors"><p>Your previous application wasn't approved{% if s.review_note %}: {{ s.review_note }}{% endif %}. You can apply again.</p></div>{% endif %}
+  {% if not me %}
+  <a class="btn" href="{{ url_for('account.login', next=url_for('sell.home')) }}#wallet">Sign in with OG Wallet to apply</a>
+  {% elif not me.wallet_address %}
+  <p class="note">Link your OG Wallet in <a href="{{ url_for('account.home') }}">your account</a> first.</p>
+  {% else %}
+  <form method="post" action="{{ url_for('sell.apply') }}" class="panel">{{ m.csrf() }}
+    <div class="field"><label for="business">Business name</label><input id="business" name="business" maxlength="60" required></div>
+    <div class="field"><label for="description">What you sell</label><textarea id="description" name="description" rows="3" maxlength="500"></textarea></div>
+    <div class="field"><label for="website">Website (optional)</label><input id="website" name="website" type="url" placeholder="https://"></div>
+    <div class="field"><span class="label">Get paid to</span><p><code>{{ me.wallet_address }}</code></p><p class="help">Your signed-in OG Wallet. To use another address, sign in with that wallet.</p></div>
+    <button class="btn block">Sign application in OG Wallet</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Ad: {{ ad.title }} — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap">
+  <p><a href="{{ url_for('ads.mine') }}">← My ads</a></p>
+  <h1>{{ ad.title }}</h1>
+  <p class="muted">{{ ad.slot_name }} · {{ ad.weeks }} week{{ 's' if ad.weeks > 1 }} · {{ ad.starts_at|when }} to {{ ad.ends_at|when }}</p>
+  {% set labels = {'awaiting_payment': 'Waiting for payment', 'in_review': 'Paid, in review', 'approved': ('Live' if ad.starts_at <= now < ad.ends_at else ('Scheduled' if ad.starts_at > now else 'Finished')), 'rejected': 'Not approved', 'expired': 'Payment window closed', 'cancelled': 'Cancelled'} %}
+  <p><span class="pill">{{ labels.get(ad.status, ad.status) }}</span>{% if ad.review_note %} <span class="muted">{{ ad.review_note }}</span>{% endif %}</p>
+
+  {% if ad.status == 'awaiting_payment' %}
+  <div class="pay tippay" id="tippay" data-check="{{ url_for('ads.check', ad_id=ad.id) }}" data-csrf="{{ csrf_token() }}" data-uri="{{ uri }}">
+    <div>
+      <div class="qrbox"><img id="qr" alt="QR code with the ad payment amount and address" width="300" height="300"></div>
+      <a class="btn block" href="{{ uri }}">Open my Dogecoin wallet</a>
+      <a class="btn ghost block" href="{{ og_send }}" target="_blank" rel="noopener">Open OG Wallet</a>
+    </div>
+    <div>
+      <h2>Send exactly</h2>
+      <div class="amount">Ð {{ amount }}</div>
+      <div class="copyrow"><button class="btn ghost sm" type="button" data-copy="{{ amount }}">Copy amount</button></div>
+      <p class="label">To the store's advertising address</p>
+      <div class="copyrow"><code>{{ ad.pay_address }}</code><button class="btn ghost sm" type="button" data-copy="{{ ad.pay_address }}">Copy address</button></div>
+      <div class="status waiting" id="status" role="status" aria-live="polite"><i></i><span id="status-text">Waiting for your payment. This page updates on its own.</span></div>
+      <div class="landed" id="landed" hidden><p><b>Payment received.</b> Your ad is in review.</p><a class="btn" id="wall-link" href="{{ url_for('ads.show', ad_id=ad.id) }}">Refresh</a></div>
+      <p class="note">The last digits are a matching code that ties the payment to your booking. Pay within the hour: {{ ad.pay_expires_at|when }}.</p>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="split section-h">
+    <div>
+      <h3>Current ad</h3>
+      <a class="ad-preview" href="{{ ad.link_url }}" rel="sponsored noopener" target="_blank" style="aspect-ratio:{{ ad.width }}/{{ ad.height }}"><img src="{{ ad.image_path|img }}" alt="{{ ad.alt }}"></a>
+      <p class="small muted">Links to {{ ad.link_url }}</p>
+      {% if ad.pending_image_path %}
+      <h3 class="section-h">Waiting for approval</h3>
+      <div class="ad-preview" style="aspect-ratio:{{ ad.width }}/{{ ad.height }}"><img src="{{ ad.pending_image_path|img }}" alt="{{ ad.pending_alt }}"></div>
+      <p class="small muted">Links to {{ ad.pending_link_url }}</p>
+      {% endif %}
+    </div>
+    {% if ad.status in ('approved', 'in_review') and ad.ends_at > now and ad.user_id == me.id %}
+    <aside class="panel">
+      <h3>Change the image or link</h3>
+      <p class="muted small">Signed in OG Wallet and reviewed before it goes up. Your current ad stays live meanwhile.</p>
+      <form method="post" action="{{ url_for('ads.creative', ad_id=ad.id) }}" enctype="multipart/form-data">{{ m.csrf() }}
+        <div class="field"><label for="ni">New image ({{ ad.width }} × {{ ad.height }} px)</label><input id="ni" type="file" name="image" accept="image/jpeg,image/png,image/webp" required></div>
+        <div class="field"><label for="nt">Title</label><input id="nt" name="title" value="{{ ad.title }}" maxlength="60" required></div>
+        <div class="field"><label for="nl">Link</label><input id="nl" name="link" type="url" value="{{ ad.link_url }}" required></div>
+        <div class="field"><label for="na">Describe the image</label><input id="na" name="alt" value="{{ ad.alt }}" maxlength="140"></div>
+        <button class="btn block">Sign the change in OG Wallet</button>
+      </form>
+    </aside>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+{% if ad.status == 'awaiting_payment' %}
+<script src="{{ url_for('static', filename='js/qrcode-generator.js') }}"></script>
+<script src="{{ url_for('static', filename='js/copy.js') }}"></script>
+<script src="{{ url_for('static', filename='js/adpay.js') }}"></script>
+{% endif %}
+{% endblock %}
