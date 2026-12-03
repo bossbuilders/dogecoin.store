@@ -29,6 +29,8 @@
         {% elif me.wallet_address %}
         <a class="tool wallet" href="{{ url_for('account.home') }}" title="Wallet {{ me.wallet_address }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h2"/></svg><span class="lbl">{{ me.wallet_address[:5] }}…{{ me.wallet_address[-4:] }}</span></a>
         {% endif %}
+        <a class="tool tipjar-tool" href="{{ url_for('tips.jar') }}" title="Tip jar" {% if request.endpoint == 'tips.jar' %}aria-current="page"{% endif %}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 3.5h10"/><path d="M8 3.5v2.2C6 6.6 5 8.3 5 10.5v7A3 3 0 0 0 8 20.5h8a3 3 0 0 0 3-3v-7c0-2.2-1-3.9-3-4.8V3.5"/><circle cx="12" cy="14" r="2.6" fill="currentColor" stroke="none"/></svg><span class="lbl">Tip jar</span></a>
         <a class="tool" href="{{ url_for('account.home') if me else url_for('account.login') }}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span class="lbl">{{ 'Account' if me else 'Sign in' }}</span></a>
         {% if me and me.role in ('staff','admin') %}<a class="tool" href="{{ url_for('admin.dashboard') }}"><span class="lbl">Admin</span><span class="sr">Admin</span></a>{% endif %}

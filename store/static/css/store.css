@@ -60,6 +60,13 @@ p{margin:0 0 1rem;max-width:42rem}
   .search{grid-column:1/-1;grid-row:2;max-width:none}
   .tool .lbl{display:none}
 }
+@media (max-width:480px){
+  .top > .wrap{grid-template-columns:minmax(0,1fr) auto;column-gap:.25rem}
+  .logo{font-size:1.15rem;gap:.4rem;min-width:0}
+  .logo .d{width:1.8rem;height:1.8rem;font-size:1rem}
+  .tools{gap:0}
+  .tool{padding:.45rem .5rem}
+}
 
 /* flashes */
 .flashes{margin:1rem auto 0}
@@ -328,3 +335,5 @@ pre.msg{white-space:pre-wrap;word-break:break-all;background:var(--surface);bord
 @keyframes coin-land{from{transform:translateY(-80px) rotate(-40deg);opacity:0}to{transform:none;opacity:1}}
 @media (max-width:860px){.tj-hero{grid-template-columns:1fr;gap:2rem}.tj-jar{position:static}.jar{max-width:320px}}
 @media (prefers-reduced-motion:reduce){.jar .coin.drop,.landed svg,.wall li.new{animation:none}.tj-goal .bar i{transition:none}}
+.tipjar-tool{color:var(--gold)}
+.tipjar-tool[aria-current]{border-color:var(--gold-2)}
