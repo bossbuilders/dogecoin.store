@@ -17,6 +17,8 @@ if [ ! -f "$DATA/.installed" ]; then
   id dogestore >/dev/null 2>&1 || adduser --system --group --home "$APP" dogestore
   mkdir -p "$DATA" "$ETC" && chown dogestore: "$DATA"
   [ -d "$APP/.git" ] || sudo -u dogestore git clone -q https://github.com/bossbuilders/dogecoin.store "$APP"
+  # nginx (www-data) serves /static straight from the checkout; the system user's home is 0750 by default
+  chmod 755 "$APP"
   if [ ! -f "$ETC/store.env" ]; then
     umask 077
     cat > "$ETC/store.env" <<ENV
