@@ -385,3 +385,45 @@ def test_bag_survives_sign_in(client, app):
     _login(client, "bag@example.com")
     with client.session_transaction() as s:
         assert s.get("cart") and s.get("uid")
+
+
+# ---------------- wallet-first accounts (no email required) ----------------
+def test_login_page_is_wallet_first(client):
+    html = client.get("/account/login").data.decode()
+    assert html.index("Continue with wallet") < html.index("Sign in with email")
+    r = post(client, "/account/wallet/challenge", {"address": addr_of(0xA11CE), "purpose": "login"})
+    assert b"https://bossbuilders.ca/wallet/hub#wallet-sign" in r.data and b"data-copy=" in r.data
+
+
+def test_grant_admin_by_wallet_then_sign_in(app, client):
+    a = addr_of(0xB055)
+    res = app.test_cli_runner().invoke(args=["grant-admin", a])
+    assert res.exit_code == 0, res.output
+    a2, msg, nonce = _wallet_login(client, 0xB055)
+    r = post(client, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0xB055, msg)})
+    assert r.status_code == 302 and "/admin" in r.headers["Location"]
+    assert client.get("/admin/settings").status_code == 200
+    with app.app_context():
+        from store.db import query
+        u = query("SELECT * FROM users WHERE wallet_address=?", (a,), one=True)
+        assert u["email"] is None and u["password_hash"] is None and u["role"] == "admin"
+    bad = app.test_cli_runner().invoke(args=["grant-admin", "nobody@example.com"])
+    assert bad.exit_code != 0
+
+
+def test_wallet_user_checks_out_without_email(app, client):
+    _, msg, nonce = _wallet_login(client, 0xD06E)
+    post(client, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0xD06E, msg)})
+    vid = first_variant(app, "d-cap")
+    post(client, "/bag/add", {"variant_id": vid, "quantity": 1})
+    r = post(client, "/checkout", {"place": "1", "email": "", "name": "Boss", "line1": "1 Rue", "city": "Montréal",
+                                   "region": "QC", "postal_code": "H2X 1Y4", "country": "CA"})
+    assert r.status_code == 302, r.data[:1500]
+
+
+def test_guest_still_needs_email(app, client):
+    vid = first_variant(app, "d-cap")
+    post(client, "/bag/add", {"variant_id": vid, "quantity": 1})
+    r = post(client, "/checkout", {"place": "1", "email": "", "name": "Guest", "line1": "1 Rue", "city": "Montréal",
+                                   "region": "QC", "postal_code": "H2X 1Y4", "country": "CA"})
+    assert r.status_code == 200 and b"sign in with your wallet" in r.data

@@ -13,6 +13,7 @@ from ..security import (audit, current_user, hash_password, login_required, logi
 bp = Blueprint("account", __name__, url_prefix="/account")
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
 CHALLENGE_TTL = 600
+OG_WALLET_SIGN = "https://bossbuilders.ca/wallet/hub#wallet-sign"  # link only; nothing is sent to BossOS
 
 
 def _safe_next(default):
@@ -87,7 +88,7 @@ def wallet_challenge():
     execute("INSERT INTO wallet_challenges(nonce, address, message, purpose, created_at, expires_at) VALUES (?,?,?,?,?,?)",
             (nonce, address, message, purpose, t, t + CHALLENGE_TTL))
     return render_template("account/wallet_sign.html", address=address, message=message, nonce=nonce, purpose=purpose,
-                           next=_safe_next(""))
+                           next=_safe_next(""), og_wallet_sign=OG_WALLET_SIGN)
 
 
 @bp.post("/wallet/verify")
@@ -102,7 +103,7 @@ def wallet_verify():
     ch = con_rows
     if not verify_message(ch["address"], ch["message"], sig):
         return render_template("account/wallet_sign.html", address=ch["address"], message=ch["message"], nonce=nonce,
-                               purpose=ch["purpose"], next=_safe_next(""),
+                               purpose=ch["purpose"], next=_safe_next(""), og_wallet_sign=OG_WALLET_SIGN,
                                error="That signature doesn't match. Sign the whole message with the same address.")
     from ..db import get_db
     con = get_db()

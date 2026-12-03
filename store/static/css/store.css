@@ -261,3 +261,10 @@ pre.msg{white-space:pre-wrap;word-break:break-all;background:var(--surface);bord
 .lines.compact li{grid-template-columns:1fr auto;padding:.7rem 0}
 .section-h{margin-top:2rem}
 .card-ph{aspect-ratio:1;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+
+/* Wallet-first sign-in */
+.alt-login{margin-top:2.5rem;border-top:1px solid var(--line,#2a2a2a);padding-top:1.25rem}
+.alt-login summary{cursor:pointer;color:var(--muted,#a8a29a)}
+.alt-login[open] summary{margin-bottom:1rem}
+.steps-list{padding-left:1.25rem;line-height:1.7}
+.btn-row{display:flex;flex-wrap:wrap;gap:.75rem;margin:1rem 0 1.5rem}

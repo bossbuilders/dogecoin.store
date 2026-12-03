@@ -146,6 +146,27 @@ def _register_cli(app):
                     (email.lower(), hash_password(pw), now()))
         click.echo(f"Admin ready: {email}")
 
+    @app.cli.command("grant-admin")
+    @click.argument("who")
+    @click.option("--role", type=click.Choice(["admin", "staff", "merchant", "customer"]), default="admin")
+    def grant_admin(who, role):
+        """Give a wallet address (D...) or an existing email account a role. No password or email needed for wallets."""
+        from .db import execute, query
+        from .doge import is_p2pkh
+        who = who.strip()
+        if is_p2pkh(who):
+            row = query("SELECT id FROM users WHERE wallet_address=?", (who,), one=True)
+            if row:
+                execute("UPDATE users SET role=?, is_active=1 WHERE id=?", (role, row["id"]))
+            else:
+                execute("INSERT INTO users(wallet_address, role, created_at) VALUES (?,?,?)", (who, role, now()))
+        else:
+            row = query("SELECT id FROM users WHERE email=?", (who.lower(),), one=True)
+            if not row:
+                raise click.ClickException("No account with that email. Use a Dogecoin address (starts with D) or create-admin.")
+            execute("UPDATE users SET role=? WHERE id=?", (role, row["id"]))
+        click.echo(f"{who} is now {role}. Sign in with the wallet at /account/login.")
+
     @app.cli.command("seed-dev")
     def seed_dev():
         """Load development sample data (refuses to run in production)."""
