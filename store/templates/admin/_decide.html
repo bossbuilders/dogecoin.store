@@ -1,0 +1,7 @@
+{# needs: target, id #}
+<form method="post" action="{{ url_for('admin.approvals_decide') }}" class="decide">{{ m.csrf() }}
+  <input type="hidden" name="target" value="{{ target }}"><input type="hidden" name="id" value="{{ id }}">
+  <input name="note" maxlength="300" placeholder="Note (optional, shown to them)" aria-label="Note">
+  <button class="btn sm" name="decision" value="approve">Approve</button>
+  <button class="btn ghost sm" name="decision" value="reject">Reject</button>
+</form>

@@ -1,0 +1,16 @@
+{# Usage: {% with key='home' %}{% include "_ad.html" %}{% endwith %} #}
+{% set ad = ad_for(key) %}
+{% if ad %}
+<aside class="ad ad-{{ key }}" aria-label="Sponsored">
+  <a href="{{ ad.link_url }}" rel="sponsored noopener" target="_blank" style="aspect-ratio:{{ ad.width }}/{{ ad.height }}">
+    <img src="{{ ad.image_path|img }}" alt="{{ ad.alt }}" loading="lazy">
+  </a>
+  <p class="ad-label">Sponsored · <a href="{{ url_for('ads.index') }}">Advertise here</a></p>
+</aside>
+{% elif ad_open(key) %}
+<aside class="ad ad-empty ad-{{ key }}" aria-label="Ad space">
+  <a href="{{ url_for('ads.index') }}#slot-{{ key }}" style="aspect-ratio:{{ ad_slot_ratio(key) }}">
+    <span>Your ad here</span><small>Book this space with OG Wallet. Pay in Ð.</small>
+  </a>
+</aside>
+{% endif %}

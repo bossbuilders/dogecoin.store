@@ -3,21 +3,23 @@
 {% block title %}Sign in — {{ S.store_name }}{% endblock %}
 {% block main %}
 <div class="wrap narrow">
-  <h1>Sign in</h1>
+  <h1 id="wallet">Sign in with OG Wallet</h1>
+  <p class="muted">Same as BossBuilders.ca: you sign a one-time message with your wallet to prove the address is yours. No email, no password, and your key never leaves your wallet. Any Dogecoin wallet that can sign a message works too.</p>
   {% if error %}<div class="errors" role="alert"><p>{{ error }}</p></div>{% endif %}
-  <form method="post" action="{{ url_for('account.login') }}">{{ m.csrf() }}<input type="hidden" name="next" value="{{ next }}">
-    <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required></div>
-    <div class="field"><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required></div>
-    <button class="btn block">Sign in</button>
-  </form>
-  <p class="note">New here? <a href="{{ url_for('account.register', next=next) }}">Create an account</a>. You can also check out as a guest.</p>
-
-  <div class="or" id="wallet">or</div>
-  <h3>Sign in with your Dogecoin wallet</h3>
-  <p class="muted small">Works with OG Wallet and any wallet that can sign a message. You'll sign a one-time message to prove the address is yours. No password, and your key never leaves your wallet.</p>
   <form method="post" action="{{ url_for('account.wallet_challenge') }}">{{ m.csrf() }}<input type="hidden" name="purpose" value="login"><input type="hidden" name="next" value="{{ next }}">
-    <div class="field"><label for="addr">Your Dogecoin address</label><input id="addr" name="address" placeholder="D…" autocomplete="off" spellcheck="false" required></div>
-    <button class="btn ghost block">Continue with wallet</button>
+    <div class="field"><label for="addr">Your Dogecoin address</label><input id="addr" name="address" placeholder="D…" autocomplete="off" autocapitalize="off" spellcheck="false" required></div>
+    <button class="btn block">Continue with wallet</button>
   </form>
+  <p class="note">You can also check out as a guest without signing in.</p>
+
+  <details class="alt-login">
+    <summary>Prefer email and password?</summary>
+    <form method="post" action="{{ url_for('account.login') }}">{{ m.csrf() }}<input type="hidden" name="next" value="{{ next }}">
+      <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required></div>
+      <div class="field"><label for="pw">Password</label><input id="pw" name="password" type="password" autocomplete="current-password" required></div>
+      <button class="btn ghost block">Sign in with email</button>
+    </form>
+    <p class="note">No account? <a href="{{ url_for('account.register', next=next) }}">Create one with email</a>.</p>
+  </details>
 </div>
 {% endblock %}

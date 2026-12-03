@@ -5,7 +5,14 @@
 {% set ep = request.endpoint %}
 <div class="admin">
   <nav aria-label="Admin">
+    {% if me.role == 'merchant' %}
+    <a href="{{ url_for('sell.home') }}" {% if ep == 'sell.home' %}aria-current="page"{% endif %}>Seller home</a>
+    <a href="{{ url_for('admin.products') }}" {% if ep.startswith('admin.product') %}aria-current="page"{% endif %}>My products</a>
+    <a href="{{ url_for('sell.orders_list') }}" {% if ep.startswith('sell.order') %}aria-current="page"{% endif %}>My orders</a>
+    <a href="{{ url_for('ads.mine') }}">My ads</a>
+    {% else %}
     <a href="{{ url_for('admin.dashboard') }}" {% if ep == 'admin.dashboard' %}aria-current="page"{% endif %}>Overview</a>
+    <a href="{{ url_for('admin.approvals') }}" {% if ep == 'admin.approvals' %}aria-current="page"{% endif %}>Approvals{% if pending_approvals %} <span class="count">{{ pending_approvals }}</span>{% endif %}</a>
     <h4>Sell</h4>
     <a href="{{ url_for('admin.orders_list') }}" {% if ep.startswith('admin.order') %}aria-current="page"{% endif %}>Orders</a>
     <a href="{{ url_for('admin.products') }}" {% if ep.startswith('admin.product') %}aria-current="page"{% endif %}>Products</a>
@@ -14,6 +21,8 @@
     {% if me.role == 'admin' %}
     <h4>Money and delivery</h4>
     <a href="{{ url_for('admin.settings_page') }}" {% if ep == 'admin.settings_page' %}aria-current="page"{% endif %}>Payments and settings</a>
+    <a href="{{ url_for('admin.tips_page') }}" {% if ep == 'admin.tips_page' %}aria-current="page"{% endif %}>Tip jar</a>
+    <a href="{{ url_for('admin.ads_page') }}" {% if ep == 'admin.ads_page' %}aria-current="page"{% endif %}>Advertising</a>
     <a href="{{ url_for('admin.rates') }}" {% if ep == 'admin.rates' %}aria-current="page"{% endif %}>Exchange rates</a>
     <a href="{{ url_for('admin.shipping') }}" {% if ep == 'admin.shipping' %}aria-current="page"{% endif %}>Shipping</a>
     <a href="{{ url_for('admin.taxes') }}" {% if ep == 'admin.taxes' %}aria-current="page"{% endif %}>Taxes</a>
@@ -21,6 +30,7 @@
     <a href="{{ url_for('admin.sellers') }}" {% if ep == 'admin.sellers' %}aria-current="page"{% endif %}>Sellers</a>
     <a href="{{ url_for('admin.users') }}" {% if ep == 'admin.users' %}aria-current="page"{% endif %}>Users and roles</a>
     <a href="{{ url_for('admin.audit_log') }}" {% if ep == 'admin.audit_log' %}aria-current="page"{% endif %}>Audit log</a>
+    {% endif %}
     {% endif %}
     <h4>Store</h4>
     <a href="{{ url_for('shop.home') }}">View storefront</a>

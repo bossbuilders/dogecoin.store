@@ -14,7 +14,7 @@ import click
 from flask import Flask, render_template, request, send_from_directory, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import catalog, fx, money, orders, settings
+from . import catalog, chain, fx, money, orders, settings
 from .config import get_config
 from .db import close_db, migrate, now
 from .security import check_csrf, csrf_token, current_user, security_headers
@@ -46,12 +46,16 @@ def create_app(env=None, overrides=None):
     _register_errors(app)
     _register_cli(app)
 
-    from .views import account, admin, api, shop, checkout
+    from .views import account, act, admin, ads as ads_views, api, sell, shop, checkout, tips as tips_views
     app.register_blueprint(shop.bp)
     app.register_blueprint(checkout.bp)
     app.register_blueprint(account.bp)
     app.register_blueprint(admin.bp)
     app.register_blueprint(api.bp)
+    app.register_blueprint(tips_views.bp)
+    app.register_blueprint(act.bp)
+    app.register_blueprint(sell.bp)
+    app.register_blueprint(ads_views.bp)
 
     @app.get("/media/<path:name>")
     def media(name):
@@ -108,7 +112,36 @@ def _register_context(app):
             "S": settings.all_settings(),
             "nav_categories": catalog.categories(),
             "env": app.config["ENV"],
+            "ad_for": _ad_for,
+            "ad_open": _ad_open,
+            "ad_slot_ratio": _ad_ratio,
+            "pending_approvals": _pending_approvals(),
         }
+
+    def _ad_for(key):
+        from . import ads
+        return ads.live(key)
+
+    def _ad_open(key):
+        from . import ads
+        sl = ads.slot(key)
+        return bool(sl and sl["is_active"] and ads.address())
+
+    def _ad_ratio(key):
+        from . import ads
+        sl = ads.slot(key)
+        return f'{sl["width"]}/{sl["height"]}' if sl else "4/1"
+
+    def _pending_approvals():
+        u = current_user()
+        if not u or u["role"] != "admin":
+            return 0
+        from .db import query as q
+        return q("SELECT (SELECT COUNT(*) FROM sellers WHERE status='pending' AND applied_at IS NOT NULL)"
+                 " + (SELECT COUNT(*) FROM products WHERE review_requested_at IS NOT NULL AND status!='active')"
+                 " + (SELECT COUNT(*) FROM ads WHERE status='in_review')"
+                 " + (SELECT COUNT(*) FROM ads WHERE pending_image_path IS NOT NULL AND status IN ('approved','in_review')) AS n",
+                 one=True)["n"]
 
 
 def _register_errors(app):
@@ -146,6 +179,27 @@ def _register_cli(app):
                     (email.lower(), hash_password(pw), now()))
         click.echo(f"Admin ready: {email}")
 
+    @app.cli.command("grant-admin")
+    @click.argument("who")
+    @click.option("--role", type=click.Choice(["admin", "staff", "merchant", "customer"]), default="admin")
+    def grant_admin(who, role):
+        """Give a wallet address (D...) or an existing email account a role. No password or email needed for wallets."""
+        from .db import execute, query
+        from .doge import is_p2pkh
+        who = who.strip()
+        if is_p2pkh(who):
+            row = query("SELECT id FROM users WHERE wallet_address=?", (who,), one=True)
+            if row:
+                execute("UPDATE users SET role=?, is_active=1 WHERE id=?", (role, row["id"]))
+            else:
+                execute("INSERT INTO users(wallet_address, role, created_at) VALUES (?,?,?)", (who, role, now()))
+        else:
+            row = query("SELECT id FROM users WHERE email=?", (who.lower(),), one=True)
+            if not row:
+                raise click.ClickException("No account with that email. Use a Dogecoin address (starts with D) or create-admin.")
+            execute("UPDATE users SET role=? WHERE id=?", (role, row["id"]))
+        click.echo(f"{who} is now {role}. Sign in with the wallet at /account/login.")
+
     @app.cli.command("seed-dev")
     def seed_dev():
         """Load development sample data (refuses to run in production)."""
@@ -159,7 +213,16 @@ def _register_cli(app):
         """Reconcile open payment requests with the blockchain. Run every minute from a timer."""
         from .payments import reconcile_open
         done, failed = reconcile_open()
-        click.echo(f"checked={done} chain_errors={failed}")
+        from . import ads, tips
+        try:
+            new_tips = tips.sync(min_interval=tips.SYNC_EVERY_IDLE)
+        except chain.ChainError:
+            new_tips, failed = 0, failed + 1
+        try:
+            ads_paid = ads.sync()
+        except chain.ChainError:
+            ads_paid, failed = 0, failed + 1
+        click.echo(f"checked={done} chain_errors={failed} new_tips={new_tips} ads_paid={ads_paid}")
 
     @app.cli.command("fetch-rates")
     def fetch_rates():

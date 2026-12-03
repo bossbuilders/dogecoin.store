@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Advertise — {{ S.store_name }}{% endblock %}
+{% block description %}Book an ad on Dogecoin.Store. Sign with OG Wallet, pay in Dogecoin, change your image any time.{% endblock %}
+{% block main %}
+<div class="wrap ads-page">
+  <h1>Advertise on Dogecoin.Store</h1>
+  <p class="muted lede">Put your business in front of people who pay in Dogecoin. Book a space by the week, sign with OG Wallet, pay in Ð. Every ad is reviewed before it goes up, and you can send a new image whenever you like.</p>
+  <ol class="steps-list">
+    <li>Choose a space, upload your image and link.</li>
+    <li>Sign the booking in OG Wallet, then pay the exact amount shown.</li>
+    <li>We review it. It goes live on its start date, labelled "Sponsored".</li>
+  </ol>
+  {% if not open %}<div class="panel"><p>Ad sales open soon.</p></div>{% else %}
+  <div class="slots">
+  {% for s in slots %}
+    <section class="panel slot" id="slot-{{ s.key }}">
+      <div class="slot-ph" style="aspect-ratio:{{ s.width }}/{{ s.height }}"><span>{{ s.width }} × {{ s.height }}</span></div>
+      <h2>{{ s.name }}</h2>
+      <p class="muted">{{ s.description }}</p>
+      <p class="slot-price">Ð{{ s.price_koinu_week|doge }} <span class="muted small">per week</span></p>
+      <p class="small muted">Next opening: {{ 'now' if starts[s.id] <= now + 60 else starts[s.id]|when }}</p>
+      {% if not me %}
+      <a class="btn ghost block" href="{{ url_for('account.login', next=url_for('ads.index')) }}#wallet">Sign in with OG Wallet to book</a>
+      {% elif not me.wallet_address %}
+      <p class="note">Link your OG Wallet in <a href="{{ url_for('account.home') }}">your account</a> to book.</p>
+      {% else %}
+      <details class="facts"><summary>Book this space</summary>
+        <form method="post" action="{{ url_for('ads.book') }}" enctype="multipart/form-data">{{ m.csrf() }}
+          <input type="hidden" name="slot_id" value="{{ s.id }}">
+          <div class="field"><label for="w{{ s.id }}">Weeks</label><select id="w{{ s.id }}" name="weeks">{% for w in range(1, 13) %}<option value="{{ w }}">{{ w }} week{{ 's' if w > 1 }} · Ð{{ (s.price_koinu_week * w)|doge }}</option>{% endfor %}</select></div>
+          <div class="field"><label for="i{{ s.id }}">Image ({{ s.width }} × {{ s.height }} px works best; JPEG, PNG or WebP)</label><input id="i{{ s.id }}" type="file" name="image" accept="image/jpeg,image/png,image/webp" required></div>
+          <div class="field"><label for="t{{ s.id }}">Title</label><input id="t{{ s.id }}" name="title" maxlength="60" required></div>
+          <div class="field"><label for="l{{ s.id }}">Link</label><input id="l{{ s.id }}" name="link" type="url" placeholder="https://" required></div>
+          <div class="field"><label for="a{{ s.id }}">Describe the image (for screen readers)</label><input id="a{{ s.id }}" name="alt" maxlength="140"></div>
+          <button class="btn block">Sign booking in OG Wallet</button>
+        </form>
+      </details>
+      {% endif %}
+    </section>
+  {% endfor %}
+  </div>
+  {% if me %}<p><a href="{{ url_for('ads.mine') }}">My ads</a></p>{% endif %}
+  {% endif %}
+</div>
+{% endblock %}

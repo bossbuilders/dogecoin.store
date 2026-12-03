@@ -2,6 +2,14 @@
 {% block admin %}
 <h1>{{ p.title if p else 'New product' }}</h1>
 {% if p %}<p><a href="{{ url_for('shop.product', slug=p.slug) }}">View in store</a>{% if p.status != 'active' %} <span class="help">(only visible once active)</span>{% endif %}</p>{% endif %}
+{% if merchant %}
+<div class="panel review-state">
+  {% if p and p.status == 'active' %}<p><b>Live.</b> Changes you save show in the store right away.</p>
+  {% elif p and p.review_requested_at %}<p><b>Waiting for approval.</b> The store team reviews new products before they go live.</p>
+  {% else %}<p><b>Draft.</b> Add photos and options, then send it for review. It goes live once approved.</p>{% endif %}
+  {% if p and p.review_note %}<p class="muted">Reviewer's note: {{ p.review_note }}</p>{% endif %}
+</div>
+{% endif %}
 <form method="post" class="panel">{{ m.csrf() }}
   <div class="form-row"><div class="field"><label for="title">Title</label><input id="title" name="title" value="{{ p.title if p else '' }}" required></div>
     <div class="field"><label for="subtitle">Subtitle</label><input id="subtitle" name="subtitle" value="{{ p.subtitle if p else '' }}"></div></div>
@@ -13,17 +21,23 @@
   </div>
   <div class="form-row three">
     <div class="field"><label for="cat">Category</label><select id="cat" name="category_id"><option value="">—</option>{% for c in cats %}<option value="{{ c.id }}" {% if p and p.category_id == c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+    {% if merchant %}
+    <div class="field"><span class="label">Seller</span><p>{{ merchant.name }}</p></div>
+    <div class="field"><label for="status">Status</label><select id="status" name="status">{% for s in (('draft','active','archived') if p and p.status == 'active' else ('draft','archived')) %}<option {% if p and p.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+    {% else %}
     <div class="field"><label for="seller">Seller</label><select id="seller" name="seller_id"><option value="">—</option>{% for s in sellers %}<option value="{{ s.id }}" {% if p and p.seller_id == s.id %}selected{% endif %}>{{ s.name }}</option>{% endfor %}</select></div>
     <div class="field"><label for="status">Status</label><select id="status" name="status">{% for s in ('draft','active','archived') %}<option {% if p and p.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+    {% endif %}
   </div>
-  <div class="field"><span class="label">Collections</span>{% for c in cols %}<label class="check"><input type="checkbox" name="collections" value="{{ c.id }}" {% if c.id in in_cols %}checked{% endif %}> {{ c.name }}</label>{% endfor %}</div>
+  {% if not merchant %}<div class="field"><span class="label">Collections</span>{% for c in cols %}<label class="check"><input type="checkbox" name="collections" value="{{ c.id }}" {% if c.id in in_cols %}checked{% endif %}> {{ c.name }}</label>{% endfor %}</div>{% endif %}
   <div class="form-row three">
     <label class="check"><input type="checkbox" name="requires_shipping" value="1" {% if not p or p.requires_shipping %}checked{% endif %}> Ships physically</label>
-    <label class="check"><input type="checkbox" name="is_featured" value="1" {% if p and p.is_featured %}checked{% endif %}> Featured</label>
+    {% if not merchant %}<label class="check"><input type="checkbox" name="is_featured" value="1" {% if p and p.is_featured %}checked{% endif %}> Featured</label>{% endif %}
     <label class="check"><input type="checkbox" name="is_customizable" value="1" {% if p and p.is_customizable %}checked{% endif %}> Customizable in studio</label>
   </div>
   <div class="field"><label for="w">Weight (grams, for carriers)</label><input id="w" name="weight_grams" value="{{ p.weight_grams if p and p.weight_grams else '' }}" inputmode="numeric"></div>
-  <button class="btn">Save product</button>
+  <div class="btn-row"><button class="btn">Save product</button>
+  {% if merchant and p and p.status != 'active' and not p.review_requested_at %}<button class="btn ghost" name="submit_review" value="1">Save and send for review</button>{% endif %}</div>
 </form>
 
 {% if p %}

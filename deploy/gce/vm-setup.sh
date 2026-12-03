@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Runs on the VM at every boot (as root), and on staging every time the staging branch changes.
+# Safe to re-run. Behaviour comes from instance metadata:
+#   store-env     staging (default) | production
+#   store-host    staging.dogecoin.store (default) | dogecoin.store
+#   setup-branch  branch staging tracks (default main)
+#   release       production only: the approved release tag to run (e.g. v0.2.0)
+set -euo pipefail
+exec >>/var/log/dogecoin-store-setup.log 2>&1
+echo "=== $(date -Is) setup start"
+md() { curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/instance/$1" 2>/dev/null || true; }
+ENVN="$(md attributes/store-env)"; ENVN="${ENVN:-staging}"
+HOST="$(md attributes/store-host)"; HOST="${HOST:-staging.dogecoin.store}"
+BRANCH="$(md attributes/setup-branch)"; BRANCH="${BRANCH:-main}"
+RELEASE="$(md attributes/release)"
+APP=/opt/dogecoin-store DATA=/var/lib/dogecoin-store ETC=/etc/dogecoin-store
+if [ "$ENVN" = "production" ] && [ -z "$RELEASE" ]; then
+  echo "production needs an approved release tag in metadata 'release'; refusing to deploy"; exit 1
+fi
+echo "env=$ENVN host=$HOST branch=$BRANCH release=${RELEASE:-none}"
+
+if [ ! -f "$DATA/.installed" ]; then
+  # 1 GB swap: e2-micro has 1 GB RAM
+  if [ ! -f /swapfile ]; then fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab; fi
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -q
+  apt-get install -yq python3-venv git nginx certbot python3-certbot-nginx dnsutils sqlite3 unattended-upgrades
+  id dogestore >/dev/null 2>&1 || adduser --system --group --home "$APP" dogestore
+  mkdir -p "$DATA" "$ETC" && chown dogestore: "$DATA"
+  [ -d "$APP/.git" ] || sudo -u dogestore git clone -q https://github.com/bossbuilders/dogecoin.store "$APP"
+fi
+chmod 755 "$APP"   # nginx (www-data) serves /static straight from the checkout
+
+# Secrets live only on this machine. Environment and public URL follow the metadata.
+if [ ! -f "$ETC/store.env" ]; then
+  umask 077
+  cat > "$ETC/store.env" <<ENV
+STORE_ENV=$ENVN
+STORE_SECRET_KEY=$(python3 -c 'import secrets;print(secrets.token_urlsafe(64))')
+STORE_DATA_DIR=$DATA
+STORE_PUBLIC_URL=https://$HOST
+STORE_BEHIND_PROXY=1
+STORE_CHAIN_ADAPTERS=blockcypher
+ENV
+  umask 022
+fi
+sed -i "s|^STORE_ENV=.*|STORE_ENV=$ENVN|; s|^STORE_PUBLIC_URL=.*|STORE_PUBLIC_URL=https://$HOST|" "$ETC/store.env"
+flask_() { (cd "$APP" && sudo -u dogestore env $(grep -v '^#' "$ETC/store.env" | xargs) .venv/bin/flask --app store.app "$@"); }
+
+# Back up the database before any code change
+cd "$APP"
+if [ -f "$DATA/store.sqlite" ] && [ -x .venv/bin/flask ]; then flask_ backup || echo "backup failed (continuing)"; fi
+
+# Code: staging tracks its branch; production runs one approved release tag
+sudo -u dogestore git fetch -q --tags origin
+if [ "$ENVN" = "production" ]; then
+  sudo -u dogestore git checkout -q "refs/tags/$RELEASE"
+else
+  sudo -u dogestore git checkout -q -B "$BRANCH" "origin/$BRANCH"
+fi
+echo "code at $(sudo -u dogestore git rev-parse --short HEAD)"
+[ -x .venv/bin/python ] || sudo -u dogestore python3 -m venv .venv
+sudo -u dogestore .venv/bin/pip install -q -r requirements.txt
+flask_ init-db
+
+cp deploy/systemd/* /etc/systemd/system/
+mkdir -p /etc/systemd/system/dogecoin-store.service.d
+cat > /etc/systemd/system/dogecoin-store.service.d/micro.conf <<'UNIT'
+[Service]
+ExecStart=
+ExecStart=/opt/dogecoin-store/.venv/bin/gunicorn -w 2 -b 127.0.0.1:5080 --access-logfile - --error-logfile - 'store.app:create_app()'
+UNIT
+systemctl daemon-reload
+systemctl enable dogecoin-store dogecoin-store-payments.timer dogecoin-store-backup.timer
+systemctl restart dogecoin-store
+systemctl start dogecoin-store-payments.timer dogecoin-store-backup.timer
+
+# nginx: one site per host name; only the current one is enabled. certbot adds HTTPS later.
+if [ "$ENVN" = "production" ]; then NAMES="$HOST www.$HOST"; ROBOTS=""; FALLBACK='error_page 502 503 504 = @fallback; location @fallback { return 302 https://fallback.dogecoin.store/; }'
+else NAMES="$HOST"; ROBOTS='add_header X-Robots-Tag "noindex, nofollow" always;'; FALLBACK=""; fi
+SITE=/etc/nginx/sites-available/dogecoin-store-$HOST
+# First version kept the staging site (with its certbot HTTPS lines) under a different name.
+if [ -f /etc/nginx/sites-available/dogecoin-store ] && [ ! -f /etc/nginx/sites-available/dogecoin-store-staging.dogecoin.store ]; then
+  mv /etc/nginx/sites-available/dogecoin-store /etc/nginx/sites-available/dogecoin-store-staging.dogecoin.store
+fi
+if [ ! -f "$SITE" ]; then
+  cat > "$SITE" <<NGX
+server {
+    listen 80;
+    server_name $NAMES;
+    client_max_body_size 13m;
+    $ROBOTS
+    location /static/ { alias $APP/store/static/; expires 7d; }
+    location / {
+        proxy_pass http://127.0.0.1:5080;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Forwarded-Host \$host;
+        proxy_read_timeout 30s;
+    }
+    $FALLBACK
+}
+NGX
+fi
+rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-enabled/dogecoin-store /etc/nginx/sites-enabled/dogecoin-store-*
+ln -sf "$SITE" "/etc/nginx/sites-enabled/dogecoin-store-$HOST"
+nginx -t && systemctl reload nginx
+touch "$DATA/.installed"
+
+# Staging pulls its branch every 5 minutes. Production never auto-updates.
+if [ "$ENVN" = "staging" ]; then
+  cat > /etc/systemd/system/dogecoin-store-autoupdate.service <<UNIT
+[Unit]
+Description=Dogecoin.Store staging auto-update
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c 'cd $APP && sudo -u dogestore git fetch -q origin $BRANCH && [ "\$(sudo -u dogestore git rev-parse HEAD)" != "\$(sudo -u dogestore git rev-parse origin/$BRANCH)" ] && google_metadata_script_runner startup || true'
+UNIT
+  cat > /etc/systemd/system/dogecoin-store-autoupdate.timer <<'UNIT'
+[Unit]
+Description=Check for Dogecoin.Store staging updates every 5 minutes
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now dogecoin-store-autoupdate.timer
+else
+  systemctl disable --now dogecoin-store-autoupdate.timer 2>/dev/null || true
+fi
+
+# HTTPS: wait (up to 24 h) for DNS to point here, then get a Let's Encrypt certificate
+if ! grep -q ssl_certificate "$SITE"; then
+  IP="$(md network-interfaces/0/access-configs/0/external-ip)"
+  systemctl stop dstore-cert 2>/dev/null || true
+  systemd-run --unit=dstore-cert --collect bash -c "
+    for i in \$(seq 1 1440); do
+      if [ \"\$(dig +short A $HOST @8.8.8.8 | tail -n1)\" = \"$IP\" ]; then
+        DOMS='-d $HOST'
+        for extra in $NAMES; do
+          [ \"\$extra\" = \"$HOST\" ] && continue
+          [ \"\$(dig +short A \$extra @8.8.8.8 | tail -n1)\" = \"$IP\" ] && DOMS=\"\$DOMS -d \$extra\"
+        done
+        certbot --nginx -n --agree-tos --register-unsafely-without-email --redirect --expand --cert-name $HOST \$DOMS && exit 0
+      fi
+      sleep 60
+    done"
+fi
+echo "=== $(date -Is) setup done ($ENVN)"

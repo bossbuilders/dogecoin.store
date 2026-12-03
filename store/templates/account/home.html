@@ -20,6 +20,11 @@
     </div>
     <aside>
       <div class="panel">
+        <h3>Business</h3>
+        <p><a href="{{ url_for('sell.home') }}">{{ 'My shop' if me.role == 'merchant' else 'Sell on Dogecoin.Store' }}</a><br>
+        <a href="{{ url_for('ads.mine') }}">My ads</a> · <a href="{{ url_for('ads.index') }}">Advertise</a></p>
+      </div>
+      <div class="panel">
         <h3>Sign-in</h3>
         <p class="muted small">{% if me.email %}Email: {{ me.email }}{% else %}No email on file.{% endif %}</p>
         <h3>OG Wallet</h3>

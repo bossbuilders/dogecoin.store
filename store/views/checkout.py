@@ -101,8 +101,11 @@ def checkout():
     email = (f.get("email") or (me["email"] if me and me["email"] else "")).strip()
     if request.method == "POST" and f.get("place") == "1":
         rate_limit("checkout")
-        if not EMAIL.match(email):
-            errors.append("Enter an email address so we can send your receipt and tracking.")
+        wallet_user = bool(me and me["wallet_address"])
+        if email and not EMAIL.match(email):
+            errors.append("That email address doesn't look right.")
+        elif not email and not wallet_user:
+            errors.append("Enter an email address so we can send your receipt and tracking, or sign in with your wallet.")
         if q and q.requires_shipping:
             missing = [k for k in ("name", "line1", "city", "country") if not ship.get(k)]
             if missing or not COUNTRY.match(ship.get("country", "")):

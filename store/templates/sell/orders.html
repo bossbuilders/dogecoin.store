@@ -1,0 +1,7 @@
+{% extends "admin/base.html" %}{% block atitle %}My orders{% endblock %}
+{% block admin %}
+<h1>Orders for {{ s.name }}</h1>
+<div class="scroll"><table class="tbl"><tr><th>Order</th><th>Placed</th><th>Status</th><th class="num">Total</th></tr>
+{% for o in rows %}<tr><td><a href="{{ url_for('sell.order', number=o.number) }}">{{ o.number }}</a></td><td>{{ o.created_at|when }}</td><td>{{ labels.get(o.status, o.status) }}</td><td class="num">Ð {{ o.total_koinu|doge }}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">No orders yet.</td></tr>{% endfor %}</table></div>
+{% endblock %}

@@ -236,13 +236,17 @@ def test_short_password_rejected(client):
 def _wallet_login(client, priv):
     a = addr_of(priv)
     r = post(client, "/account/wallet/challenge", {"address": a, "purpose": "login"})
-    assert r.status_code == 200
-    html = r.data.decode()
+    assert r.status_code == 302 and r.headers["Location"].endswith("/account/wallet/pending")
+    html = client.get("/account/wallet/pending").data.decode()
     import html as h
     import re
     msg = h.unescape(re.search(r'<pre class="msg" id="msg">(.*?)</pre>', html, re.S).group(1))
     nonce = re.search(r'name="nonce" value="([0-9a-f]+)"', html).group(1)
     return a, msg, nonce
+
+
+def _ogw(app):
+    return app.config["OG_WALLET_FAKE"]["requests"]
 
 
 def test_wallet_sign_in_with_real_signature(client):
@@ -258,6 +262,39 @@ def test_wallet_sign_in_with_real_signature(client):
     post(client, "/account/logout")
     replay = post(client, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0xC0FFEE, msg)})
     assert replay.status_code == 302 and client.get("/account/").status_code == 302
+
+
+def test_og_wallet_to_sign_flow(app, client):
+    a, msg, nonce = _wallet_login(client, 0xFACE)
+    page = client.get("/account/wallet/pending").data.decode()
+    assert "https://bossbuilders.ca/wallet/sign-action/sa_fake0001?address=" + a in page
+    req = _ogw(app)["sa_fake0001"]
+    assert req["message"] == msg and req["requested_address"] == a
+    assert post(client, "/account/wallet/status", {"nonce": nonce}).get_json()["state"] == "pending"
+    # A signature from the wrong key is refused even if OG Wallet says SIGNED.
+    req.update(status="SIGNED", signed_address=a, signature=sign(0xBAD, msg))
+    assert post(client, "/account/wallet/status", {"nonce": nonce}).get_json()["state"] == "error"
+    req.update(signature=sign(0xFACE, msg))
+    j = post(client, "/account/wallet/status", {"nonce": nonce}).get_json()
+    assert j["state"] == "signed" and j["redirect"] == "/account/"
+    assert a in client.get("/account/").data.decode()
+
+
+def test_wallet_challenge_bound_to_browser_session(app, client):
+    a, msg, nonce = _wallet_login(client, 0xFACE)
+    other = app.test_client()
+    _ogw(app)["sa_fake0001"].update(status="SIGNED", signed_address=a, signature=sign(0xFACE, msg))
+    assert post(other, "/account/wallet/status", {"nonce": nonce}).get_json()["state"] == "expired"
+    assert post(other, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0xFACE, msg)}).status_code == 302
+    assert other.get("/account/").status_code == 302  # attacker's browser is not signed in
+
+
+def test_og_wallet_down_falls_back_to_copy_paste(app, client):
+    app.config["OG_WALLET_FAKE"]["down"] = True
+    a, msg, nonce = _wallet_login(client, 0xFACE)
+    page = client.get("/account/wallet/pending").data.decode()
+    assert "isn't reachable" in page and "sign-action" not in page
+    assert post(client, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0xFACE, msg)}).status_code == 302
 
 
 def test_open_redirect_blocked(client):
@@ -385,3 +422,284 @@ def test_bag_survives_sign_in(client, app):
     _login(client, "bag@example.com")
     with client.session_transaction() as s:
         assert s.get("cart") and s.get("uid")
+
+
+# ---------------- wallet-first accounts (no email required) ----------------
+def test_login_page_is_wallet_first(client):
+    html = client.get("/account/login").data.decode()
+    assert html.index("Continue with wallet") < html.index("Sign in with email")
+    _wallet_login(client, 0xA11CE)
+    page = client.get("/account/wallet/pending").data
+    assert b"Open OG Wallet to approve" in page and b"data-copy=" in page
+
+
+def test_grant_admin_by_wallet_then_sign_in(app, client):
+    a = addr_of(0xB055)
+    res = app.test_cli_runner().invoke(args=["grant-admin", a])
+    assert res.exit_code == 0, res.output
+    a2, msg, nonce = _wallet_login(client, 0xB055)
+    r = post(client, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0xB055, msg)})
+    assert r.status_code == 302 and "/admin" in r.headers["Location"]
+    assert client.get("/admin/settings").status_code == 200
+    with app.app_context():
+        from store.db import query
+        u = query("SELECT * FROM users WHERE wallet_address=?", (a,), one=True)
+        assert u["email"] is None and u["password_hash"] is None and u["role"] == "admin"
+    bad = app.test_cli_runner().invoke(args=["grant-admin", "nobody@example.com"])
+    assert bad.exit_code != 0
+
+
+def test_wallet_user_checks_out_without_email(app, client):
+    _, msg, nonce = _wallet_login(client, 0xD06E)
+    post(client, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0xD06E, msg)})
+    vid = first_variant(app, "d-cap")
+    post(client, "/bag/add", {"variant_id": vid, "quantity": 1})
+    r = post(client, "/checkout", {"place": "1", "email": "", "name": "Boss", "line1": "1 Rue", "city": "Montréal",
+                                   "region": "QC", "postal_code": "H2X 1Y4", "country": "CA"})
+    assert r.status_code == 302, r.data[:1500]
+
+
+def test_guest_still_needs_email(app, client):
+    vid = first_variant(app, "d-cap")
+    post(client, "/bag/add", {"variant_id": vid, "quantity": 1})
+    r = post(client, "/checkout", {"place": "1", "email": "", "name": "Guest", "line1": "1 Rue", "city": "Montréal",
+                                   "region": "QC", "postal_code": "H2X 1Y4", "country": "CA"})
+    assert r.status_code == 200 and b"sign in with your wallet" in r.data
+
+
+# ---------------- tip jar ----------------
+TIP_ADDR = None
+
+
+def _tip_setup(app):
+    a = addr_of(0x7177)
+    with app.app_context():
+        from store import settings
+        settings.set_value("tip_address", a)
+    return a
+
+
+def test_tip_jar_hidden_until_configured(client):
+    assert b"opens soon" in client.get("/tip/").data
+    assert post(client, "/tip/", {"amount": "10"}).status_code == 404
+
+
+def test_named_tip_matches_and_shows_on_wall(app, client):
+    a = _tip_setup(app)
+    page = client.get("/tip/").data.decode()
+    assert "Drop a coin in the jar" in page and a in page
+    r = post(client, "/tip/", {"amount": "42", "name": "Shibe <b>", "note": "much wow"})
+    assert r.status_code == 302
+    token = r.headers["Location"].rsplit("/", 1)[-1]
+    with app.app_context():
+        from store import tips
+        it = tips.intent(token)
+    assert 42 * 10**8 < it["amount_koinu"] < 42 * 10**8 + 10**5
+    pay = client.get(f"/tip/{token}").data.decode()
+    assert "dogecoin:" + a in pay
+    assert post(client, f"/tip/{token}/check").get_json()["state"] == "waiting"
+    # The exact amount arrives -> named tip; a random amount -> anonymous; change from self -> ignored
+    pay_to(app, a, it["amount_koinu"], txid="11" * 32, seen_at=it["created_at"] + 5)
+    pay_to(app, a, 7 * 10**8, txid="22" * 32, seen_at=it["created_at"] + 6)
+    app.config["FAKE_CHAIN"][a].append(dict(txid="33" * 32, vout=1, value_koinu=99 * 10**8, confirmations=3,
+                                            seen_at=it["created_at"] + 7, from_self=True))
+    with app.app_context():
+        from store.db import execute
+        execute("DELETE FROM tip_sync")
+    j = post(client, f"/tip/{token}/check").get_json()
+    assert j["state"] == "received" and j["txid"] == "11" * 32
+    feed = client.get("/tip/feed.json").get_json()
+    assert feed["count"] == 2 and feed["total"] == "49"
+    names = {t["name"] for t in feed["tips"]}
+    assert names == {"Shibe <b>", ""}
+    assert len(feed["coins"]) == 2 and all(60 < c["x"] < 300 for c in feed["coins"])
+    wall = client.get("/tip/").data.decode()
+    assert "Shibe &lt;b&gt;" in wall and "Shibe <b>" not in wall and "much wow" in wall
+    # Same tx twice never double counts
+    with app.app_context():
+        from store import tips
+        from store.db import execute
+        execute("DELETE FROM tip_sync")
+        assert tips.sync() == 0
+
+
+def test_tip_amount_limits(app, client):
+    _tip_setup(app)
+    assert post(client, "/tip/", {"amount": "0.5"}).status_code == 400
+    assert post(client, "/tip/", {"amount": "abc"}).status_code == 400
+
+
+def test_admin_can_hide_tip_and_tip_address_must_differ(app, client):
+    a = _tip_setup(app)
+    pay_to(app, a, 5 * 10**8, txid="44" * 32, seen_at=1)
+    _make_user(app, "boss@example.com", "admin")
+    _login(client, "boss@example.com")
+    with app.app_context():
+        from store import tips
+        tips.sync(force=True)
+        from store.db import execute, query
+        execute("UPDATE tips SET name='rude', note='rude note'")
+        tid = query("SELECT id FROM tips", one=True)["id"]
+    assert client.get("/admin/tips").status_code == 200
+    post(client, "/admin/tips", {"tip_id": tid, "hide": "1"})
+    feed = client.get("/tip/feed.json").get_json()
+    assert feed["tips"][0]["name"] == "" and feed["tips"][0]["note"] == "" and feed["count"] == 1
+    with app.app_context():
+        from store import settings
+        settings.set_value("receiving_address", addr_of(0x1111))
+    r = post(client, "/admin/settings", {"tip_address": addr_of(0x1111)}, follow_redirects=True)
+    assert b"separate address for tips" in r.data
+
+
+# ---------------- marketplace, approvals and ads (all signed through OG Wallet To Sign) ----------------
+def _wallet_client(app, priv):
+    c = app.test_client()
+    a, msg, nonce = _wallet_login(c, priv)
+    assert post(c, "/account/wallet/verify", {"nonce": nonce, "signature": sign(priv, msg)}).status_code == 302
+    return c, a
+
+
+def _approve_in_wallet(app, client, resp, priv, ok=True):
+    """Follow a redirect to /act/<token>, sign the queued OG Wallet request, poll until done."""
+    assert resp.status_code == 302 and "/act/" in resp.headers["Location"], resp.headers.get("Location")
+    token = resp.headers["Location"].rsplit("/", 1)[-1]
+    reqs = app.config["OG_WALLET_FAKE"]["requests"]
+    rid = sorted(reqs)[-1]
+    req = reqs[rid]
+    assert client.get(f"/act/{token}").status_code == 200
+    req.update(status="SIGNED", signed_address=req["requested_address"], signature=sign(priv, req["message"]))
+    j = post(client, f"/act/{token}/status").get_json()
+    if ok:
+        assert j["state"] == "signed", j
+    return j, req
+
+
+def _png(w=1200, h=300, color=(245, 194, 66)):
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGB", (w, h), color).save(b, "PNG")
+    b.seek(0)
+    return b
+
+
+def _make_admin(app, priv):
+    a = addr_of(priv)
+    assert app.test_cli_runner().invoke(args=["grant-admin", a]).exit_code == 0
+    return _wallet_client(app, priv)
+
+
+def test_seller_apply_approve_and_scoped_products(app, client):
+    seller_c, saddr = _wallet_client(app, 0x5E11)
+    assert b"Sign application in OG Wallet" in seller_c.get("/sell/").data
+    r = post(seller_c, "/sell/apply", {"business": "Shibe Roasters", "description": "Coffee paid in Ð", "website": "https://shibe.example"})
+    j, req = _approve_in_wallet(app, seller_c, r, 0x5E11)
+    assert '"action":"store.seller.apply"' in req["message"] and "Shibe Roasters" in req["message"]
+    assert b"Application received" in seller_c.get("/sell/").data
+    assert seller_c.get("/admin/products").status_code == 403  # not approved yet
+
+    admin_c, _ = _make_admin(app, 0xAD)
+    page = admin_c.get("/admin/approvals").data.decode()
+    assert "Shibe Roasters" in page
+    with app.app_context():
+        from store.db import query
+        sid = query("SELECT id FROM sellers WHERE name='Shibe Roasters'", one=True)["id"]
+    r = post(admin_c, "/admin/approvals/decide", {"target": "seller", "id": sid, "decision": "approve", "note": "welcome"})
+    j, req = _approve_in_wallet(app, admin_c, r, 0xAD)
+    assert '"decision":"approve"' in req["message"]
+    with app.app_context():
+        from store.db import query
+        assert query("SELECT status FROM sellers WHERE id=?", (sid,), one=True)["status"] == "approved"
+        assert query("SELECT role FROM users WHERE wallet_address=?", (saddr,), one=True)["role"] == "merchant"
+
+    # Merchant: own products only, can't self-publish or feature, no admin areas
+    r = post(seller_c, "/admin/products/new", {"title": "Doge Roast", "price": "50", "price_currency": "DOGE",
+                                               "status": "active", "is_featured": "1", "seller_id": "1"})
+    assert r.status_code == 302
+    with app.app_context():
+        from store.db import query
+        p = query("SELECT * FROM products WHERE title='Doge Roast'", one=True)
+        house = query("SELECT id FROM products WHERE seller_id IS NULL OR seller_id!=? LIMIT 1", (sid,), one=True)["id"]
+    assert p["seller_id"] == sid and p["status"] == "draft" and p["is_featured"] == 0
+    assert seller_c.get(f"/admin/products/{house}").status_code == 404
+    assert "Doge Roast" in seller_c.get("/admin/products").data.decode()
+    assert seller_c.get("/admin/settings").status_code == 403 and seller_c.get("/admin/").status_code == 403
+    post(seller_c, f"/admin/products/{p['id']}", {"title": "Doge Roast", "price": "50", "price_currency": "DOGE",
+                                                  "status": "draft", "submit_review": "1"})
+    r = post(admin_c, "/admin/approvals/decide", {"target": "product", "id": p["id"], "decision": "approve"})
+    _approve_in_wallet(app, admin_c, r, 0xAD)
+    with app.app_context():
+        from store.db import query
+        assert query("SELECT status FROM products WHERE id=?", (p["id"],), one=True)["status"] == "active"
+    # Customers can't decide anything
+    cust_c, _ = _wallet_client(app, 0xC057)
+    assert post(cust_c, "/admin/approvals/decide", {"target": "seller", "id": sid, "decision": "approve"}).status_code == 403
+
+
+def test_action_needs_matching_signature_and_owner(app, client):
+    c, a = _wallet_client(app, 0x5E12)
+    r = post(c, "/sell/apply", {"business": "Wow Co"})
+    token = r.headers["Location"].rsplit("/", 1)[-1]
+    req = app.config["OG_WALLET_FAKE"]["requests"][sorted(app.config["OG_WALLET_FAKE"]["requests"])[-1]]
+    req.update(status="SIGNED", signed_address=a, signature=sign(0xBAD, req["message"]))
+    assert post(c, f"/act/{token}/status").get_json()["state"] == "error"
+    other, _ = _wallet_client(app, 0x5E13)
+    assert other.get(f"/act/{token}").status_code == 404
+    with app.app_context():
+        from store.db import query
+        assert not query("SELECT 1 FROM sellers WHERE name='Wow Co'", one=True)
+
+
+def test_ad_booking_payment_approval_and_creative_update(app, client):
+    with app.app_context():
+        from store import settings
+        settings.set_value("ads_address", addr_of(0xAD5))
+    assert b"Your ad here" in client.get("/").data
+    adv_c, adv = _wallet_client(app, 0xADE)
+    r = adv_c.post("/advertise/", data={"_csrf": csrf(adv_c), "slot_id": "1", "weeks": "2", "title": "Much Coffee",
+                                        "link": "https://shibe.example", "alt": "Gold coffee banner",
+                                        "image": (_png(), "banner.png")}, content_type="multipart/form-data")
+    j, req = _approve_in_wallet(app, adv_c, r, 0xADE)
+    assert '"action":"store.ad.book"' in req["message"] and "Much Coffee" in req["message"]
+    with app.app_context():
+        from store.db import query
+        ad = query("SELECT * FROM ads", one=True)
+    assert ad["status"] == "awaiting_payment" and 1000 * 10**8 < ad["pay_amount_koinu"] < 1000 * 10**8 + 10**5
+    assert "dogecoin:" + addr_of(0xAD5) in adv_c.get(f"/advertise/{ad['id']}").data.decode()
+    pay_to(app, addr_of(0xAD5), ad["pay_amount_koinu"], txid="aa" * 32, seen_at=ad["created_at"] + 30, conf=2)
+    assert post(adv_c, f"/advertise/{ad['id']}/check").get_json()["state"] == "in_review"
+    assert b"Much Coffee" not in client.get("/").data  # not live before approval
+
+    admin_c, _ = _make_admin(app, 0xAD)
+    r = post(admin_c, "/admin/approvals/decide", {"target": "ad", "id": ad["id"], "decision": "approve"})
+    _approve_in_wallet(app, admin_c, r, 0xAD)
+    home = client.get("/").data.decode()
+    assert "Sponsored" in home and 'rel="sponsored noopener"' in home and "https://shibe.example" in home
+
+    # New image: waits for approval while the old one stays live
+    with app.app_context():
+        from store.db import query
+        old_img = query("SELECT image_path FROM ads WHERE id=?", (ad["id"],), one=True)["image_path"]
+    r = adv_c.post(f"/advertise/{ad['id']}/creative", data={"_csrf": csrf(adv_c), "title": "More Coffee",
+                   "link": "https://shibe.example/new", "alt": "New banner", "image": (_png(color=(10, 10, 10)), "b2.png")},
+                   content_type="multipart/form-data")
+    _approve_in_wallet(app, adv_c, r, 0xADE)
+    assert "https://shibe.example/new" not in client.get("/").data.decode()
+    r = post(admin_c, "/admin/approvals/decide", {"target": "ad_creative", "id": ad["id"], "decision": "approve"})
+    _approve_in_wallet(app, admin_c, r, 0xAD)
+    with app.app_context():
+        from store.db import query
+        row = query("SELECT * FROM ads WHERE id=?", (ad["id"],), one=True)
+    assert row["image_path"] != old_img and row["pending_image_path"] is None
+    assert "https://shibe.example/new" in client.get("/").data.decode()
+    # Another wallet can't see or change it
+    other, _ = _wallet_client(app, 0x0123)
+    assert other.get(f"/advertise/{ad['id']}").status_code == 404
+
+
+def test_ads_address_must_be_separate(app, client):
+    admin_c, _ = _make_admin(app, 0xAD)
+    with app.app_context():
+        from store import settings
+        settings.set_value("receiving_address", addr_of(0x1111))
+    r = post(admin_c, "/admin/settings", {"ads_address": addr_of(0x1111)}, follow_redirects=True)
+    assert b"separate from the order and tip" in r.data

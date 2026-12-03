@@ -2,9 +2,9 @@
 import re
 import secrets
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, session, url_for
 
-from .. import orders
+from .. import ogwallet, orders
 from ..db import execute, now, query, transaction
 from ..doge import build_action_message, is_address, is_p2pkh, verify_message
 from ..security import (audit, current_user, hash_password, login_required, login_user, logout_user, password_problem,
@@ -12,7 +12,7 @@ from ..security import (audit, current_user, hash_password, login_required, logi
 
 bp = Blueprint("account", __name__, url_prefix="/account")
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
-CHALLENGE_TTL = 600
+CHALLENGE_TTL = 300  # OG Wallet refuses DOGE-ACTION messages older than 5 minutes
 
 
 def _safe_next(default):
@@ -68,7 +68,63 @@ def logout():
     return redirect(url_for("shop.home"))
 
 
-# ---------- Dogecoin wallet sign-in (OG Wallet or any wallet with "sign message") ----------
+# ---------- Dogecoin wallet sign-in ----------
+# Primary path: the store drops a sign-in request into the user's OG Wallet "To Sign" queue
+# (existing BossOS API, no BossOS changes). They approve it in OG Wallet and this page signs
+# them in automatically. Fallback for other wallets: copy the message, paste the signature.
+# Security: challenge is single use, expires in 5 minutes, bound to this browser session and
+# to this domain, and the signature is always verified here, never trusted from elsewhere.
+
+def _challenge_for_session(nonce):
+    if not nonce or session.get("wallet_nonce") != nonce:
+        return None
+    ch = query("SELECT * FROM wallet_challenges WHERE nonce=?", (nonce,), one=True)
+    if not ch or ch["used_at"] or ch["expires_at"] < now():
+        return None
+    return ch
+
+
+def _finish(ch, sig):
+    """Verify and consume the challenge, then sign in or link. Returns (redirect_url, error)."""
+    if not verify_message(ch["address"], ch["message"], sig):
+        return None, "That signature doesn't match this sign-in request."
+    from ..db import get_db
+    con = get_db()
+    with transaction(con):
+        cur = con.execute("UPDATE wallet_challenges SET used_at=? WHERE nonce=? AND used_at IS NULL", (now(), ch["nonce"]))
+        if cur.rowcount != 1:
+            return None, "That sign-in request was already used."
+    session.pop("wallet_nonce", None)
+    nxt = session.pop("wallet_next", "")
+    if ch["purpose"] == "link":
+        me = current_user()
+        if not me:
+            return None, "Sign in first."
+        other = query("SELECT id FROM users WHERE wallet_address=?", (ch["address"],), one=True)
+        if other and other["id"] != me["id"]:
+            flash("That wallet is already linked to another account.", "err")
+        else:
+            execute("UPDATE users SET wallet_address=? WHERE id=?", (ch["address"], me["id"]))
+            audit("account.link_wallet", "user", me["id"], address=ch["address"])
+            flash("Wallet linked to your account.", "ok")
+        return url_for("account.home"), None
+    u = query("SELECT * FROM users WHERE wallet_address=?", (ch["address"],), one=True)
+    if u and not u["is_active"]:
+        return None, "This account is disabled."
+    if not u:
+        cur = execute("INSERT INTO users(wallet_address, created_at) VALUES (?,?)", (ch["address"], now()))
+        u = query("SELECT * FROM users WHERE id=?", (cur.lastrowid,), one=True)
+    login_user(u)
+    audit("auth.login", "user", u["id"], method="wallet")
+    default = url_for("admin.dashboard") if u["role"] in ("admin", "staff") else url_for("account.home")
+    return (nxt if nxt.startswith("/") and not nxt.startswith("//") else default), None
+
+
+def _sign_page(ch, error=None):
+    return render_template("account/wallet_sign.html", ch=ch, error=error,
+                           sign_url=ogwallet.sign_page_url(ch["ogw_request_id"], ch["address"]) if ch["ogw_request_id"] else None)
+
+
 @bp.post("/wallet/challenge")
 def wallet_challenge():
     rate_limit("wallet_challenge")
@@ -84,51 +140,67 @@ def wallet_challenge():
     nonce, t = secrets.token_hex(16), now()
     action = "store.auth.login" if purpose == "login" else "store.account.link_wallet"
     message = build_action_message(action, address, nonce, t, domain=request.host)
-    execute("INSERT INTO wallet_challenges(nonce, address, message, purpose, created_at, expires_at) VALUES (?,?,?,?,?,?)",
-            (nonce, address, message, purpose, t, t + CHALLENGE_TTL))
-    return render_template("account/wallet_sign.html", address=address, message=message, nonce=nonce, purpose=purpose,
-                           next=_safe_next(""))
+    rid = None
+    try:
+        rid = ogwallet.create_request(
+            address, message, action,
+            title="Sign in to Dogecoin.Store" if purpose == "login" else "Link wallet to Dogecoin.Store",
+            summary=f"Proves you own this address to {request.host}. It can't move funds.",
+            minutes=CHALLENGE_TTL // 60)
+    except ogwallet.OGWalletUnavailable:
+        rid = None  # OG Wallet queue unreachable: the copy/paste path still works
+    execute("INSERT INTO wallet_challenges(nonce, address, message, purpose, created_at, expires_at, ogw_request_id)"
+            " VALUES (?,?,?,?,?,?,?)", (nonce, address, message, purpose, t, t + CHALLENGE_TTL, rid))
+    session["wallet_nonce"] = nonce
+    session["wallet_next"] = _safe_next("")
+    return redirect(url_for("account.wallet_pending"))
+
+
+@bp.get("/wallet/pending")
+def wallet_pending():
+    ch = _challenge_for_session(session.get("wallet_nonce"))
+    if not ch:
+        flash("That sign-in request expired. Start again.", "err")
+        return redirect(url_for("account.login") + "#wallet")
+    return _sign_page(ch)
+
+
+@bp.post("/wallet/status")
+def wallet_status():
+    """Polled by the waiting page. Signs the user in once OG Wallet has the request signed."""
+    rate_limit("payment_check", "wallet")
+    ch = _challenge_for_session(request.form.get("nonce"))
+    if not ch:
+        return jsonify(state="expired")
+    if not ch["ogw_request_id"]:
+        return jsonify(state="manual")
+    try:
+        item = ogwallet.fetch(ch["ogw_request_id"])
+    except ogwallet.OGWalletUnavailable:
+        return jsonify(state="pending")
+    status = str(item.get("status") or "").upper()
+    if status in ("REJECTED", "EXPIRED"):
+        return jsonify(state=status.lower())
+    if status not in ("SIGNED", "EXECUTED"):
+        return jsonify(state="pending")
+    if (item.get("signed_address") or ch["address"]) != ch["address"] or item.get("message") != ch["message"]:
+        return jsonify(state="error", error="OG Wallet returned a different request.")
+    url, err = _finish(ch, item.get("signature") or "")
+    return jsonify(state="error", error=err) if err else jsonify(state="signed", redirect=url)
 
 
 @bp.post("/wallet/verify")
 def wallet_verify():
+    """Manual path: any wallet that can sign a message."""
     rate_limit("login", "wallet")
-    nonce = request.form.get("nonce") or ""
-    sig = (request.form.get("signature") or "").strip()
-    con_rows = query("SELECT * FROM wallet_challenges WHERE nonce=?", (nonce,), one=True)
-    if not con_rows or con_rows["used_at"] or con_rows["expires_at"] < now():
+    ch = _challenge_for_session(request.form.get("nonce"))
+    if not ch:
         flash("That sign-in request expired. Start again.", "err")
-        return redirect(url_for("account.login"))
-    ch = con_rows
-    if not verify_message(ch["address"], ch["message"], sig):
-        return render_template("account/wallet_sign.html", address=ch["address"], message=ch["message"], nonce=nonce,
-                               purpose=ch["purpose"], next=_safe_next(""),
-                               error="That signature doesn't match. Sign the whole message with the same address.")
-    from ..db import get_db
-    con = get_db()
-    with transaction(con):
-        cur = con.execute("UPDATE wallet_challenges SET used_at=? WHERE nonce=? AND used_at IS NULL", (now(), nonce))
-        if cur.rowcount != 1:
-            abort(400, description="That sign-in request was already used.")
-    if ch["purpose"] == "link":
-        me = current_user()
-        if not me:
-            abort(403)
-        other = query("SELECT id FROM users WHERE wallet_address=?", (ch["address"],), one=True)
-        if other and other["id"] != me["id"]:
-            flash("That wallet is already linked to another account.", "err")
-        else:
-            execute("UPDATE users SET wallet_address=? WHERE id=?", (ch["address"], me["id"]))
-            audit("account.link_wallet", "user", me["id"], address=ch["address"])
-            flash("Wallet linked to your account.", "ok")
-        return redirect(url_for("account.home"))
-    u = query("SELECT * FROM users WHERE wallet_address=? AND is_active=1", (ch["address"],), one=True)
-    if not u:
-        cur = execute("INSERT INTO users(wallet_address, created_at) VALUES (?,?)", (ch["address"], now()))
-        u = query("SELECT * FROM users WHERE id=?", (cur.lastrowid,), one=True)
-    login_user(u)
-    audit("auth.login", "user", u["id"], method="wallet")
-    return redirect(_safe_next(url_for("admin.dashboard") if u["role"] in ("admin", "staff") else url_for("account.home")))
+        return redirect(url_for("account.login") + "#wallet")
+    url, err = _finish(ch, (request.form.get("signature") or "").strip())
+    if err:
+        return _sign_page(ch, error=err)
+    return redirect(url)
 
 
 # ---------- account area ----------

@@ -1,0 +1,27 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Order {{ o.number }}{% endblock %}
+{% block admin %}
+<h1>Order {{ o.number }}</h1>
+<p><span class="pill">{{ labels.get(o.status, o.status) }}</span> Placed {{ o.created_at|when }}</p>
+<div class="split">
+  <div>
+    <h3>Items</h3>
+    <div class="scroll"><table class="tbl"><tr><th>Item</th><th>Qty</th><th class="num">Ð</th></tr>
+    {% for i in items if i.seller_id == s.id %}<tr><td>{{ i.title }}{% if i.variant_label %}<div class="help">{{ i.variant_label }}</div>{% endif %}</td><td>{{ i.quantity }}</td><td class="num">{{ i.line_koinu|doge }}</td></tr>{% endfor %}
+    </table></div>
+    <h3 class="section-h">History</h3>
+    <ul class="timeline">{% for e in events %}<li><b>{{ labels.get(e.status, e.status) }}</b> <span class="help">{{ e.at|when }}</span>{% if e.message %}<br>{{ e.message }}{% endif %}</li>{% endfor %}</ul>
+  </div>
+  <aside class="panel">
+    {% if o.ship_name %}<h3>Ship to</h3>
+    <p>{{ o.ship_name }}<br>{{ o.ship_line1 }}{% if o.ship_line2 %}, {{ o.ship_line2 }}{% endif %}<br>{{ o.ship_city }} {{ o.ship_region or '' }} {{ o.ship_postal or '' }}<br>{{ o.ship_country }}</p>{% endif %}
+    {% if next_states %}
+    <h3>Update</h3>
+    <form method="post">{{ m.csrf() }}
+      <div class="field"><label for="st">New status</label><select id="st" name="status">{% for st in next_states %}<option value="{{ st }}">{{ labels.get(st, st) }}</option>{% endfor %}</select></div>
+      <div class="field"><label for="msg">Message to the customer (tracking number, carrier…)</label><input id="msg" name="message" maxlength="500"></div>
+      <button class="btn block">Update order</button>
+    </form>
+    {% elif o.status in ('pending_payment','needs_review') %}<p class="muted">Waiting for payment to be confirmed.</p>{% endif %}
+  </aside>
+</div>
+{% endblock %}
