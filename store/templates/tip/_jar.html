@@ -1,0 +1,25 @@
+{# The jar: one coin per tip, oldest at the bottom. Coins are laid out server-side (tips.jar_layout). #}
+<svg class="jar" id="jar" viewBox="0 0 360 380" role="img" aria-labelledby="jar-title">
+  <title id="jar-title">Tip jar holding {{ feed.count }} tips, Ð{{ feed.total }} in total</title>
+  <defs>
+    <radialGradient id="coin" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#FFE08A"/><stop offset=".55" stop-color="#F5C242"/><stop offset="1" stop-color="#A97F12"/></radialGradient>
+    <linearGradient id="glass" x1="0" x2="1"><stop offset="0" stop-color="#ECE7DC" stop-opacity=".07"/><stop offset=".18" stop-color="#ECE7DC" stop-opacity=".16"/><stop offset=".5" stop-color="#ECE7DC" stop-opacity=".03"/><stop offset="1" stop-color="#ECE7DC" stop-opacity=".09"/></linearGradient>
+    <clipPath id="inside"><path d="M74 104 Q66 116 66 140 L66 306 Q66 330 92 330 L268 330 Q294 330 294 306 L294 140 Q294 116 286 104 Z"/></clipPath>
+  </defs>
+  <path class="glass" d="M74 104 Q66 116 66 140 L66 306 Q66 330 92 330 L268 330 Q294 330 294 306 L294 140 Q294 116 286 104 Z" fill="url(#glass)"/>
+  <g id="coins" clip-path="url(#inside)">
+    {% for c in feed.coins %}
+    <a href="#tip-{{ c.id }}" class="coin{% if c.pending %} pending{% endif %}" data-id="{{ c.id }}" style="--y:{{ c.y }}px">
+      <title>{{ c.label }}</title>
+      <circle cx="{{ c.x }}" cy="{{ c.y }}" r="{{ c.r }}" fill="url(#coin)"/>
+      {% if c.r >= 11 %}<text x="{{ c.x }}" y="{{ c.y }}" font-size="{{ (c.r * 1.05)|round(1) }}" dy=".35em" text-anchor="middle">Ð</text>{% endif %}
+    </a>
+    {% endfor %}
+  </g>
+  <path class="glass-edge" d="M74 104 Q66 116 66 140 L66 306 Q66 330 92 330 L268 330 Q294 330 294 306 L294 140 Q294 116 286 104"/>
+  <path class="shine" d="M84 140 L84 296"/>
+  <rect class="lid" x="70" y="78" width="220" height="26" rx="7"/>
+  <path class="lid-line" d="M78 91 H282"/>
+  <g class="tag"><rect x="128" y="196" width="104" height="48" rx="6"/><text x="180" y="226" text-anchor="middle">Thank you</text></g>
+  {% if not feed.coins %}<text class="empty" x="180" y="300" text-anchor="middle">The first coin is yours</text>{% endif %}
+</svg>

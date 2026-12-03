@@ -465,3 +465,87 @@ def test_guest_still_needs_email(app, client):
     r = post(client, "/checkout", {"place": "1", "email": "", "name": "Guest", "line1": "1 Rue", "city": "Montréal",
                                    "region": "QC", "postal_code": "H2X 1Y4", "country": "CA"})
     assert r.status_code == 200 and b"sign in with your wallet" in r.data
+
+
+# ---------------- tip jar ----------------
+TIP_ADDR = None
+
+
+def _tip_setup(app):
+    a = addr_of(0x7177)
+    with app.app_context():
+        from store import settings
+        settings.set_value("tip_address", a)
+    return a
+
+
+def test_tip_jar_hidden_until_configured(client):
+    assert b"opens soon" in client.get("/tip/").data
+    assert post(client, "/tip/", {"amount": "10"}).status_code == 404
+
+
+def test_named_tip_matches_and_shows_on_wall(app, client):
+    a = _tip_setup(app)
+    page = client.get("/tip/").data.decode()
+    assert "Drop a coin in the jar" in page and a in page
+    r = post(client, "/tip/", {"amount": "42", "name": "Shibe <b>", "note": "much wow"})
+    assert r.status_code == 302
+    token = r.headers["Location"].rsplit("/", 1)[-1]
+    with app.app_context():
+        from store import tips
+        it = tips.intent(token)
+    assert 42 * 10**8 < it["amount_koinu"] < 42 * 10**8 + 10**5
+    pay = client.get(f"/tip/{token}").data.decode()
+    assert "dogecoin:" + a in pay
+    assert post(client, f"/tip/{token}/check").get_json()["state"] == "waiting"
+    # The exact amount arrives -> named tip; a random amount -> anonymous; change from self -> ignored
+    pay_to(app, a, it["amount_koinu"], txid="11" * 32, seen_at=it["created_at"] + 5)
+    pay_to(app, a, 7 * 10**8, txid="22" * 32, seen_at=it["created_at"] + 6)
+    app.config["FAKE_CHAIN"][a].append(dict(txid="33" * 32, vout=1, value_koinu=99 * 10**8, confirmations=3,
+                                            seen_at=it["created_at"] + 7, from_self=True))
+    with app.app_context():
+        from store.db import execute
+        execute("DELETE FROM tip_sync")
+    j = post(client, f"/tip/{token}/check").get_json()
+    assert j["state"] == "received" and j["txid"] == "11" * 32
+    feed = client.get("/tip/feed.json").get_json()
+    assert feed["count"] == 2 and feed["total"] == "49"
+    names = {t["name"] for t in feed["tips"]}
+    assert names == {"Shibe <b>", ""}
+    assert len(feed["coins"]) == 2 and all(60 < c["x"] < 300 for c in feed["coins"])
+    wall = client.get("/tip/").data.decode()
+    assert "Shibe &lt;b&gt;" in wall and "Shibe <b>" not in wall and "much wow" in wall
+    # Same tx twice never double counts
+    with app.app_context():
+        from store import tips
+        from store.db import execute
+        execute("DELETE FROM tip_sync")
+        assert tips.sync() == 0
+
+
+def test_tip_amount_limits(app, client):
+    _tip_setup(app)
+    assert post(client, "/tip/", {"amount": "0.5"}).status_code == 400
+    assert post(client, "/tip/", {"amount": "abc"}).status_code == 400
+
+
+def test_admin_can_hide_tip_and_tip_address_must_differ(app, client):
+    a = _tip_setup(app)
+    pay_to(app, a, 5 * 10**8, txid="44" * 32, seen_at=1)
+    _make_user(app, "boss@example.com", "admin")
+    _login(client, "boss@example.com")
+    with app.app_context():
+        from store import tips
+        tips.sync(force=True)
+        from store.db import execute, query
+        execute("UPDATE tips SET name='rude', note='rude note'")
+        tid = query("SELECT id FROM tips", one=True)["id"]
+    assert client.get("/admin/tips").status_code == 200
+    post(client, "/admin/tips", {"tip_id": tid, "hide": "1"})
+    feed = client.get("/tip/feed.json").get_json()
+    assert feed["tips"][0]["name"] == "" and feed["tips"][0]["note"] == "" and feed["count"] == 1
+    with app.app_context():
+        from store import settings
+        settings.set_value("receiving_address", addr_of(0x1111))
+    r = post(client, "/admin/settings", {"tip_address": addr_of(0x1111)}, follow_redirects=True)
+    assert b"separate address for tips" in r.data

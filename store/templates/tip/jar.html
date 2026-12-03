@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Tip jar — {{ S.store_name }}{% endblock %}
+{% block description %}Tip Dogecoin.Store from any Dogecoin wallet. Every tip lands on the public tip wall, straight from the blockchain.{% endblock %}
+{% block main %}
+<div class="wrap tipjar">
+  {% if not addr %}
+  <div class="narrow">
+    <h1>Tip jar</h1>
+    <p class="muted">The tip jar opens soon.</p>
+  </div>
+  {% else %}
+  <section class="tj-hero" data-feed="{{ url_for('tips.feed') }}">
+    <div class="tj-jar">
+      {% include "tip/_jar.html" %}
+      <dl class="tj-stats">
+        <div><dt>Tipped so far</dt><dd>Ð<span id="tj-total">{{ feed.total }}</span></dd></div>
+        <div><dt>Tips</dt><dd id="tj-count">{{ feed.count }}</dd></div>
+        <div><dt>Biggest</dt><dd>Ð<span id="tj-big">{{ feed.biggest }}</span></dd></div>
+      </dl>
+      <div class="tj-goal"><div class="bar"><i id="tj-bar" style="width:{{ feed.progress }}%"></i></div>
+        <p class="small muted">Next milestone: Ð<span id="tj-goal">{{ feed.goal }}</span></p></div>
+    </div>
+
+    <div class="tj-form">
+      <h1>Drop a coin in the jar</h1>
+      <p class="muted">Tips go straight to the store's Dogecoin address, wallet to wallet. Your coin shows up in the jar and on the tip wall as soon as the network sees it.</p>
+      {% if error %}<div class="errors" role="alert"><p>{{ error }}</p></div>{% endif %}
+      <form method="post" action="{{ url_for('tips.start') }}" id="tip-form">{{ m.csrf() }}
+        <fieldset class="chips"><legend>Amount</legend>
+          {% for k in presets %}
+          <label class="tchip"><input type="radio" name="preset" value="{{ k|doge }}" {% if loop.index == 2 or presets|length == 1 %}checked{% endif %}><span>Ð{{ k|doge }}</span></label>
+          {% endfor %}
+        </fieldset>
+        <div class="field"><label for="amount">Or your own amount (DOGE)</label>
+          <input id="amount" name="amount" inputmode="decimal" autocomplete="off" value="{{ (presets[1] if presets|length > 1 else presets[0])|doge }}" required></div>
+        <div class="form-row">
+          <div class="field"><label for="name">Name on the wall (optional)</label><input id="name" name="name" maxlength="40" value="{{ default_name }}" placeholder="Anonymous shibe"></div>
+        </div>
+        <div class="field"><label for="note">Note (optional)</label><input id="note" name="note" maxlength="140" placeholder="Much wow, keep building"></div>
+        <button class="btn block" id="tip-btn">Tip Ð{{ (presets[1] if presets|length > 1 else presets[0])|doge }}</button>
+        <p class="note">You'll get an exact amount to send (your tip plus a tiny matching code) so your name and note find your coin.</p>
+      </form>
+
+      <details class="facts tj-any">
+        <summary>Just send any amount, no name</summary>
+        <div class="tj-any-body">
+          <div class="qrbox sm"><img id="tj-qr" data-uri="{{ any_uri }}" alt="QR code for the tip jar address" width="180" height="180"></div>
+          <div>
+            <code class="addr">{{ addr }}</code>
+            <div class="btn-row">
+              <button type="button" class="btn ghost sm" data-copy="{{ addr }}">Copy address</button>
+              <a class="btn ghost sm" href="{{ og_send }}" target="_blank" rel="noopener">Open OG Wallet</a>
+            </div>
+            <p class="small muted">Works from any Dogecoin wallet. It shows on the wall as an anonymous tip.</p>
+          </div>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section class="tj-wall" aria-labelledby="wall-h">
+    <h2 id="wall-h">Tip wall</h2>
+    <p class="muted small">Read from the Dogecoin blockchain. Newest first.</p>
+    <ol class="wall" id="wall">
+      {% for t in feed.tips %}
+      <li id="tip-{{ t.id }}" class="{% if t.confirmations < 1 %}pending{% endif %}">
+        <span class="dot" style="--r:{{ t.r }}"></span>
+        <div class="who"><b>{{ t.name or 'Anonymous shibe' }}</b>{% if t.signed_in %}<span class="badge" title="Tipped while signed in with a wallet">wallet</span>{% endif %}
+          {% if t.note %}<q>{{ t.note }}</q>{% endif %}</div>
+        <div class="amt">Ð{{ t.doge }}</div>
+        <div class="meta small muted"><time data-ts="{{ t.seen_at }}">{{ t.seen_at|when }}</time>
+          <a href="https://blockchair.com/dogecoin/transaction/{{ t.txid }}" rel="noopener" target="_blank">{{ 'pending' if t.confirmations < 1 else 'on chain' }}</a></div>
+      </li>
+      {% else %}
+      <li class="empty muted" id="wall-empty">No tips yet. Be the first coin in the jar.</li>
+      {% endfor %}
+    </ol>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+{% if addr %}
+<script src="{{ url_for('static', filename='js/qrcode-generator.js') }}"></script>
+<script src="{{ url_for('static', filename='js/copy.js') }}"></script>
+<script src="{{ url_for('static', filename='js/tipjar.js') }}"></script>
+{% endif %}
+{% endblock %}

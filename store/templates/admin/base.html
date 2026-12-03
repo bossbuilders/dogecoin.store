@@ -14,6 +14,7 @@
     {% if me.role == 'admin' %}
     <h4>Money and delivery</h4>
     <a href="{{ url_for('admin.settings_page') }}" {% if ep == 'admin.settings_page' %}aria-current="page"{% endif %}>Payments and settings</a>
+    <a href="{{ url_for('admin.tips_page') }}" {% if ep == 'admin.tips_page' %}aria-current="page"{% endif %}>Tip jar</a>
     <a href="{{ url_for('admin.rates') }}" {% if ep == 'admin.rates' %}aria-current="page"{% endif %}>Exchange rates</a>
     <a href="{{ url_for('admin.shipping') }}" {% if ep == 'admin.shipping' %}aria-current="page"{% endif %}>Shipping</a>
     <a href="{{ url_for('admin.taxes') }}" {% if ep == 'admin.taxes' %}aria-current="page"{% endif %}>Taxes</a>

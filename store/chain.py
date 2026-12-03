@@ -23,6 +23,7 @@ class Output:
     value_koinu: int
     confirmations: int
     seen_at: int          # unix seconds the tx was first seen/confirmed (best effort)
+    from_self: bool = False  # tx also spends from this address (i.e. change), not money from someone else
 
 
 class ChainError(Exception):
@@ -55,11 +56,13 @@ class BlockCypher:
             raise ChainError(f"blockcypher HTTP {r.status_code}")
         d = r.json()
         out = []
-        for t in (d.get("unconfirmed_txrefs") or []) + (d.get("txrefs") or []):
+        refs = (d.get("unconfirmed_txrefs") or []) + (d.get("txrefs") or [])
+        spent_in = {t["tx_hash"] for t in refs if t.get("tx_input_n") != -1}
+        for t in refs:
             if t.get("tx_input_n") != -1:
                 continue  # spends from this address, not receipts
             out.append(Output(t["tx_hash"], int(t["tx_output_n"]), int(t["value"]), int(t.get("confirmations") or 0),
-                              _iso(t.get("received") or t.get("confirmed"))))
+                              _iso(t.get("received") or t.get("confirmed")), t["tx_hash"] in spent_in))
         return out
 
 
@@ -85,11 +88,14 @@ class DogecoinRPC:
 
     def received(self, address):
         out = []
-        for t in self._call("listtransactions", ["*", 1000, 0, True]):
+        txs = self._call("listtransactions", ["*", 1000, 0, True])
+        sent = {t["txid"] for t in txs if t.get("category") == "send"}
+        for t in txs:
             if t.get("category") != "receive" or t.get("address") != address:
                 continue
             out.append(Output(t["txid"], int(t["vout"]), int(Decimal(t["amount"]) * KOINU),
-                              int(t.get("confirmations") or 0), int(t.get("timereceived") or t.get("time") or 0)))
+                              int(t.get("confirmations") or 0), int(t.get("timereceived") or t.get("time") or 0),
+                              t["txid"] in sent))
         return out
 
 
@@ -127,5 +133,6 @@ def received(address):
         others = [s.get(key) for s in sets[1:]]
         if all(x is not None and x.value_koinu == o.value_koinu for x in others):
             agreed.append(Output(o.txid, o.vout, o.value_koinu, min([o.confirmations] + [x.confirmations for x in others]),
-                                 min([o.seen_at] + [x.seen_at for x in others if x.seen_at]) or o.seen_at))
+                                 min([o.seen_at] + [x.seen_at for x in others if x.seen_at]) or o.seen_at,
+                                 o.from_self or any(x.from_self for x in others)))
     return agreed, list(results)

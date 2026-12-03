@@ -25,6 +25,11 @@ DEFAULTS = {
     "display_currency": ("str", "CAD", "Secondary display currency", "CAD, USD, or blank for none"),
     "checkout_enabled": ("bool", True, "Checkout open", "Turn off to keep browsing but pause orders."),
     "announcement": ("str", "", "Announcement bar", "Short text shown above the header. Blank hides it."),
+    "tip_address": ("str", "", "Tip jar address",
+                    "A Dogecoin address used ONLY for tips (not the order address). Every payment it receives shows on "
+                    "the public tip wall. Blank hides the tip jar."),
+    "tip_presets": ("str", "10, 42, 69, 420", "Tip amounts offered (DOGE)", "Comma-separated quick amounts."),
+    "tip_goal_doge": ("int", 0, "Tip jar goal (DOGE)", "Optional milestone shown under the jar. 0 picks the next round number."),
 }
 
 

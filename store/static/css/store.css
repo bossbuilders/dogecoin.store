@@ -269,3 +269,62 @@ pre.msg{white-space:pre-wrap;word-break:break-all;background:var(--surface);bord
 .steps-list{padding-left:1.25rem;line-height:1.7}
 .btn-row{display:flex;flex-wrap:wrap;gap:.75rem;margin:1rem 0 1.5rem}
 .wait{margin:1.25rem 0;padding:1rem 1.25rem;border:1px solid var(--line,#2a2a2a);border-radius:14px;color:var(--gold,#e9c46a)}
+
+/* ---------- Tip jar ---------- */
+.tipjar{padding-block:2.5rem 4rem}
+.tj-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:3rem;align-items:start}
+.tj-jar{position:sticky;top:7.5rem}
+.jar{width:100%;max-width:440px;display:block;margin:0 auto}
+.jar .glass{stroke:none}
+.jar .glass-edge{fill:none;stroke:rgba(236,231,220,.38);stroke-width:2.5}
+.jar .shine{stroke:rgba(255,255,255,.14);stroke-width:6;stroke-linecap:round}
+.jar .lid{fill:var(--gold-2);stroke:var(--gold);stroke-width:1.5}
+.jar .lid-line{stroke:rgba(0,0,0,.35);stroke-width:2}
+.jar .tag rect{fill:#ECE7DC;opacity:.92;transform:rotate(-4deg);transform-origin:180px 220px}
+.jar .tag text{font-family:Cardo,Georgia,serif;font-style:italic;font-size:19px;fill:#1a1a1a;transform:rotate(-4deg);transform-origin:180px 220px}
+.jar .empty{fill:var(--dim);font-size:13px}
+.jar .coin circle{stroke:#8a6810;stroke-width:1}
+.jar .coin text{fill:#7a5a08;font-weight:700;font-family:Cardo,Georgia,serif;pointer-events:none}
+.jar .coin:hover circle,.jar .coin:focus circle{stroke:#fff;stroke-width:2}
+.jar .coin.pending{opacity:.55}
+.jar .coin.drop{animation:coin-drop .9s cubic-bezier(.3,1.4,.5,1) both}
+@keyframes coin-drop{from{transform:translateY(calc(-1 * var(--y) - 40px))}to{transform:none}}
+.tj-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;margin:1.25rem 0 .75rem;text-align:center}
+.tj-stats dt{color:var(--muted);font-size:.8rem}
+.tj-stats dd{margin:0;font-family:Cardo,Georgia,serif;font-size:1.6rem;color:var(--fg)}
+.tj-goal .bar{height:6px;border-radius:999px;background:var(--surface-2);overflow:hidden}
+.tj-goal .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--gold-2),var(--gold));border-radius:inherit;transition:width .8s ease}
+.tj-goal p{text-align:center;margin:.5rem 0 0}
+.tj-form h1{font-size:clamp(2rem,4vw,3rem);line-height:1.05;margin-top:0}
+.chips{border:0;padding:0;margin:0 0 1rem;display:flex;flex-wrap:wrap;gap:.5rem}
+.chips legend{color:var(--muted);font-size:.875rem;margin-bottom:.5rem;padding:0}
+.tchip input{position:absolute;opacity:0;pointer-events:none}
+.tchip span{display:inline-block;padding:.55rem 1.1rem;border:1px solid var(--line-2);border-radius:999px;cursor:pointer;font-weight:600}
+.tchip input:checked+span{background:var(--gold);border-color:var(--gold);color:#111}
+.tchip input:focus-visible+span{outline:2px solid var(--gold);outline-offset:3px}
+.tj-any{margin-top:1.75rem}
+.tj-any-body{display:flex;gap:1.25rem;align-items:flex-start;flex-wrap:wrap;margin-top:1rem}
+.qrbox.sm{padding:.6rem;max-width:200px}
+.addr{word-break:break-all;display:block}
+.tj-wall{margin-top:4rem;max-width:760px}
+.wall{list-style:none;padding:0;margin:1.25rem 0 0}
+.wall li{display:grid;grid-template-columns:auto 1fr auto;gap:.35rem 1rem;align-items:center;padding:1rem 0;border-top:1px solid var(--line)}
+.wall li.empty{display:block}
+.wall .dot{width:calc(var(--r,8) * 1.6px);height:calc(var(--r,8) * 1.6px);border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#FFE08A,#F5C242 55%,#A97F12);grid-row:span 2}
+.wall .who b{margin-right:.5rem}
+.wall .who q{display:block;color:var(--muted);font-style:italic;margin-top:.15rem}
+.wall .amt{font-family:Cardo,Georgia,serif;font-size:1.35rem;color:var(--gold)}
+.wall .meta{grid-column:2 / 4}
+.wall li.pending .amt{opacity:.7}
+.wall li.new{animation:wall-in .6s ease both}
+@keyframes wall-in{from{background:var(--gold-soft)}to{background:transparent}}
+.badge{font-size:.7rem;border:1px solid var(--gold-2);color:var(--gold);border-radius:999px;padding:.05rem .45rem;vertical-align:middle}
+.tip-note q{color:var(--muted);font-style:italic}
+.landed{text-align:center;padding:1.5rem;border:1px solid var(--gold-2);border-radius:16px;margin:1rem 0}
+.landed svg{width:64px;height:64px;animation:coin-land .9s cubic-bezier(.3,1.4,.5,1) both}
+.landed circle{fill:var(--gold);stroke:#8a6810}
+.landed text{font-family:Cardo,Georgia,serif;font-weight:700;font-size:30px;fill:#7a5a08}
+@keyframes coin-land{from{transform:translateY(-80px) rotate(-40deg);opacity:0}to{transform:none;opacity:1}}
+@media (max-width:860px){.tj-hero{grid-template-columns:1fr;gap:2rem}.tj-jar{position:static}.jar{max-width:320px}}
+@media (prefers-reduced-motion:reduce){.jar .coin.drop,.landed svg,.wall li.new{animation:none}.tj-goal .bar i{transition:none}}

@@ -14,7 +14,7 @@ import click
 from flask import Flask, render_template, request, send_from_directory, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import catalog, fx, money, orders, settings
+from . import catalog, chain, fx, money, orders, settings
 from .config import get_config
 from .db import close_db, migrate, now
 from .security import check_csrf, csrf_token, current_user, security_headers
@@ -46,12 +46,13 @@ def create_app(env=None, overrides=None):
     _register_errors(app)
     _register_cli(app)
 
-    from .views import account, admin, api, shop, checkout
+    from .views import account, admin, api, shop, checkout, tips as tips_views
     app.register_blueprint(shop.bp)
     app.register_blueprint(checkout.bp)
     app.register_blueprint(account.bp)
     app.register_blueprint(admin.bp)
     app.register_blueprint(api.bp)
+    app.register_blueprint(tips_views.bp)
 
     @app.get("/media/<path:name>")
     def media(name):
@@ -180,7 +181,12 @@ def _register_cli(app):
         """Reconcile open payment requests with the blockchain. Run every minute from a timer."""
         from .payments import reconcile_open
         done, failed = reconcile_open()
-        click.echo(f"checked={done} chain_errors={failed}")
+        from . import tips
+        try:
+            new_tips = tips.sync(min_interval=tips.SYNC_EVERY_IDLE)
+        except chain.ChainError:
+            new_tips, failed = 0, failed + 1
+        click.echo(f"checked={done} chain_errors={failed} new_tips={new_tips}")
 
     @app.cli.command("fetch-rates")
     def fetch_rates():

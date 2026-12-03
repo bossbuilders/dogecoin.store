@@ -1,0 +1,28 @@
+{% extends "admin/base.html" %}
+{% import "_macros.html" as m with context %}
+{% block atitle %}Tip jar{% endblock %}
+{% block admin %}
+<h1>Tip jar</h1>
+{% if not addr %}
+<p class="muted">Set a <b>Tip jar address</b> in <a href="{{ url_for('admin.settings_page') }}">Payments and settings</a> to open the tip jar. Use an address that only receives tips, not the order address.</p>
+{% else %}
+<p class="muted">Address <code>{{ addr }}</code>. Ð{{ short(w.total) }} from {{ w.count }} tips. Tips sync from the blockchain every few minutes. You can hide a name and note from the public wall; the amount stays.</p>
+<form method="post">{{ m.csrf() }}<button class="btn ghost sm" name="sync" value="1">Sync now</button> <a class="btn ghost sm" href="{{ url_for('tips.jar') }}">Open the tip jar</a></form>
+<div class="scroll"><table class="tbl">
+  <thead><tr><th>When</th><th>From</th><th>Note</th><th>Amount</th><th>Conf.</th><th></th></tr></thead>
+  <tbody>
+  {% for t in w.tips %}
+  <tr{% if t.hidden %} class="muted"{% endif %}>
+    <td>{{ t.seen_at|when }}</td>
+    <td>{{ t.name or 'Anonymous' }}{% if t.wallet_address %}<br><code class="small">{{ t.wallet_address }}</code>{% endif %}</td>
+    <td>{{ t.note }}</td>
+    <td>Ð{{ t.value_koinu|doge_exact }}</td>
+    <td><a href="https://blockchair.com/dogecoin/transaction/{{ t.txid }}" target="_blank" rel="noopener">{{ t.confirmations }}</a></td>
+    <td><form method="post">{{ m.csrf() }}<input type="hidden" name="tip_id" value="{{ t.id }}">
+      <button class="btn ghost sm" name="hide" value="{{ 0 if t.hidden else 1 }}">{{ 'Show' if t.hidden else 'Hide' }}</button></form></td>
+  </tr>
+  {% else %}<tr><td colspan="6" class="muted">No tips yet.</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+{% endblock %}

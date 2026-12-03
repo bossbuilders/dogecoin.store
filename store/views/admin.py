@@ -343,6 +343,29 @@ def refund_action(rid):
     return redirect(url_for("admin.order_detail", number=o["number"]))
 
 
+# ---------------- tip jar ----------------
+@bp.route("/tips", methods=["GET", "POST"])
+@role_required("admin")
+def tips_page():
+    from .. import tips
+    if request.method == "POST":
+        if request.form.get("sync"):
+            try:
+                n = tips.sync(force=True)
+                flash(f"Tip jar synced. {n} new tip(s).", "ok")
+            except chain.ChainError as e:
+                flash(f"Couldn't read the blockchain: {e}", "err")
+        elif request.form.get("tip_id"):
+            tid = int(request.form["tip_id"])
+            hide = 1 if request.form.get("hide") == "1" else 0
+            execute("UPDATE tips SET hidden=?, updated_at=? WHERE id=?", (hide, now(), tid))
+            audit("tip.hide" if hide else "tip.show", "tip", tid)
+            flash("Tip note hidden from the wall." if hide else "Tip note visible again.", "ok")
+        return redirect(url_for("admin.tips_page"))
+    w = tips.wall(limit=200)
+    return render_template("admin/tips.html", w=w, addr=tips.address(), short=tips.short)
+
+
 # ---------------- settings, shipping, taxes, rates ----------------
 @bp.route("/settings", methods=["GET", "POST"])
 @role_required("admin")
@@ -360,6 +383,15 @@ def settings_page():
             if k == "receiving_address" and raw.strip() and not is_address(raw.strip()):
                 flash("The receiving address isn't a valid Dogecoin address. Nothing was saved.", "err")
                 return redirect(request.url)
+            if k == "tip_address" and raw.strip():
+                order_addr = (request.form.get("receiving_address") or settings.get("receiving_address") or "").strip()
+                if not is_address(raw.strip()):
+                    flash("The tip jar address isn't a valid Dogecoin address. Nothing was saved.", "err")
+                    return redirect(request.url)
+                if raw.strip() == order_addr:
+                    flash("Use a separate address for tips. Every payment to the tip address shows on the public tip wall,"
+                          " so it can't be the order address. Nothing was saved.", "err")
+                    return redirect(request.url)
             if k == "ecosystem_fee_koinu":
                 try:
                     raw = str(parse_doge(raw))

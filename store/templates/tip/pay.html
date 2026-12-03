@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Send your tip — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap">
+  <div class="pay tippay" id="tippay" data-check="{{ url_for('tips.check', token=it.token) }}" data-csrf="{{ csrf_token() }}"
+       data-uri="{{ uri }}" data-seconds="{{ seconds_left }}">
+    <div>
+      <div class="qrbox"><img id="qr" alt="QR code with the tip amount and address" width="300" height="300"></div>
+      <a class="btn block" href="{{ uri }}">Open my Dogecoin wallet</a>
+      <a class="btn ghost block" href="{{ og_send }}" target="_blank" rel="noopener">Open OG Wallet</a>
+    </div>
+    <div>
+      <p class="muted">Tip{% if it.name %} from {{ it.name }}{% endif %}</p>
+      <h1>Send exactly</h1>
+      <div class="amount">Ð {{ amount }}</div>
+      <div class="copyrow"><button class="btn ghost sm" type="button" data-copy="{{ amount }}">Copy amount</button></div>
+      <p class="label">To the tip jar</p>
+      <div class="copyrow"><code>{{ it.address }}</code><button class="btn ghost sm" type="button" data-copy="{{ it.address }}">Copy address</button></div>
+      {% if it.note %}<p class="tip-note"><q>{{ it.note }}</q></p>{% endif %}
+      <div class="status waiting" id="status" role="status" aria-live="polite"><i></i><span id="status-text">Waiting for your coin. This page updates on its own.</span></div>
+      <div class="landed" id="landed" hidden>
+        <svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="26"/><text x="30" y="30" dy=".35em" text-anchor="middle">Ð</text></svg>
+        <p><b>It's in the jar.</b> Thank you.</p>
+        <a class="btn" id="wall-link" href="{{ url_for('tips.jar') }}">See it on the tip wall</a>
+      </div>
+      <p class="note">The extra digits are a matching code so your name and note attach to your coin. Paying a different amount still counts as a tip, just without your name. Matching stays open for <b id="timer">{{ seconds_left // 60 }}</b> minutes.</p>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/qrcode-generator.js') }}"></script>
+<script src="{{ url_for('static', filename='js/copy.js') }}"></script>
+<script src="{{ url_for('static', filename='js/tippay.js') }}"></script>
+{% endblock %}
