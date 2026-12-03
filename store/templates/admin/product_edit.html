@@ -58,6 +58,48 @@
   <button class="btn ghost">Save options</button>
 </form>
 
+<h3 id="split" class="section-h">Revenue split (ÐTag)</h3>
+<div class="panel splitbox">
+  <p class="muted small">Give a percentage of each sale to groups of people. Leave addresses out for now if you like: a group's share builds up and goes to whoever you add later. <b>Team</b> groups split their % among their members. <b>Sharers</b> groups pay whoever's share link made the sale; give a sharers group members to make it invite-only, or leave it open to anyone. Whatever isn't allocated stays with you.</p>
+  {% set used = split_groups|sum(attribute='bps') %}
+  <div class="splitbar" role="img" aria-label="Split: {{ '%.2f'|format(used / 100) }}% to groups, {{ '%.2f'|format((10000 - used) / 100) }}% to the seller">
+    {% for g in split_groups %}<i class="k-{{ g.kind }}" style="width:{{ g.bps / 100 }}%" title="{{ g.name }} {{ g.bps / 100 }}%"></i>{% endfor %}<i class="k-seller" style="width:{{ (10000 - used) / 100 }}%"></i>
+  </div>
+  <p class="small"><b>{{ merchant.name if merchant else (p.seller_name or 'Seller') }}</b> keeps {{ '%g'|format((10000 - used) / 100) }}%.</p>
+  {% for g in split_groups %}
+  <div class="sgroup">
+    <form method="post" action="{{ url_for('admin.splits_save', pid=p.id) }}" class="sgroup-head">{{ m.csrf() }}
+      <input type="hidden" name="action" value="update_group"><input type="hidden" name="group_id" value="{{ g.id }}">
+      <input name="name" value="{{ g.name }}" aria-label="Group name" maxlength="40">
+      <span class="pct"><input name="pct" value="{{ '%g'|format(g.bps / 100) }}" inputmode="decimal" aria-label="Percent">%</span>
+      <span class="pill">{{ 'Team' if g.kind == 'team' else ('Sharers, invite-only' if g.members else 'Sharers, anyone') }}</span>
+      <button class="btn ghost sm">Save</button>
+      <button class="link" form="del-{{ g.id }}">Remove</button>
+    </form>
+    <form id="del-{{ g.id }}" method="post" action="{{ url_for('admin.splits_save', pid=p.id) }}">{{ m.csrf() }}<input type="hidden" name="action" value="delete_group"><input type="hidden" name="group_id" value="{{ g.id }}"></form>
+    <ul class="members">
+      {% for mem in g.members %}<li><code>{{ mem.address[:8] }}…{{ mem.address[-4:] }}</code> {{ mem.label }}{% if g.kind == 'team' and g.members|length > 1 %} <span class="help">weight {{ mem.weight }}</span>{% endif %}
+        <form method="post" action="{{ url_for('admin.splits_save', pid=p.id) }}">{{ m.csrf() }}<input type="hidden" name="action" value="remove_member"><input type="hidden" name="member_id" value="{{ mem.id }}"><button class="link">Remove</button></form></li>
+      {% else %}<li class="help">{{ 'No members yet. This share is held for whoever you add.' if g.kind == 'team' else 'Open: anyone who shares this product earns this %.' }}</li>{% endfor %}
+    </ul>
+    <form method="post" action="{{ url_for('admin.splits_save', pid=p.id) }}" class="toolbar">{{ m.csrf() }}
+      <input type="hidden" name="action" value="add_member"><input type="hidden" name="group_id" value="{{ g.id }}">
+      <input name="address" placeholder="D… address" aria-label="Member address" spellcheck="false" autocapitalize="off">
+      <input name="label" placeholder="Name (optional)" aria-label="Member name" maxlength="40">
+      {% if g.kind == 'team' %}<input name="weight" placeholder="Weight" aria-label="Weight" inputmode="numeric" size="4">{% endif %}
+      <button class="btn ghost sm">Add member</button>
+    </form>
+  </div>
+  {% endfor %}
+  <form method="post" action="{{ url_for('admin.splits_save', pid=p.id) }}" class="toolbar section-h">{{ m.csrf() }}
+    <input type="hidden" name="action" value="add_group">
+    <input name="name" placeholder="Group name, e.g. Printer" aria-label="New group name" maxlength="40" required>
+    <input name="pct" placeholder="%" aria-label="Percent" inputmode="decimal" size="5" required>
+    <select name="kind" aria-label="Group type"><option value="team">Team (fixed people)</option><option value="sharers">Sharers (whoever shares the link)</option></select>
+    <button class="btn ghost sm">Add group</button>
+  </form>
+</div>
+
 <h3 id="images" class="section-h">Images</h3>
 <div class="panel">
   <div class="grid">{% for i in images %}<div><img src="{{ i.path|img }}" alt="{{ i.alt }}" class="card-ph"><form method="post" action="{{ url_for('admin.image_delete', pid=p.id, iid=i.id) }}">{{ m.csrf() }}<button class="link">Remove</button></form></div>{% endfor %}</div>

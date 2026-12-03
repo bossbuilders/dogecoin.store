@@ -249,3 +249,17 @@ def request_refund(token):
         audit("refund.request", "order", o["number"])
         flash("Refund requested. We'll review it and reply by email.", "ok")
     return redirect(url_for("checkout.order", token=token))
+
+
+# ---------- ÐTag earnings ----------
+@bp.get("/earnings")
+@login_required
+def earnings():
+    from .. import splits
+    me = current_user()
+    if not me["wallet_address"]:
+        return render_template("account/earnings.html", rows=[], history=[], sellers={}, link_needed=True)
+    rows, _ = splits.ledger(address=me["wallet_address"])
+    sellers = {s["id"]: s["name"] for s in query("SELECT id, name FROM sellers")}
+    return render_template("account/earnings.html", rows=rows, history=splits.history(me["wallet_address"]), sellers=sellers,
+                           link_needed=False, totals={k: sum(r[k] for r in rows) for k in ("earned", "paid", "owed")})

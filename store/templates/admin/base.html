@@ -9,6 +9,7 @@
     <a href="{{ url_for('sell.home') }}" {% if ep == 'sell.home' %}aria-current="page"{% endif %}>Seller home</a>
     <a href="{{ url_for('admin.products') }}" {% if ep.startswith('admin.product') %}aria-current="page"{% endif %}>My products</a>
     <a href="{{ url_for('sell.orders_list') }}" {% if ep.startswith('sell.order') %}aria-current="page"{% endif %}>My orders</a>
+    <a href="{{ url_for('sell.payouts') }}" {% if ep == 'sell.payouts' %}aria-current="page"{% endif %}>Payouts (ÐTag)</a>
     <a href="{{ url_for('ads.mine') }}">My ads</a>
     {% else %}
     <a href="{{ url_for('admin.dashboard') }}" {% if ep == 'admin.dashboard' %}aria-current="page"{% endif %}>Overview</a>
@@ -23,6 +24,7 @@
     <a href="{{ url_for('admin.settings_page') }}" {% if ep == 'admin.settings_page' %}aria-current="page"{% endif %}>Payments and settings</a>
     <a href="{{ url_for('admin.tips_page') }}" {% if ep == 'admin.tips_page' %}aria-current="page"{% endif %}>Tip jar</a>
     <a href="{{ url_for('admin.ads_page') }}" {% if ep == 'admin.ads_page' %}aria-current="page"{% endif %}>Advertising</a>
+    <a href="{{ url_for('admin.payouts') }}" {% if ep == 'admin.payouts' %}aria-current="page"{% endif %}>Payouts (ÐTag)</a>
     <a href="{{ url_for('admin.rates') }}" {% if ep == 'admin.rates' %}aria-current="page"{% endif %}>Exchange rates</a>
     <a href="{{ url_for('admin.shipping') }}" {% if ep == 'admin.shipping' %}aria-current="page"{% endif %}>Shipping</a>
     <a href="{{ url_for('admin.taxes') }}" {% if ep == 'admin.taxes' %}aria-current="page"{% endif %}>Taxes</a>

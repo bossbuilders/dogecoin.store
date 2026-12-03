@@ -1,5 +1,6 @@
 """Dogecoin.Store application tests: pricing, checkout, non-custodial payments, auth, RBAC, admin, security."""
 import io
+import re
 import time
 
 import pytest
@@ -703,3 +704,132 @@ def test_ads_address_must_be_separate(app, client):
         settings.set_value("receiving_address", addr_of(0x1111))
     r = post(admin_c, "/admin/settings", {"ads_address": addr_of(0x1111)}, follow_redirects=True)
     assert b"separate from the order and tip" in r.data
+
+
+# ---------------- ÐTag v2: % groups, share links, earnings, payouts ----------------
+def _mark_paid(app, token):
+    with app.app_context():
+        from store import orders
+        from store.db import get_db, transaction
+        o = orders.by_token(token)
+        con = get_db()
+        with transaction(con):
+            orders.set_status(o["id"], "paid", "test", con=con, force=True)
+        return o
+
+
+def _product_id(app, slug, price_doge=100):
+    with app.app_context():
+        from store.db import execute, query
+        execute("UPDATE products SET price_minor=? WHERE slug=?", (price_doge * 10**8, slug))
+        return query("SELECT id FROM products WHERE slug=?", (slug,), one=True)["id"]
+
+
+def test_dtag_groups_share_links_earnings_and_payouts(app, client):
+    admin_c, _ = _make_admin(app, 0xAD)
+    pid = _product_id(app, "d-cap")
+    member = addr_of(0xA111)
+    # Groups without any addresses up front: a printer team (15%), open sharers (10%), invite-only ambassadors (20%)
+    for g in ({"name": "Printer", "pct": "15", "kind": "team"}, {"name": "Anyone who shares", "pct": "10", "kind": "sharers"},
+              {"name": "Ambassadors", "pct": "20", "kind": "sharers"}):
+        post(admin_c, f"/admin/products/{pid}/splits", dict(g, action="add_group"))
+    with app.app_context():
+        from store import splits
+        gs = {g["name"]: g for g in splits.groups(pid)}
+    post(admin_c, f"/admin/products/{pid}/splits", {"action": "add_member", "group_id": gs["Ambassadors"]["id"], "address": member})
+    assert b"add up to more than 100%" in post(admin_c, f"/admin/products/{pid}/splits",
+        {"action": "add_group", "name": "Too much", "pct": "60", "kind": "team"}, follow_redirects=True).data
+
+    # A regular sharer gets a link worth 10%; an ambassador's link is worth 20%
+    sharer_c, sharer = _wallet_client(app, 0x5A1)
+    page = sharer_c.get("/product/d-cap").data.decode()
+    assert "Share it, earn 10%" in page
+    link = re.search(r'data-copy="(http[^"]+ref=[^"]+)"', page).group(1)
+    amb_c, _ = _wallet_client(app, 0xA111)
+    assert "Share it, earn 20%" in amb_c.get("/product/d-cap").data.decode()
+    assert "Sign in with OG Wallet to get your link" in client.get("/product/d-cap").data.decode()
+
+    # A buyer arrives through the sharer's link and buys
+    buyer = app.test_client()
+    buyer.get("/product/d-cap?" + link.split("?", 1)[1])
+    token = place_order(app, buyer)
+    o = _mark_paid(app, token)
+    with app.app_context():
+        from store.db import query
+        line = query("SELECT line_koinu FROM order_items WHERE order_id=?", (o["id"],), one=True)["line_koinu"]
+        allocs = {a["group_name"]: a for a in query("SELECT * FROM split_allocations WHERE order_id=?", (o["id"],))}
+    assert set(allocs) == {"Printer", "Anyone who shares"}  # ambassadors' 20% stays with the seller
+    assert allocs["Anyone who shares"]["address"] == sharer and allocs["Anyone who shares"]["amount_koinu"] == line * 1000 // 10000
+    assert allocs["Printer"]["address"] is None
+
+    # Sharer sees it; printer share is held until someone is added
+    earn = sharer_c.get("/account/earnings").data.decode()
+    assert "Anyone who shares" in earn
+    pay = admin_c.get("/admin/payouts").data.decode()
+    assert "Waiting for members: Printer" in pay
+    printer = addr_of(0x9817)
+    post(admin_c, f"/admin/products/{pid}/splits", {"action": "add_member", "group_id": gs["Printer"]["id"], "address": printer, "label": "Print shop"})
+    with app.app_context():
+        from store import splits
+        owed = {r["address"]: r["owed"] for r in splits.ledger(None)[0]}
+    assert owed[printer] == line * 1500 // 10000 and owed[sharer] == line * 1000 // 10000
+
+    # Payout: one transaction paying both, verified on chain
+    pay_to(app, printer, owed[printer], txid="cd" * 32)
+    pay_to(app, sharer, owed[sharer], txid="cd" * 32, vout=1)
+    r = post(admin_c, "/admin/payouts", {"txid": "cd" * 32}, follow_redirects=True)
+    assert b"Payout recorded for 2 address(es)" in r.data
+    assert b"already recorded" in post(admin_c, "/admin/payouts", {"txid": "cd" * 32}, follow_redirects=True).data
+    with app.app_context():
+        from store import splits
+        assert all(r["owed"] == 0 for r in splits.ledger(None)[0])
+
+    # An ambassador's own sale through their link earns the ambassador rate
+    amb_link = re.search(r'data-copy="(http[^"]+ref=[^"]+)"', amb_c.get("/product/d-cap").data.decode()).group(1)
+    b2 = app.test_client()
+    b2.get("/product/d-cap?" + amb_link.split("?", 1)[1])
+    o2 = _mark_paid(app, place_order(app, b2))
+    with app.app_context():
+        from store.db import query
+        names = {a["group_name"]: a["address"] for a in query("SELECT * FROM split_allocations WHERE order_id=?", (o2["id"],))}
+    assert names == {"Printer": None, "Ambassadors": member}
+
+    # Refunds void the split
+    with app.app_context():
+        from store import orders
+        from store.db import get_db, query, transaction
+        con = get_db()
+        with transaction(con):
+            orders.set_status(o2["id"], "refunded", "test", con=con, force=True)
+        assert {a["status"] for a in query("SELECT status FROM split_allocations WHERE order_id=?", (o2["id"],))} == {"void"}
+
+
+def test_no_referrer_means_seller_keeps_sharer_share_and_self_referral_ignored(app, client):
+    admin_c, _ = _make_admin(app, 0xAD)
+    pid = _product_id(app, "d-cap")
+    post(admin_c, f"/admin/products/{pid}/splits", {"action": "add_group", "name": "Anyone who shares", "pct": "10", "kind": "sharers"})
+    o = _mark_paid(app, place_order(app, app.test_client()))
+    with app.app_context():
+        from store.db import query
+        assert not query("SELECT 1 FROM split_allocations WHERE order_id=?", (o["id"],), one=True)
+    # Sharing your own link and buying yourself doesn't pay you
+    me_c, _ = _wallet_client(app, 0x5E1F)
+    link = re.search(r'data-copy="(http[^"]+ref=[^"]+)"', me_c.get("/product/d-cap").data.decode()).group(1)
+    me_c.get("/product/d-cap?" + link.split("?", 1)[1])
+    o2 = _mark_paid(app, place_order(app, me_c))
+    with app.app_context():
+        from store.db import query
+        assert not query("SELECT 1 FROM split_allocations WHERE order_id=?", (o2["id"],), one=True)
+
+
+def test_drip_launch_products_ship_as_drafts(app, client):
+    with app.app_context():
+        from store.db import query
+        rows = {r["slug"]: r for r in query("SELECT * FROM products WHERE slug IN ('drip-launch-tee','drip-hoodie','drip-hat','drip-tuque')")}
+        assert set(rows) == {"drip-launch-tee", "drip-hoodie", "drip-hat", "drip-tuque"}
+        assert all(r["status"] == "draft" and r["price_currency"] == "CAD" and not r["is_sample"] for r in rows.values())
+        n = query("SELECT COUNT(*) n FROM product_variants WHERE product_id=?", (rows["drip-launch-tee"]["id"],), one=True)["n"]
+        assert n == 12
+        assert query("SELECT bps FROM split_groups WHERE product_id=?", (rows["drip-hoodie"]["id"],), one=True)["bps"] == 1000
+    assert client.get("/product/drip-hoodie").status_code == 404  # not public until published
+    assert client.get("/static/img/products/drip/tuque-black.svg").status_code == 200

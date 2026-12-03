@@ -48,7 +48,7 @@ def _dev_address():
 
 
 def seed():
-    if query("SELECT 1 FROM products LIMIT 1", one=True):
+    if query("SELECT 1 FROM products WHERE is_sample=1 LIMIT 1", one=True):
         return "Already seeded."
     t = now()
     for i, (slug, name) in enumerate(CATEGORIES):
