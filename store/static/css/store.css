@@ -268,3 +268,4 @@ pre.msg{white-space:pre-wrap;word-break:break-all;background:var(--surface);bord
 .alt-login[open] summary{margin-bottom:1rem}
 .steps-list{padding-left:1.25rem;line-height:1.7}
 .btn-row{display:flex;flex-wrap:wrap;gap:.75rem;margin:1rem 0 1.5rem}
+.wait{margin:1.25rem 0;padding:1rem 1.25rem;border:1px solid var(--line,#2a2a2a);border-radius:14px;color:var(--gold,#e9c46a)}

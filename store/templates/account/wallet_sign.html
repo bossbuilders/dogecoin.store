@@ -1,26 +1,32 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m with context %}
-{% block title %}Sign with your wallet — {{ S.store_name }}{% endblock %}
+{% block title %}Approve in OG Wallet — {{ S.store_name }}{% endblock %}
 {% block main %}
 <div class="wrap narrow">
-  <h1>Sign this message</h1>
-  <ol class="steps-list">
-    <li>Copy the message below.</li>
-    <li>Open OG Wallet, go to <b>Sign</b>, choose <code>{{ address }}</code> and paste the whole message.</li>
-    <li>Copy the signature, come back here and paste it below.</li>
-  </ol>
   {% if error %}<div class="errors" role="alert"><p>{{ error }}</p></div>{% endif %}
-  <pre class="msg" id="msg">{{ message }}</pre>
-  <div class="btn-row">
-    <button type="button" class="btn ghost" data-copy="{{ message }}">Copy message</button>
-    <a class="btn ghost" href="{{ og_wallet_sign }}" target="_blank" rel="noopener">Open OG Wallet</a>
-  </div>
-  <form method="post" action="{{ url_for('account.wallet_verify') }}">{{ m.csrf() }}
-    <input type="hidden" name="nonce" value="{{ nonce }}"><input type="hidden" name="next" value="{{ next }}">
-    <div class="field"><label for="sig">Signature from your wallet</label><textarea id="sig" name="signature" rows="3" spellcheck="false" autocapitalize="off" required></textarea></div>
-    <button class="btn block">{{ 'Sign in' if purpose == 'login' else 'Link wallet' }}</button>
-  </form>
-  <p class="note">The message expires in 10 minutes and works once. It only proves you control the address and can't move funds. Never paste your private key or recovery phrase anywhere.</p>
+  {% if sign_url %}
+  <h1>Approve in OG Wallet</h1>
+  <p class="muted">We sent a sign-in request to OG Wallet for <code>{{ ch.address[:6] }}…{{ ch.address[-4:] }}</code>. Approve it there and come back. This page signs you in by itself.</p>
+  <a class="btn block" href="{{ sign_url }}" target="_blank" rel="noopener">Open OG Wallet to approve</a>
+  <p class="wait" id="wait" data-nonce="{{ ch.nonce }}" data-csrf="{{ csrf_token() }}" data-url="{{ url_for('account.wallet_status') }}" role="status" aria-live="polite">Waiting for your approval…</p>
+  <noscript><p class="note">After approving, reload this page.</p></noscript>
+  <p class="note">The request is only valid for 5 minutes and can be used once. It proves you own the address and can't move funds.</p>
+  <details class="alt-login">
+    <summary>Using a different wallet?</summary>
+  {% else %}
+  <h1>Sign this message</h1>
+  <p class="muted">OG Wallet's To Sign queue isn't reachable right now. Sign this message with <code>{{ ch.address }}</code> in any Dogecoin wallet and paste the signature.</p>
+  <div>
+  {% endif %}
+    <pre class="msg" id="msg">{{ ch.message }}</pre>
+    <div class="btn-row"><button type="button" class="btn ghost" data-copy="{{ ch.message }}">Copy message</button></div>
+    <form method="post" action="{{ url_for('account.wallet_verify') }}">{{ m.csrf() }}
+      <input type="hidden" name="nonce" value="{{ ch.nonce }}">
+      <div class="field"><label for="sig">Signature</label><textarea id="sig" name="signature" rows="3" spellcheck="false" autocapitalize="off" required></textarea></div>
+      <button class="btn ghost block">Sign in</button>
+    </form>
+  {% if sign_url %}</details>{% else %}</div>{% endif %}
+  <p class="note">Never paste your private key or recovery phrase anywhere.</p>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='js/copy.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/copy.js') }}"></script><script src="{{ url_for('static', filename='js/wallet.js') }}"></script>{% endblock %}

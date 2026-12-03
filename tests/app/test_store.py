@@ -236,13 +236,17 @@ def test_short_password_rejected(client):
 def _wallet_login(client, priv):
     a = addr_of(priv)
     r = post(client, "/account/wallet/challenge", {"address": a, "purpose": "login"})
-    assert r.status_code == 200
-    html = r.data.decode()
+    assert r.status_code == 302 and r.headers["Location"].endswith("/account/wallet/pending")
+    html = client.get("/account/wallet/pending").data.decode()
     import html as h
     import re
     msg = h.unescape(re.search(r'<pre class="msg" id="msg">(.*?)</pre>', html, re.S).group(1))
     nonce = re.search(r'name="nonce" value="([0-9a-f]+)"', html).group(1)
     return a, msg, nonce
+
+
+def _ogw(app):
+    return app.config["OG_WALLET_FAKE"]["requests"]
 
 
 def test_wallet_sign_in_with_real_signature(client):
@@ -258,6 +262,39 @@ def test_wallet_sign_in_with_real_signature(client):
     post(client, "/account/logout")
     replay = post(client, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0xC0FFEE, msg)})
     assert replay.status_code == 302 and client.get("/account/").status_code == 302
+
+
+def test_og_wallet_to_sign_flow(app, client):
+    a, msg, nonce = _wallet_login(client, 0xFACE)
+    page = client.get("/account/wallet/pending").data.decode()
+    assert "https://bossbuilders.ca/wallet/sign-action/sa_fake0001?address=" + a in page
+    req = _ogw(app)["sa_fake0001"]
+    assert req["message"] == msg and req["requested_address"] == a
+    assert post(client, "/account/wallet/status", {"nonce": nonce}).get_json()["state"] == "pending"
+    # A signature from the wrong key is refused even if OG Wallet says SIGNED.
+    req.update(status="SIGNED", signed_address=a, signature=sign(0xBAD, msg))
+    assert post(client, "/account/wallet/status", {"nonce": nonce}).get_json()["state"] == "error"
+    req.update(signature=sign(0xFACE, msg))
+    j = post(client, "/account/wallet/status", {"nonce": nonce}).get_json()
+    assert j["state"] == "signed" and j["redirect"] == "/account/"
+    assert a in client.get("/account/").data.decode()
+
+
+def test_wallet_challenge_bound_to_browser_session(app, client):
+    a, msg, nonce = _wallet_login(client, 0xFACE)
+    other = app.test_client()
+    _ogw(app)["sa_fake0001"].update(status="SIGNED", signed_address=a, signature=sign(0xFACE, msg))
+    assert post(other, "/account/wallet/status", {"nonce": nonce}).get_json()["state"] == "expired"
+    assert post(other, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0xFACE, msg)}).status_code == 302
+    assert other.get("/account/").status_code == 302  # attacker's browser is not signed in
+
+
+def test_og_wallet_down_falls_back_to_copy_paste(app, client):
+    app.config["OG_WALLET_FAKE"]["down"] = True
+    a, msg, nonce = _wallet_login(client, 0xFACE)
+    page = client.get("/account/wallet/pending").data.decode()
+    assert "isn't reachable" in page and "sign-action" not in page
+    assert post(client, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0xFACE, msg)}).status_code == 302
 
 
 def test_open_redirect_blocked(client):
@@ -391,8 +428,9 @@ def test_bag_survives_sign_in(client, app):
 def test_login_page_is_wallet_first(client):
     html = client.get("/account/login").data.decode()
     assert html.index("Continue with wallet") < html.index("Sign in with email")
-    r = post(client, "/account/wallet/challenge", {"address": addr_of(0xA11CE), "purpose": "login"})
-    assert b"https://bossbuilders.ca/wallet/hub#wallet-sign" in r.data and b"data-copy=" in r.data
+    _wallet_login(client, 0xA11CE)
+    page = client.get("/account/wallet/pending").data
+    assert b"Open OG Wallet to approve" in page and b"data-copy=" in page
 
 
 def test_grant_admin_by_wallet_then_sign_in(app, client):

@@ -12,7 +12,7 @@ from store.chain import Output  # noqa: E402
 @pytest.fixture
 def app(tmp_path):
     os.environ.pop("STORE_ENV", None)
-    a = create_app("testing", {"DATA_DIR": tmp_path, "DATABASE": None, "UPLOAD_DIR": None, "FAKE_CHAIN": {}})
+    a = create_app("testing", {"DATA_DIR": tmp_path, "DATABASE": None, "UPLOAD_DIR": None, "FAKE_CHAIN": {}, "OG_WALLET_FAKE": {}})
     with a.app_context():
         from store.seed import seed
         seed()
