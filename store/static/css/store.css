@@ -365,3 +365,19 @@ pre.msg{white-space:pre-wrap;word-break:break-all;background:var(--surface);bord
 .thumbs{display:flex;gap:.5rem;flex-wrap:wrap}.thumbs img{width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
 .review-state p{margin:.25rem 0}
 .ads-page,.sell{padding-block:2.5rem 4rem}
+
+/* ---------- ÐTag splits ---------- */
+.splitbar{display:flex;height:12px;border-radius:999px;overflow:hidden;background:var(--surface-2);margin:1rem 0 .5rem}
+.splitbar i{display:block;height:100%}
+.splitbar .k-team{background:var(--gold)} .splitbar .k-sharers{background:#8fd3a7} .splitbar .k-seller{background:var(--line-2)}
+.splitbar i+i{border-left:2px solid var(--bg,#0a0a0a)}
+.sgroup{border-top:1px solid var(--line);padding:1rem 0}
+.sgroup-head{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.sgroup-head input[name=name]{flex:1 1 10rem}
+.sgroup-head .pct input{width:4.5rem;text-align:right}
+.members{list-style:none;padding:0;margin:.6rem 0}
+.members li{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;padding:.2rem 0}
+.sharebox{margin-top:1.5rem;padding:1.1rem 1.25rem;border:1px solid var(--gold-2);border-radius:16px}
+.sharebox h3{margin:0 0 .35rem;font-size:1.15rem}
+.sharebox .link-row{display:flex;gap:.5rem;align-items:center;margin-top:.75rem}
+.sharebox .link-row code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--surface-2);padding:.55rem .7rem;border-radius:10px}

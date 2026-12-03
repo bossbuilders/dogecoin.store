@@ -22,6 +22,13 @@ def _price_to_form(currency, minor):
     return doge_str(minor).replace(",", "") if currency == "DOGE" else f"{minor / 100:.2f}"
 
 
+def _split_groups(p):
+    if not p:
+        return []
+    from .. import splits
+    return splits.groups(p["id"])
+
+
 def _seller_scope():
     """Staff and admins see every product. An approved merchant sees only their own seller's products."""
     me = current_user()
@@ -130,6 +137,7 @@ def product_edit(pid=None):
                            images=catalog.images(pid) if p else [], cats=catalog.categories(active_only=False),
                            cols=catalog.collections(active_only=False),
                            sellers=query("SELECT * FROM sellers ORDER BY is_house DESC, name"), merchant=sc,
+                           split_groups=_split_groups(p),
                            in_cols={c["id"] for c in catalog.product_collections(pid)} if p else set(),
                            price_text=_price_to_form(p["price_currency"], p["price_minor"]) if p else "0",
                            compare_text=_price_to_form(p["price_currency"], p["compare_at_minor"]) if p else "")
@@ -175,6 +183,34 @@ def variants_save(pid):
         audit("product.variants", "product", pid)
         flash("Options saved.", "ok")
     return redirect(url_for("admin.product_edit", pid=pid) + "#options")
+
+
+@bp.post("/products/<int:pid>/splits")
+@role_required("merchant")
+def splits_save(pid):
+    from .. import splits
+    _scoped_product(pid)
+    f = request.form
+    act = f.get("action")
+    try:
+        if act == "add_group":
+            splits.add_group(pid, f.get("name"), f.get("kind"), f.get("pct"))
+        elif act == "update_group":
+            splits.update_group(pid, int(f.get("group_id") or 0), f.get("name"), f.get("pct"))
+        elif act == "delete_group":
+            splits.delete_group(pid, int(f.get("group_id") or 0))
+        elif act == "add_member":
+            splits.add_member(pid, int(f.get("group_id") or 0), f.get("address"), f.get("label"), f.get("weight") or 1)
+        elif act == "remove_member":
+            splits.remove_member(pid, int(f.get("member_id") or 0))
+        else:
+            abort(400)
+    except splits.SplitError as e:
+        flash(str(e), "err")
+    else:
+        audit("product.splits." + act, "product", pid)
+        flash("Revenue split updated. It applies to sales from now on.", "ok")
+    return redirect(url_for("admin.product_edit", pid=pid) + "#split")
 
 
 @bp.post("/products/<int:pid>/images")
@@ -489,6 +525,15 @@ def ads_page():
     return render_template("admin/ads.html", slots=ads.slots(active_only=False), addr=ads.address(),
                            rows=query("SELECT a.*, sl.name AS slot_name FROM ads a JOIN ad_slots sl ON sl.id=a.slot_id "
                                       "ORDER BY a.created_at DESC LIMIT 200"), now=now())
+
+
+# ---------------- ÐTag payouts for the house (Dogecoin.Store's own products) ----------------
+@bp.route("/payouts", methods=["GET", "POST"])
+@role_required("admin")
+def payouts():
+    from .sell import payouts_page
+    house = query("SELECT * FROM sellers WHERE is_house=1 LIMIT 1", one=True) or abort(404)
+    return payouts_page(house, "admin.payouts")
 
 
 # ---------------- tip jar ----------------

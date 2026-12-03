@@ -6,7 +6,7 @@
 #   setup-branch  branch staging tracks (default main)
 #   release       production only: the approved release tag to run (e.g. v0.2.0)
 set -euo pipefail
-exec >>/var/log/dogecoin-store-setup.log 2>&1
+exec > >(tee -a /var/log/dogecoin-store-setup.log) 2>&1   # also to the serial console (Cloud Console "Serial port 1" and Logs)
 echo "=== $(date -Is) setup start"
 md() { curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/instance/$1" 2>/dev/null || true; }
 ENVN="$(md attributes/store-env)"; ENVN="${ENVN:-staging}"

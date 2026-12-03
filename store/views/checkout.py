@@ -124,6 +124,11 @@ def checkout():
                     execute("INSERT INTO addresses(user_id, name, line1, line2, city, region, postal_code, country, phone, created_at)"
                             " VALUES (?,?,?,?,?,?,?,?,?,?)", (me["id"], ship["name"], ship["line1"], ship["line2"], ship["city"],
                                                               ship["region"], ship["postal_code"], ship["country"], ship["phone"], now()))
+                from .. import splits
+                from ..db import execute as _x
+                ref = splits.user_for_code(request.cookies.get(splits.REF_COOKIE))
+                if ref and (not me or ref["id"] != me["id"]):
+                    _x("UPDATE orders SET ref_user_id=? WHERE id=?", (ref["id"], o["id"]))
                 audit("order.create", "order", o["number"], total_koinu=o["total_koinu"])
                 session["cart"] = []
                 session.setdefault("my_orders", []).append(o["public_token"])

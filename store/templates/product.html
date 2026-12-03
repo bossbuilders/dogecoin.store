@@ -40,6 +40,22 @@
           <button class="btn" {% if not variants or all_out %}disabled{% endif %}>{{ 'Sold out' if all_out else 'Add to bag' }}</button>
         </div>
       </form>
+      {% if share %}
+      <div class="sharebox" id="share">
+        {% if share.offer %}
+        <h3>Share it, earn {{ '%g'|format(share.offer.bps / 100) }}%</h3>
+        <p class="muted small">When someone buys through your link, {{ '%g'|format(share.offer.bps / 100) }}% of the item price is yours ({{ share.offer.name }}). Paid in Ð to your OG Wallet by the seller; track it in <a href="{{ url_for('account.earnings') }}">My earnings</a>.</p>
+        {% else %}
+        <h3>Share and earn</h3>
+        <p class="muted small">Sharers of this product earn up to {{ '%g'|format(share.best.bps / 100) }}% of each sale (invite-only group).</p>
+        {% endif %}
+        {% if share.link and share.offer %}
+        <div class="link-row"><code>{{ share.link }}</code><button type="button" class="btn ghost sm" data-copy="{{ share.link }}">Copy link</button></div>
+        {% elif not share.wallet %}
+        <a class="btn ghost sm" href="{{ url_for('account.login', next=request.path) }}#wallet">Sign in with OG Wallet to get your link</a>
+        {% endif %}
+      </div>
+      {% endif %}
 
       <div class="facts">
         {% if p.description %}<p>{{ p.description }}</p>{% endif %}
@@ -53,3 +69,5 @@
   {% endif %}
 </div>
 {% endblock %}
+
+{% block scripts %}<script src="{{ url_for('static', filename='js/copy.js') }}"></script>{% endblock %}

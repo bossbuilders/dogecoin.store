@@ -131,3 +131,26 @@ def order(number):
     nxt = [st for st in SHIP_STATES if st in orders.TRANSITIONS.get(o["status"], set())]
     return render_template("sell/order.html", s=s, o=o, items=orders.items(o["id"]), events=orders.events(o["id"]),
                            next_states=nxt, labels=orders.LABELS)
+
+
+# ---------- ÐTag payouts: pay stakeholders from your own wallet, then record the transaction ----------
+def payouts_page(seller, back_endpoint):
+    from .. import chain, splits
+    if request.method == "POST":
+        try:
+            found = splits.record_payout(seller["id"], request.form.get("txid"), current_user()["id"])
+        except (splits.SplitError, chain.ChainError) as e:
+            flash(str(e), "err")
+        else:
+            audit("splits.payout", "seller", seller["id"], txid=request.form.get("txid"), outputs=len(found))
+            flash(f"Payout recorded for {len(found)} address(es).", "ok")
+        return redirect(url_for(back_endpoint))
+    rows, unassigned = splits.ledger(seller["id"])
+    return render_template("sell/payouts.html", s=seller, rows=rows, unassigned=unassigned,
+                           owed_total=sum(r["owed"] for r in rows), og_send="https://bossbuilders.ca/wallet/hub#wallet-send")
+
+
+@bp.route("/payouts", methods=["GET", "POST"])
+@role_required("merchant")
+def payouts():
+    return payouts_page(_approved_seller(), "sell.payouts")

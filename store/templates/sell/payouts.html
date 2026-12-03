@@ -1,0 +1,17 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Payouts{% endblock %}
+{% block admin %}
+<h1>Payouts (ÐTag)</h1>
+<p class="muted">What {{ s.name }} owes the people in its revenue splits. Pay them from your own wallet (OG Wallet can send to several addresses in one transaction), then paste the transaction ID here. The store checks it on the blockchain and records what each address received.</p>
+<dl class="tj-stats"><div><dt>Owed in total</dt><dd>Ð{{ owed_total|doge }}</dd></div><div><dt>People</dt><dd>{{ rows|selectattr('owed')|list|length }}</dd></div><div><dt>Held for groups with no members</dt><dd>Ð{{ unassigned|sum(attribute='amount')|doge }}</dd></div></dl>
+<div class="scroll"><table class="tbl"><tr><th>Address</th><th class="num">Earned</th><th class="num">Paid</th><th class="num">Owed</th><th></th></tr>
+{% for r in rows %}<tr><td><code>{{ r.address }}</code></td><td class="num">{{ r.earned|doge }}</td><td class="num">{{ r.paid|doge }}</td><td class="num"><b>{{ r.owed|doge }}</b></td>
+<td>{% if r.owed %}<button type="button" class="btn ghost sm" data-copy="{{ r.address }}">Copy address</button> <button type="button" class="btn ghost sm" data-copy="{{ r.owed|doge_exact }}">Copy amount</button>{% endif %}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No split earnings yet. Add groups to a product's Revenue split to share sales.</td></tr>{% endfor %}</table></div>
+{% if unassigned %}<p class="small muted">Waiting for members: {% for u in unassigned %}{{ u.group_name }} Ð{{ u.amount|doge }}{{ ', ' if not loop.last }}{% endfor %}. Add addresses to those groups and it becomes theirs.</p>{% endif %}
+<div class="btn-row"><a class="btn ghost" href="{{ og_send }}" target="_blank" rel="noopener">Open OG Wallet to send</a></div>
+<form method="post" class="panel">{{ m.csrf() }}
+  <div class="field"><label for="txid">Transaction ID of your payout</label><input id="txid" name="txid" spellcheck="false" autocapitalize="off" placeholder="64 characters" required></div>
+  <button class="btn">Check and record payout</button>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/copy.js') }}"></script>{% endblock %}

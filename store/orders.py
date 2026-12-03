@@ -97,6 +97,11 @@ def set_status(order_id, new, message="", actor_user_id=None, con=None, force=Fa
     con.execute("UPDATE orders SET status=?, updated_at=? WHERE id=?", (new, now(), order_id))
     if new in ("cancelled", "expired") and o["status"] in OPEN_INVENTORY_STATES:
         release_stock(order_id, con)
+    from . import splits
+    if new == "paid":
+        splits.allocate(con, order_id)
+    elif new in ("refunded", "cancelled"):
+        splits.void(con, order_id)
     add_event(order_id, new, message, actor_user_id, con=con)
     return con.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
 

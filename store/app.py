@@ -41,6 +41,17 @@ def create_app(env=None, overrides=None):
 
     app.after_request(security_headers)
 
+    @app.after_request
+    def _remember_share_link(resp):
+        """?ref=CODE on any page: remember who shared it for 30 days (ÐTag share credit)."""
+        code = request.args.get("ref") if request.method == "GET" else None
+        if code and len(code) <= 20 and code.replace("-", "").replace("_", "").isalnum():
+            from . import splits
+            if splits.user_for_code(code):
+                resp.set_cookie(splits.REF_COOKIE, code, max_age=splits.REF_DAYS * 86400, httponly=True, samesite="Lax",
+                                secure=app.config["SESSION_COOKIE_SECURE"])
+        return resp
+
     _register_filters(app)
     _register_context(app)
     _register_errors(app)

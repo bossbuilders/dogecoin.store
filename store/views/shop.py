@@ -1,5 +1,5 @@
 """Storefront: home, shop, categories, collections, sellers, product pages, info pages."""
-from flask import Blueprint, abort, render_template, request
+from flask import Blueprint, abort, render_template, request, url_for
 
 from .. import catalog
 
@@ -78,7 +78,21 @@ def product(slug):
     sizes = list(dict.fromkeys(v["size"] for v in vs if v["size"]))
     related = [r for r in catalog.products(category_id=p["category_id"], limit=5) if r["id"] != p["id"]][:4]
     return render_template("product.html", p=p, variants=vs, images=catalog.images(p["id"]), colors=colors, sizes=sizes,
-                           related=related)
+                           related=related, share=_share(p))
+
+
+def _share(p):
+    """ÐTag share-and-earn box: what this visitor would earn by sharing, and their link."""
+    from .. import splits
+    from ..security import current_user
+    if not any(g["kind"] == "sharers" for g in splits.groups(p["id"])):
+        return None
+    me = current_user()
+    wallet = me["wallet_address"] if me else None
+    offer = splits.sharer_offer(p["id"], wallet)
+    best = max((g for g in splits.groups(p["id"]) if g["kind"] == "sharers"), key=lambda g: g["bps"])
+    link = url_for("shop.product", slug=p["slug"], ref=splits.ref_code(me), _external=True) if wallet else None
+    return {"offer": offer, "best": best, "link": link, "signed_in": bool(me), "wallet": wallet}
 
 
 PAGES = {

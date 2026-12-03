@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}My earnings — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap">
+  <h1>My earnings</h1>
+  {% if link_needed %}
+  <p class="muted">Earnings are paid to your OG Wallet. <a href="{{ url_for('account.home') }}">Link your wallet</a> to see them.</p>
+  {% else %}
+  <p class="muted">What you've earned from ÐTag splits on Dogecoin.Store, for <code>{{ me.wallet_address[:6] }}…{{ me.wallet_address[-4:] }}</code>. Sellers pay you from their own wallets; each payout is checked on the blockchain.</p>
+  <dl class="tj-stats">
+    <div><dt>Earned</dt><dd>Ð{{ totals.earned|doge }}</dd></div>
+    <div><dt>Paid to you</dt><dd>Ð{{ totals.paid|doge }}</dd></div>
+    <div><dt>Owed to you</dt><dd>Ð{{ totals.owed|doge }}</dd></div>
+  </dl>
+  {% if rows %}
+  <h3 class="section-h">By seller</h3>
+  <div class="scroll"><table class="tbl"><tr><th>Seller</th><th class="num">Earned</th><th class="num">Paid</th><th class="num">Owed</th></tr>
+  {% for r in rows %}<tr><td>{{ sellers.get(r.seller_id, 'Dogecoin.Store') }}</td><td class="num">{{ r.earned|doge }}</td><td class="num">{{ r.paid|doge }}</td><td class="num">{{ r.owed|doge }}</td></tr>{% endfor %}
+  </table></div>
+  {% endif %}
+  <h3 class="section-h">Sales you're part of</h3>
+  <div class="scroll"><table class="tbl"><tr><th>When</th><th>Order</th><th>Group</th><th class="num">Group share Ð</th></tr>
+  {% for h in history %}<tr><td>{{ h.created_at|when }}</td><td>{{ h.number }}</td><td>{{ h.group_name }}{% if h.kind == 'team' %} <span class="help">(split among the team)</span>{% endif %}</td><td class="num">{{ h.amount_koinu|doge }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">Nothing yet. Share a product with your link to start earning.</td></tr>{% endfor %}
+  </table></div>
+  {% endif %}
+</div>
+{% endblock %}
