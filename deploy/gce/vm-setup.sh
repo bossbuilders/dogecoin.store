@@ -77,6 +77,29 @@ fi
 nginx -t && systemctl reload nginx
 touch "$DATA/.installed"
 
+# Staging only: pull the staging branch every 5 minutes so updates don't need a manual step.
+# (Production never auto-updates; it runs approved release tags only.)
+if [ "$(grep -E '^STORE_ENV=' "$ETC/store.env" | cut -d= -f2)" = "staging" ]; then
+  cat > /etc/systemd/system/dogecoin-store-autoupdate.service <<UNIT
+[Unit]
+Description=Dogecoin.Store staging auto-update
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c 'cd $APP && sudo -u dogestore git fetch -q origin $BRANCH && [ "\$(sudo -u dogestore git rev-parse HEAD)" != "\$(sudo -u dogestore git rev-parse origin/$BRANCH)" ] && google_metadata_script_runner startup || true'
+UNIT
+  cat > /etc/systemd/system/dogecoin-store-autoupdate.timer <<'UNIT'
+[Unit]
+Description=Check for Dogecoin.Store staging updates every 5 minutes
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now dogecoin-store-autoupdate.timer
+fi
+
 # HTTPS: wait (up to 24 h) for DNS, then get a Let's Encrypt certificate
 if [ ! -d "/etc/letsencrypt/live/$HOST" ]; then
   IP="$(md network-interfaces/0/access-configs/0/external-ip)"
