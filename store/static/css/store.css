@@ -381,3 +381,4 @@ pre.msg{white-space:pre-wrap;word-break:break-all;background:var(--surface);bord
 .sharebox h3{margin:0 0 .35rem;font-size:1.15rem}
 .sharebox .link-row{display:flex;gap:.5rem;align-items:center;margin-top:.75rem}
 .sharebox .link-row code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--surface-2);padding:.55rem .7rem;border-radius:10px}
+.dw-list{list-style:none;padding:0;margin:0 0 1.5rem}.dw-list li{padding:.4rem 0;border-bottom:1px solid var(--line)}

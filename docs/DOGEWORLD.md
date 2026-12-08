@@ -1,0 +1,76 @@
+# DogeWorld on Dogecoin.Store
+
+A live 3D world at **/dogeworld/**. Players sign in with their Dogecoin wallet (OG Wallet or any wallet that can sign a message), walk Genesis Plaza, see each other in real time, chat, wave, high-five and follow each other, and dress their Shiba with items bought in Ð.
+
+It runs entirely on Dogecoin.Store. Nothing in BossOS changes.
+
+## How the pieces fit
+
+| Piece | Where | Job |
+|---|---|---|
+| World page + API | `store/views/dogeworld.py`, `store/dogeworld.py` | Wallet-only access, wardrobe, inventory, signed live tickets |
+| Item sales | existing store checkout + `payments.py` | Items are normal products; delivery happens when the order becomes **paid** |
+| Live server | `dogeworld/realtime/server.mjs` (Node, no dependencies) | Presence, movement, chat, emotes, interactions |
+| 3D client | `store/static/dogeworld/` (three.js) | Plaza, avatars, HUD, joystick, wardrobe |
+| Data | migration `0007_dogeworld.sql` | `dogeworld_items`, `dogeworld_inventory`, `dogeworld_profiles`, `products.dogeworld_item_key` |
+
+## Selling characters, wearables and emotes
+
+1. Items live in `dogeworld_items` (key, slot, look spec, rarity). The migration adds 5 free starter items and 11 items for sale.
+2. Each sale item has a **draft** product in the *DogeWorld items* category with no price. In **Admin → Products**, set the DOGE price (and a stock number if it's a limited edition), then publish.
+3. A buyer must be signed in with a wallet. Checkout refuses guests, items they already own, and quantities above 1.
+4. When `payments.check()` confirms the payment on the blockchain, the order moves to **paid** and the item is added to the buyer's inventory in the same database transaction. A refund or cancellation takes it back.
+5. Any product can carry an item, including real merch: link the ÐRIP Hoodie product to the `drip-hoodie` item and buyers get the shirt in the mail **and** the hoodie in DogeWorld.
+
+Payments go wallet to wallet to the store's (or seller's) receiving address, exactly like the rest of the store. DogeWorld keeps no DOGE balances. Items are game items: not tokens, not investments, no cash value. The product description says so.
+
+Manual grants (giveaways, support): `flask --app store.app dogeworld-grant D... gold-crown` (add `--revoke` to take back). Both are written to the audit log.
+
+## Live play: trust model
+
+* The store signs a **ticket** (HMAC-SHA256, 2-minute expiry, single use) with the player's public id, name, look and owned emotes. The live server trusts only that.
+* The live server can't sell, grant or change items, and never sees wallet addresses or keys.
+* Positions are checked against world bounds and top speed. Chat is limited to 140 characters and 3 messages per burst. Control and bidi characters are stripped.
+* One live session per account (a new tab replaces the old one). Zones have a player cap (60).
+* Players can mute and report each other. Reports and moderator kicks are logged as JSON lines on the server's stdout (`journalctl -u dogeworld-realtime`). Admin accounts can remove a player.
+* High-fives need both players to agree within 10 seconds, standing within 6 m.
+
+## Setup (staging first)
+
+```bash
+scripts/vendor_three.sh                                     # pinned three.js into store/static/dogeworld/vendor/
+# /etc/dogecoin-store/store.env:
+#   DOGEWORLD_TICKET_SECRET=<python3 -c "import secrets;print(secrets.token_urlsafe(48))">
+#   DOGEWORLD_ALLOWED_ORIGINS=https://dogecoin.store
+sudo cp deploy/systemd/dogeworld-realtime.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now dogeworld-realtime
+# nginx: deploy/nginx/dogecoin.store.conf now has the /dogeworld/ws WebSocket location
+sudo nginx -t && sudo systemctl reload nginx
+sudo systemctl restart dogecoin-store                       # runs migration 0007
+curl -fsS http://127.0.0.1:5081/healthz
+```
+
+Node 20+ is required on the server for the live service. Without `DOGEWORLD_TICKET_SECRET` the world still loads in solo mode. Without three.js installed, `/dogeworld/` shows a "being set up" page.
+
+## Forwarding from BossOS
+
+On bossbuilders.ca, point the old entry at the store, e.g. in nginx:
+
+```nginx
+location = /dogeworld { return 302 https://dogecoin.store/dogeworld/; }
+location ^~ /dogeworld/3d/ { return 302 https://dogecoin.store/dogeworld/; }
+```
+
+That is a BossOS change, so it needs your approval there. Players sign in once on Dogecoin.Store with the same wallet. BossOS sessions don't carry over (different site, and BossOS sessions aren't signature-verified).
+
+## Tests
+
+* `python3 -m pytest tests/app -q`: delivery only after confirmation, refunds, guest/duplicate/quantity rules, wardrobe validation, CSRF, ticket signing, and a check that a store-issued ticket verifies in the Node server.
+* `node --test tests/js/*.test.mjs`: real WebSocket clients against the live server (join/move/chat/leave, teleport correction, rate limits, emote ownership, high-five, one session per account, zone cap, moderator kick).
+
+## Not done yet
+
+* The 3D scene has not been checked in a real browser with three.js loaded (the build sandbox had no network to fetch it). The HUD, wardrobe, live connection and two-player flow were tested in Chrome with three.js stubbed out.
+* Only Genesis Plaza is designed. Business District and Marketplace are placeholder zones.
+* Friends lists, private messages, voice, player-owned shops and creator-made items (ÐLab) aren't built.
+* The live server keeps presence in memory on one process. Past a few hundred concurrent players, run one process per zone.

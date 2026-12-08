@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block title %}DogeWorld — {{ S.store_name }}{% endblock %}
+{% block description %}DogeWorld: a live 3D Dogecoin world. Sign in with your Dogecoin wallet, dress your Shiba and meet other players.{% endblock %}
+{% block main %}<div class="wrap"><article class="prose dw-enter">
+<p class="gold small">DogeWorld · Genesis Plaza</p>
+<h1>Your Shiba is waiting.</h1>
+<p>DogeWorld is a live 3D world inside Dogecoin.Store. Walk Genesis Plaza, see other players in real time, chat, wave and high-five, and dress your character with items you buy in Ð.</p>
+{% if setting_up %}
+<p>DogeWorld is being set up on this server. Check back soon.</p>
+{% elif signed_in %}
+<p>Your account isn't linked to a Dogecoin wallet yet. Players are wallet accounts, so link one first.</p>
+<p><a class="btn" href="{{ url_for('account.home') }}#wallet">Link a wallet</a></p>
+{% else %}
+<p><a class="btn" href="{{ login_url }}">Sign in with OG Wallet</a></p>
+<p class="small muted">Any Dogecoin wallet that can sign a message works. We never ask for your keys.</p>
+{% endif %}
+{% if items %}<h2>In the DogeWorld shop</h2>
+<ul class="dw-list">{% for i in items %}<li><a href="{{ i.product_url }}">{{ i.name }}</a> <span class="muted small">{{ i.slot }} · {{ i.rarity }}</span></li>{% endfor %}</ul>{% endif %}
+<p class="small muted">DogeWorld items are game items for your character. They aren't tokens or investments and have no cash value.</p>
+</article></div>{% endblock %}

@@ -45,6 +45,11 @@ class Config:
     BOSSOS_URL = os.environ.get("BOSSOS_URL", "https://bossbuilders.ca")
     BOSSOS_HEALTH_PATH = "/healthz"
 
+    # DogeWorld live server (dogeworld/realtime). The secret is shared by the store and the realtime
+    # service only; it signs 2-minute admission tickets. Unset = the world loads, live play is off.
+    DOGEWORLD_TICKET_SECRET = os.environ.get("DOGEWORLD_TICKET_SECRET")
+    DOGEWORLD_REALTIME_URL = os.environ.get("DOGEWORLD_REALTIME_URL", "/dogeworld/ws")
+
     RATE_LIMITS = {
         "login": (10, 300),          # 10 per 5 min per IP
         "register": (5, 3600),
@@ -52,6 +57,8 @@ class Config:
         "payment_check": (60, 300),
         "wallet_challenge": (20, 600),
         "upload": (30, 3600),
+        "dogeworld_ticket": (60, 600),
+        "dogeworld_profile": (60, 600),
     }
 
     @classmethod
@@ -68,6 +75,7 @@ class Config:
 
 class DevelopmentConfig(Config):
     ENV = "development"
+    DOGEWORLD_TICKET_SECRET = os.environ.get("DOGEWORLD_TICKET_SECRET") or "dev-only-dogeworld-secret"
     DEBUG = True
     SESSION_COOKIE_SECURE = False
     SECRET_KEY = os.environ.get("STORE_SECRET_KEY") or "dev-only-not-secret"
@@ -76,6 +84,8 @@ class DevelopmentConfig(Config):
 
 class TestingConfig(DevelopmentConfig):
     ENV = "testing"
+    DOGEWORLD_TICKET_SECRET = "test-dogeworld-ticket-secret"
+    DOGEWORLD_SKIP_ENGINE_CHECK = True
     TESTING = True
     DEBUG = False
     CHAIN_ADAPTERS = "fake"
