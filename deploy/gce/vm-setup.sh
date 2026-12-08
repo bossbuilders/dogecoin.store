@@ -65,7 +65,12 @@ flask_ init-db
 
 # DogeWorld: Node for the live server, the pinned three.js build, and the ticket secret that the
 # store and the live server share (generated here, never leaves this machine).
-command -v node >/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq nodejs; }
+# Never fatal: right after a reboot Ubuntu's automatic updates hold the apt lock, so wait for it (up to 10 min),
+# and if Node still can't be installed, the store update goes ahead and live play stays off until the next run.
+if ! command -v node >/dev/null; then
+  { DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 update -q &&
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -yq nodejs; } || echo "Node install failed; DogeWorld live play stays off until the next setup run"
+fi
 grep -q '^DOGEWORLD_TICKET_SECRET=' "$ETC/store.env" || echo "DOGEWORLD_TICKET_SECRET=$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" >> "$ETC/store.env"
 ORIGINS="https://$HOST"; [ "$ENVN" = "production" ] && ORIGINS="https://$HOST,https://www.$HOST"
 grep -q '^DOGEWORLD_ALLOWED_ORIGINS=' "$ETC/store.env" || echo "DOGEWORLD_ALLOWED_ORIGINS=$ORIGINS" >> "$ETC/store.env"
@@ -84,7 +89,9 @@ UNIT
 systemctl daemon-reload
 systemctl enable dogecoin-store dogecoin-store-payments.timer dogecoin-store-backup.timer
 systemctl restart dogecoin-store
-if [ -f /etc/systemd/system/dogeworld-realtime.service ]; then systemctl enable dogeworld-realtime && systemctl restart dogeworld-realtime; fi
+if [ -f /etc/systemd/system/dogeworld-realtime.service ] && command -v node >/dev/null; then
+  systemctl enable dogeworld-realtime && systemctl restart dogeworld-realtime || echo "DogeWorld live server did not start (see: journalctl -u dogeworld-realtime)"
+fi
 systemctl start dogecoin-store-payments.timer dogecoin-store-backup.timer
 
 # nginx: one site per host name; only the current one is enabled. certbot adds HTTPS later.
