@@ -50,7 +50,7 @@ sudo systemctl restart dogecoin-store                       # runs migration 000
 curl -fsS http://127.0.0.1:5081/healthz
 ```
 
-Node 20+ is required on the server for the live service. Without `DOGEWORLD_TICKET_SECRET` the world still loads in solo mode. Without three.js installed, `/dogeworld/` shows a "being set up" page.
+Node 18+ is required on the server for the live service (Ubuntu 24.04’s `nodejs` package works). On the Google Cloud staging VM, `deploy/gce/vm-setup.sh` does all of this automatically: it installs Node, downloads three.js, creates the ticket secret, starts the live server and adds the nginx WebSocket location. Without `DOGEWORLD_TICKET_SECRET` the world still loads in solo mode. Without three.js installed, `/dogeworld/` shows a "being set up" page.
 
 ## Forwarding from BossOS
 

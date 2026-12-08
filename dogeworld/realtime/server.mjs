@@ -1,6 +1,6 @@
 // DogeWorld live server: presence, movement, chat, emotes and player-to-player interactions.
 //
-// Zero dependencies (Node 20+). Runs next to the store behind nginx at /dogeworld/ws.
+// Zero dependencies (Node 18+). Runs next to the store behind nginx at /dogeworld/ws.
 // Trust model:
 //   * A player joins only with a ticket signed by the store (HMAC-SHA256, 2-minute expiry, single use).
 //     The ticket fixes who they are, their name, their look and which emotes they own.
