@@ -7,3 +7,6 @@ instance/
 *.sqlite-shm
 store.env
 .env
+
+# DogeWorld: three.js is fetched at deploy by scripts/vendor_three.sh
+store/static/dogeworld/vendor/three*

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>DogeWorld — {{ S.store_name }}</title>
+  <meta name="theme-color" content="#0b0b0b">
+  <meta name="robots" content="noindex">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <link rel="icon" href="{{ url_for('static', filename='img/mark.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='dogeworld/world.css') }}">
+</head>
+<body class="dw">
+  <canvas id="scene" aria-label="DogeWorld 3D view"></canvas>
+
+  <header class="dw-top">
+    <a class="dw-brand" href="{{ url_for('shop.home') }}" aria-label="Back to Dogecoin.Store"><span aria-hidden="true">Ð</span> DogeWorld</a>
+    <span class="dw-zone" id="zone-name">Genesis Plaza</span>
+    <span class="dw-live" id="live-status" role="status">Connecting…</span>
+    <button class="dw-btn" id="btn-settings" type="button" aria-haspopup="dialog">Settings</button>
+  </header>
+
+  <nav class="dw-modes" aria-label="DogeWorld modes">
+    <button type="button" data-panel="wardrobe">Wardrobe</button>
+    <button type="button" data-panel="players">Players <span id="player-count">0</span></button>
+    <a href="{{ url_for('shop.category', slug='dogeworld') }}">Shop</a>
+    <a href="{{ url_for('account.home') }}">Wallet</a>
+  </nav>
+
+  <section class="dw-panel hidden" id="panel-wardrobe" role="dialog" aria-label="Wardrobe">
+    <div class="dw-panel-head"><h2>Wardrobe</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
+    <label class="dw-field">Name <input id="display-name" maxlength="20" autocomplete="off"></label>
+    <div id="wardrobe-slots"></div>
+    <p class="dw-note">Items you don't own link to the shop. They arrive here as soon as your Ð payment confirms.</p>
+  </section>
+
+  <section class="dw-panel hidden" id="panel-players" role="dialog" aria-label="Players nearby">
+    <div class="dw-panel-head"><h2>Players here</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
+    <ul id="player-list"></ul>
+  </section>
+
+  <section class="dw-panel hidden" id="panel-settings" role="dialog" aria-label="Settings">
+    <div class="dw-panel-head"><h2>Settings</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
+    <label class="dw-check"><input type="checkbox" id="opt-reduced-motion"> Reduce motion</label>
+    <label class="dw-check"><input type="checkbox" id="opt-low-gfx"> Low graphics (faster on older phones)</label>
+    <label class="dw-check"><input type="checkbox" id="opt-hide-chat"> Hide chat bubbles</label>
+  </section>
+
+  <div class="dw-target hidden" id="target-card" role="dialog" aria-label="Player">
+    <strong id="target-name"></strong>
+    <div class="dw-target-actions">
+      <button type="button" data-interact="wave">Wave</button>
+      <button type="button" data-interact="highfive">High five</button>
+      <button type="button" data-interact="follow">Follow</button>
+    </div>
+  </div>
+
+  <div class="dw-toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="dw-bottom">
+    <div class="dw-stick" id="stick" aria-hidden="true"><div class="dw-knob"></div></div>
+    <form class="dw-chat" id="chat-form" autocomplete="off">
+      <label class="sr" for="chat-input">Chat</label>
+      <input id="chat-input" maxlength="140" placeholder="Say something…" enterkeyhint="send">
+    </form>
+    <div class="dw-emotes" id="emote-bar" aria-label="Emotes"></div>
+  </div>
+
+  <noscript><p class="dw-noscript">DogeWorld needs JavaScript and WebGL.</p></noscript>
+  <script type="module" src="{{ url_for('static', filename='dogeworld/main.js') }}"></script>
+</body>
+</html>
