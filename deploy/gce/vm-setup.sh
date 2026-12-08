@@ -63,6 +63,16 @@ echo "code at $(sudo -u dogestore git rev-parse --short HEAD)"
 sudo -u dogestore .venv/bin/pip install -q -r requirements.txt
 flask_ init-db
 
+# DogeWorld: Node for the live server, the pinned three.js build, and the ticket secret that the
+# store and the live server share (generated here, never leaves this machine).
+command -v node >/dev/null || { DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq nodejs; }
+grep -q '^DOGEWORLD_TICKET_SECRET=' "$ETC/store.env" || echo "DOGEWORLD_TICKET_SECRET=$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" >> "$ETC/store.env"
+grep -q '^DOGEWORLD_ALLOWED_ORIGINS=' "$ETC/store.env" || echo "DOGEWORLD_ALLOWED_ORIGINS=https://$HOST" >> "$ETC/store.env"
+sed -i "s|^DOGEWORLD_ALLOWED_ORIGINS=.*|DOGEWORLD_ALLOWED_ORIGINS=https://$HOST|" "$ETC/store.env"
+if [ -f scripts/vendor_three.sh ] && [ ! -f store/static/dogeworld/vendor/three.module.min.js ]; then
+  sudo -u dogestore bash scripts/vendor_three.sh || echo "three.js download failed; /dogeworld shows 'being set up' until the next run"
+fi
+
 cp deploy/systemd/* /etc/systemd/system/
 mkdir -p /etc/systemd/system/dogecoin-store.service.d
 cat > /etc/systemd/system/dogecoin-store.service.d/micro.conf <<'UNIT'
@@ -73,6 +83,7 @@ UNIT
 systemctl daemon-reload
 systemctl enable dogecoin-store dogecoin-store-payments.timer dogecoin-store-backup.timer
 systemctl restart dogecoin-store
+if [ -f /etc/systemd/system/dogeworld-realtime.service ]; then systemctl enable dogeworld-realtime && systemctl restart dogeworld-realtime; fi
 systemctl start dogecoin-store-payments.timer dogecoin-store-backup.timer
 
 # nginx: one site per host name; only the current one is enabled. certbot adds HTTPS later.
@@ -105,6 +116,8 @@ NGX
 fi
 rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-enabled/dogecoin-store /etc/nginx/sites-enabled/dogecoin-store-*
 ln -sf "$SITE" "/etc/nginx/sites-enabled/dogecoin-store-$HOST"
+# DogeWorld live server: WebSocket on the same host (works on sites certbot already edited).
+python3 "$APP/deploy/gce/nginx_add_dogeworld.py" "$SITE" || echo "could not add the DogeWorld location to nginx"
 nginx -t && systemctl reload nginx
 touch "$DATA/.installed"
 

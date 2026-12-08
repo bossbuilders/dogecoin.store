@@ -57,7 +57,7 @@ def create_app(env=None, overrides=None):
     _register_errors(app)
     _register_cli(app)
 
-    from .views import account, act, admin, ads as ads_views, api, sell, shop, checkout, tips as tips_views
+    from .views import account, act, admin, ads as ads_views, api, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views
     app.register_blueprint(shop.bp)
     app.register_blueprint(checkout.bp)
     app.register_blueprint(account.bp)
@@ -67,6 +67,7 @@ def create_app(env=None, overrides=None):
     app.register_blueprint(act.bp)
     app.register_blueprint(sell.bp)
     app.register_blueprint(ads_views.bp)
+    app.register_blueprint(dogeworld_views.bp)
 
     @app.get("/media/<path:name>")
     def media(name):
@@ -210,6 +211,31 @@ def _register_cli(app):
                 raise click.ClickException("No account with that email. Use a Dogecoin address (starts with D) or create-admin.")
             execute("UPDATE users SET role=? WHERE id=?", (role, row["id"]))
         click.echo(f"{who} is now {role}. Sign in with the wallet at /account/login.")
+
+    @app.cli.command("dogeworld-grant")
+    @click.argument("address")
+    @click.argument("item_key")
+    @click.option("--revoke", is_flag=True, help="Take the item back instead.")
+    def dogeworld_grant(address, item_key, revoke):
+        """Give (or take back) a DogeWorld item for a wallet's account. Recorded in the audit log."""
+        from . import dogeworld
+        from .db import execute, query, transaction, get_db
+        from .security import audit
+        u = query("SELECT * FROM users WHERE wallet_address=?", (address.strip(),), one=True)
+        if not u:
+            raise click.ClickException("No account with that wallet. The player signs in once at /account/login first.")
+        con = get_db()
+        with transaction(con):
+            if revoke:
+                con.execute("UPDATE dogeworld_inventory SET revoked_at=? WHERE user_id=? AND item_key=? AND revoked_at IS NULL",
+                            (now(), u["id"], item_key))
+            else:
+                try:
+                    dogeworld.grant(con, u["id"], item_key, "grant")
+                except dogeworld.DogeWorldError as e:
+                    raise click.ClickException(str(e))
+        audit("dogeworld.revoke" if revoke else "dogeworld.grant", "user", u["id"], item=item_key, via="cli")
+        click.echo(f"{'Revoked' if revoke else 'Granted'} {item_key} {'from' if revoke else 'to'} {address}")
 
     @app.cli.command("seed-dev")
     def seed_dev():
