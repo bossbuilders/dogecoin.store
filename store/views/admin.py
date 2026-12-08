@@ -106,12 +106,6 @@ def product_edit(pid=None):
             requires_shipping=1 if f.get("requires_shipping") else 0, is_customizable=1 if f.get("is_customizable") else 0,
             status=f.get("status") if f.get("status") in ("draft", "active", "archived") else "draft",
             is_featured=1 if f.get("is_featured") else 0, weight_grams=int(f.get("weight_grams") or 0) or None, updated_at=now())
-        if not sc:  # only the house links products to DogeWorld items
-            key = (f.get("dogeworld_item_key") or "").strip() or None
-            if key and not query("SELECT 1 FROM dogeworld_items WHERE key=?", (key,), one=True):
-                flash("Unknown DogeWorld item.", "err")
-                return redirect(request.url)
-            fields["dogeworld_item_key"] = key
         if sc:  # merchants: own seller only, no featuring, and going live needs an admin's approval
             current = p["status"] if p else "draft"
             fields.update(seller_id=sc["id"], is_featured=p["is_featured"] if p else 0)
@@ -144,7 +138,6 @@ def product_edit(pid=None):
                            cols=catalog.collections(active_only=False),
                            sellers=query("SELECT * FROM sellers ORDER BY is_house DESC, name"), merchant=sc,
                            split_groups=_split_groups(p),
-                           dw_items=query("SELECT key, name, slot FROM dogeworld_items WHERE is_starter=0 ORDER BY slot, sort_order"),
                            in_cols={c["id"] for c in catalog.product_collections(pid)} if p else set(),
                            price_text=_price_to_form(p["price_currency"], p["price_minor"]) if p else "0",
                            compare_text=_price_to_form(p["price_currency"], p["compare_at_minor"]) if p else "")

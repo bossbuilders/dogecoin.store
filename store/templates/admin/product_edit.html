@@ -35,9 +35,6 @@
     {% if not merchant %}<label class="check"><input type="checkbox" name="is_featured" value="1" {% if p and p.is_featured %}checked{% endif %}> Featured</label>{% endif %}
     <label class="check"><input type="checkbox" name="is_customizable" value="1" {% if p and p.is_customizable %}checked{% endif %}> Customizable in studio</label>
   </div>
-  {% if not merchant %}<div class="field"><label for="dw">DogeWorld item delivered with this product</label>
-    <select id="dw" name="dogeworld_item_key"><option value="">None</option>{% for i in dw_items %}<option value="{{ i.key }}" {% if p and p.dogeworld_item_key == i.key %}selected{% endif %}>{{ i.name }} ({{ i.slot }})</option>{% endfor %}</select>
-    <div class="help">Delivered to the buyer's DogeWorld account when the Dogecoin payment confirms; taken back on refund. Works for digital-only products and for real merch that comes with a matching in-world item. Buyers must sign in with a wallet.</div></div>{% endif %}
   <div class="field"><label for="w">Weight (grams, for carriers)</label><input id="w" name="weight_grams" value="{{ p.weight_grams if p and p.weight_grams else '' }}" inputmode="numeric"></div>
   <div class="btn-row"><button class="btn">Save product</button>
   {% if merchant and p and p.status != 'active' and not p.review_requested_at %}<button class="btn ghost" name="submit_review" value="1">Save and send for review</button>{% endif %}</div>

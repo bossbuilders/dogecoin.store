@@ -112,9 +112,6 @@ def checkout():
                 errors.append("Fill in your name, street address, city and country.")
         if q and q.errors:
             errors += q.errors
-        if q:
-            from .. import dogeworld
-            errors += dogeworld.cart_problems(q.lines, me)
         if not errors and q:
             try:
                 o = orders.create(q, email, me["id"] if me else None, ship if q.requires_shipping else None,

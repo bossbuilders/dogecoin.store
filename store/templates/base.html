@@ -46,7 +46,6 @@
         {% for c in nav_categories if c.n %}<a href="{{ url_for('shop.category', slug=c.slug) }}" {% if request.view_args and request.view_args.get('slug') == c.slug %}aria-current="page"{% endif %}>{{ c.name }}</a>{% endfor %}
         <a href="{{ url_for('shop.collections') }}">Collections</a>
         <a class="accent" href="{{ url_for('shop.info', page='design-your-own') }}">Design your own</a>
-        <a class="accent" href="{{ url_for('dogeworld.world') }}" {% if request.blueprint == 'dogeworld' %}aria-current="page"{% endif %}>DogeWorld</a>
         <a href="{{ url_for('tips.jar') }}" {% if request.endpoint == 'tips.jar' %}aria-current="page"{% endif %}>Tip jar</a>
         <a href="https://bossbuilders.ca" rel="noopener">BossOS</a>
       </div>

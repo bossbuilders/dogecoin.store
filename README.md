@@ -8,7 +8,6 @@ This repository holds two things:
 |---|---|---|
 | **ÐTags**: a Dogecoin QR for any product or service, with a signed split that pays everyone who took part. Non-custodial, traced on the blockchain, no BossOS changes. | `index.html`, `t.html`, `create.html`, `accept.html`, `earnings.html`, `how.html`, `assets/`, `data/` | **Live** on GitHub Pages |
 | **Store app**: catalog, bag, checkout, accounts, admin, non-custodial DOGE payments | `store/` | Development / staging. Needs a server (see `docs/DEPLOY.md`) |
-| **DogeWorld**: live 3D world, wallet sign-in, characters and wearables sold in Ð | `store/views/dogeworld.py`, `store/static/dogeworld/`, `dogeworld/realtime/` | Development. See [docs/DOGEWORLD.md](docs/DOGEWORLD.md) |
 
 Operated by Bâtisseurs Entrepreneurs Inc. Dogecoin.Store never holds customer or stakeholder funds or keys.
 
@@ -30,4 +29,4 @@ python3 -m pytest tests/app -q
 
 ## Docs
 
-[ÐTags](docs/DTAG.md) · [DogeWorld](docs/DOGEWORLD.md) · [Assessment & plan](docs/ASSESSMENT.md) · [Deploy](docs/DEPLOY.md) · [API](docs/API.md) · [Database](docs/DATABASE.md) · [Security](docs/SECURITY.md) · [Backup](docs/BACKUP.md) · [Strategy](docs/STRATEGY.md)
+[ÐTags](docs/DTAG.md) · [Assessment & plan](docs/ASSESSMENT.md) · [Deploy](docs/DEPLOY.md) · [API](docs/API.md) · [Database](docs/DATABASE.md) · [Security](docs/SECURITY.md) · [Backup](docs/BACKUP.md) · [Strategy](docs/STRATEGY.md)
