@@ -50,6 +50,12 @@ class Config:
     DOGEWORLD_TICKET_SECRET = os.environ.get("DOGEWORLD_TICKET_SECRET")
     DOGEWORLD_REALTIME_URL = os.environ.get("DOGEWORLD_REALTIME_URL", "/dogeworld/ws")
 
+    # DogeAI (AI executive). The key lives only in store.env on the server. No key = DogeAI says it isn't connected.
+    DOGEAI_API_KEY = os.environ.get("DOGEAI_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+    DOGEAI_MODEL = os.environ.get("DOGEAI_MODEL", "claude-sonnet-5-5")          # CEO conversations
+    DOGEAI_FAST_MODEL = os.environ.get("DOGEAI_FAST_MODEL", "claude-haiku-5-5")  # DogeWorld guide for players
+    DOGEAI_API_URL = os.environ.get("DOGEAI_API_URL", "https://api.anthropic.com/v1/messages")
+
     RATE_LIMITS = {
         "login": (10, 300),          # 10 per 5 min per IP
         "register": (5, 3600),
@@ -58,6 +64,8 @@ class Config:
         "wallet_challenge": (20, 600),
         "upload": (30, 3600),
         "dogeworld_ticket": (60, 600),
+        "dogeai_exec": (60, 3600),
+        "dogeai_guide": (20, 3600),
         "dogeworld_profile": (60, 600),
     }
 
@@ -86,6 +94,7 @@ class TestingConfig(DevelopmentConfig):
     ENV = "testing"
     DOGEWORLD_TICKET_SECRET = "test-dogeworld-ticket-secret"
     DOGEWORLD_SKIP_ENGINE_CHECK = True
+    DOGEAI_API_KEY = None
     TESTING = True
     DEBUG = False
     CHAIN_ADAPTERS = "fake"

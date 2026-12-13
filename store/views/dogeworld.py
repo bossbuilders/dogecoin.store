@@ -1,4 +1,5 @@
 """DogeWorld pages and JSON API (same-origin, session + CSRF). Players sign in with their Dogecoin wallet."""
+import time
 from pathlib import Path
 
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
@@ -63,6 +64,8 @@ def api_me():
         "live": {"enabled": bool(current_app.config.get("DOGEWORLD_TICKET_SECRET")),
                  "url": current_app.config.get("DOGEWORLD_REALTIME_URL")},
         "links": {"shop": url_for("shop.category", slug="dogeworld"), "account": url_for("account.home")},
+        "is_ceo": u["role"] == "admin",
+        "server_time_ms": int(time.time() * 1000),
     })
 
 

@@ -23,6 +23,7 @@
   <nav class="dw-modes" aria-label="DogeWorld modes">
     <button type="button" data-panel="wardrobe">Wardrobe</button>
     <button type="button" data-panel="players">Players <span id="player-count">0</span></button>
+    <button type="button" id="btn-dogeai" class="dw-gold">DogeAI</button>
     <a href="{{ url_for('shop.category', slug='dogeworld') }}">Shop</a>
     <a href="{{ url_for('account.home') }}">Wallet</a>
   </nav>
@@ -37,6 +38,18 @@
   <section class="dw-panel hidden" id="panel-players" role="dialog" aria-label="Players nearby">
     <div class="dw-panel-head"><h2>Players here</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
     <ul id="player-list"></ul>
+  </section>
+
+  <section class="dw-panel dw-ai hidden" id="panel-dogeai" role="dialog" aria-label="Talk to DogeAI">
+    <div class="dw-panel-head"><h2>DogeAI</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
+    <p class="dw-note" id="ai-mode"></p>
+    <div class="dw-ai-log" id="ai-log" aria-live="polite"></div>
+    <form class="dw-ai-form" id="ai-form" autocomplete="off">
+      <label class="sr" for="ai-input">Message DogeAI</label>
+      <input id="ai-input" maxlength="500" placeholder="Ask DogeAI…" enterkeyhint="send">
+      <button class="dw-btn" type="submit">Send</button>
+    </form>
+    <div class="dw-ai-actions"><button type="button" class="dw-btn" id="ai-find">Walk to DogeAI</button><button type="button" class="dw-btn hidden" id="ai-summon">Summon DogeAI</button></div>
   </section>
 
   <section class="dw-panel hidden" id="panel-settings" role="dialog" aria-label="Settings">

@@ -31,6 +31,14 @@ DEFAULTS = {
     "tip_presets": ("str", "10, 42, 69, 420", "Tip amounts offered (DOGE)", "Comma-separated quick amounts."),
     "ads_address": ("str", "", "Advertising address",
                     "Where ad bookings are paid. Use an address only for ads, separate from orders and tips. Blank closes ad sales."),
+    "dogeai_enabled": ("bool", True, "DogeAI on",
+                       "Kill switch for the AI executive and the DogeWorld guide. Off stops every AI call immediately."),
+    "dogeai_guide_enabled": ("bool", True, "DogeAI talks to players in DogeWorld",
+                             "Players get a short-answer guide with no access to business data. Off = only the CEO can talk to it."),
+    "dogeai_monthly_token_budget": ("int", 3_000_000, "DogeAI monthly token budget",
+                                    "Hard cap on AI tokens per calendar month (input + output, all modes). Calls stop when reached."),
+    "dogeai_guide_share_pct": ("int", 30, "Share of the budget players may use (%)",
+                               "Keeps player chats from using up the CEO's budget."),
     "tip_goal_doge": ("int", 0, "Tip jar goal (DOGE)", "Optional milestone shown under the jar. 0 picks the next round number."),
 }
 
