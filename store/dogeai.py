@@ -306,8 +306,8 @@ def _check_allowed(mode):
         raise DogeAIError("DogeAI has used this month's AI budget. Raise it in Admin → Settings.", "budget")
     if mode == "guide" and b["guide_used"] >= b["guide_cap"]:
         raise DogeAIError("DogeAI is out of breath for this month. Try again next month!", "budget")
-    if not current_app.config.get("DOGEAI_API_KEY") and not current_app.config.get("DOGEAI_TRANSPORT"):
-        raise DogeAIError("DogeAI isn't connected to its AI brain yet (no DOGEAI_API_KEY on the server).", "not_configured")
+    if not _has_key() and not current_app.config.get("DOGEAI_TRANSPORT"):
+        raise DogeAIError("DogeAI isn't connected to its AI brain yet (no AI key on the server).", "not_configured")
 
 
 def _log_usage(user_id, mode, model, usage, tool_calls, ok=True, error=""):
@@ -316,27 +316,65 @@ def _log_usage(user_id, mode, model, usage, tool_calls, ok=True, error=""):
              tool_calls, 1 if ok else 0, error[:300]))
 
 
-# ---------------- provider ----------------
+# ---------------- providers ----------------
+# Two providers behind one loop: Anthropic (Messages API) and OpenAI (Responses API).
+# DOGEAI_PROVIDER picks one; if unset, whichever key is configured wins (Anthropic first).
+def provider():
+    cfg = current_app.config
+    p = (cfg.get("DOGEAI_PROVIDER") or "").lower()
+    if p in ("anthropic", "openai"):
+        return p
+    if cfg.get("DOGEAI_API_KEY"):
+        return "anthropic"
+    if cfg.get("DOGEAI_OPENAI_API_KEY"):
+        return "openai"
+    return "anthropic"
+
+
+def models(mode):
+    cfg = current_app.config
+    if provider() == "openai":
+        return cfg["DOGEAI_OPENAI_MODEL"] if mode == "executive" else cfg["DOGEAI_OPENAI_FAST_MODEL"]
+    return cfg["DOGEAI_MODEL"] if mode == "executive" else cfg["DOGEAI_FAST_MODEL"]
+
+
+def _has_key():
+    cfg = current_app.config
+    return bool(cfg.get("DOGEAI_OPENAI_API_KEY") if provider() == "openai" else cfg.get("DOGEAI_API_KEY"))
+
+
 def _post(payload):
-    """One Messages API call. Tests swap this via app.config['DOGEAI_TRANSPORT']."""
+    """One API call to the active provider. Tests swap this via app.config['DOGEAI_TRANSPORT']."""
     fake = current_app.config.get("DOGEAI_TRANSPORT")
     if fake:
         return fake(payload)
-    req = urllib.request.Request(current_app.config["DOGEAI_API_URL"], data=json.dumps(payload).encode(), method="POST",
-                                 headers={"content-type": "application/json", "anthropic-version": "2023-06-01",
-                                          "x-api-key": current_app.config["DOGEAI_API_KEY"]})
+    cfg = current_app.config
+    if provider() == "openai":
+        url, headers = cfg["DOGEAI_OPENAI_API_URL"], {"content-type": "application/json",
+                                                      "authorization": f"Bearer {cfg['DOGEAI_OPENAI_API_KEY']}"}
+    else:
+        url, headers = cfg["DOGEAI_API_URL"], {"content-type": "application/json", "anthropic-version": "2023-06-01",
+                                               "x-api-key": cfg["DOGEAI_API_KEY"]}
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST", headers=headers)
     last = None
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=60) as r:
+            with urllib.request.urlopen(req, timeout=90) as r:
                 return json.loads(r.read())
         except urllib.error.HTTPError as e:
             last = e
             if e.code in (429, 500, 502, 503, 529) and attempt < 2:
                 time.sleep(1.5 * (attempt + 1)); continue
-            detail = e.read()[:300].decode("utf-8", "replace")
+            detail = e.read()[:400].decode("utf-8", "replace")
             current_app.logger.warning("DogeAI provider error %s: %s", e.code, detail)
-            raise DogeAIError(f"The AI service answered {e.code}.", "provider") from e
+            hint = ""
+            if e.code in (401, 403):
+                hint = " Check the API key."
+            elif e.code in (400, 404) and "model" in detail.lower():
+                hint = " The model name may be wrong; set DOGEAI_OPENAI_MODEL / DOGEAI_MODEL."
+            elif e.code == 429:
+                hint = " Rate or spending limit reached at the AI provider."
+            raise DogeAIError(f"The AI service answered {e.code}.{hint}", "provider") from e
         except (urllib.error.URLError, TimeoutError) as e:
             last = e
             if attempt < 2:
@@ -348,6 +386,70 @@ def _text(content):
     return "".join(b.get("text", "") for b in content if b.get("type") == "text").strip()
 
 
+# --- provider adapters: each returns (text, tool_calls[{id,name,args}], usage, state) ---
+def _anth_first(model, system, msgs, tools, max_tokens):
+    payload = {"model": model, "max_tokens": max_tokens, "system": system, "messages": msgs}
+    if tools:
+        payload["tools"] = tools
+    return _anth_step(payload)
+
+
+def _anth_step(payload):
+    resp = _post(payload)
+    content = resp.get("content", [])
+    calls = [{"id": b.get("id"), "name": b.get("name"), "args": b.get("input") or {}} for b in content if b.get("type") == "tool_use"]
+    if resp.get("stop_reason") != "tool_use":
+        calls = []
+    return _text(content), calls, resp.get("usage", {}), {"payload": payload, "content": content}
+
+
+def _anth_next(state, results):
+    payload = dict(state["payload"])
+    payload["messages"] = payload["messages"] + [
+        {"role": "assistant", "content": state["content"]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": cid, "content": out} for cid, out in results]}]
+    return _anth_step(payload)
+
+
+def _oai_tools(tools):
+    return [{"type": "function", "name": t["name"], "description": t["description"], "parameters": t["input_schema"]} for t in tools]
+
+
+def _oai_parse(resp):
+    text, calls = [], []
+    for item in resp.get("output", []):
+        if item.get("type") == "message":
+            text += [c.get("text", "") for c in item.get("content", []) if c.get("type") in ("output_text", "text")]
+        elif item.get("type") == "function_call":
+            try:
+                args = json.loads(item.get("arguments") or "{}")
+            except ValueError:
+                args = {}
+            calls.append({"id": item.get("call_id"), "name": item.get("name"), "args": args})
+    u = resp.get("usage", {})
+    return "".join(text).strip(), calls, {"input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0)}
+
+
+def _oai_first(model, system, msgs, tools, max_tokens):
+    payload = {"model": model, "instructions": system, "max_output_tokens": max_tokens,
+               "input": [{"role": m["role"], "content": m["content"]} for m in msgs]}
+    if tools:
+        payload["tools"] = _oai_tools(tools)
+    resp = _post(payload)
+    text, calls, usage = _oai_parse(resp)
+    return text, calls, usage, {"payload": payload, "id": resp.get("id")}
+
+
+def _oai_next(state, results):
+    # Continue the same response chain; OpenAI keeps the earlier turns (including any reasoning).
+    payload = {k: v for k, v in state["payload"].items() if k != "input"}
+    payload["previous_response_id"] = state["id"]
+    payload["input"] = [{"type": "function_call_output", "call_id": cid, "output": out} for cid, out in results]
+    resp = _post(payload)
+    text, calls, usage = _oai_parse(resp)
+    return text, calls, usage, {"payload": state["payload"], "id": resp.get("id")}
+
+
 def converse(user, message, channel="console"):
     """Main entry. Mode comes from the account's role; returns {'reply', 'mode', 'tasks_proposed', ...}."""
     message = (message or "").strip()
@@ -355,20 +457,18 @@ def converse(user, message, channel="console"):
         raise DogeAIError("Say something first.", "empty")
     mode = "executive" if user["role"] == "admin" else "guide"
     _check_allowed(mode)
-    cfg = current_app.config
+    oai = provider() == "openai"
+    first, nxt = (_oai_first, _oai_next) if oai else (_anth_first, _anth_next)
+    model = models(mode)
     if mode == "guide":
-        model, system = cfg["DOGEAI_FAST_MODEL"], GUIDE_PROMPT
-        msgs = [{"role": "user", "content": message[:500]}]
-        payload = {"model": model, "max_tokens": 300, "system": system, "messages": msgs}
         try:
-            resp = _post(payload)
+            # OpenAI's newer models spend part of the output budget on reasoning, so they get more room.
+            reply, _, usage, _ = first(model, GUIDE_PROMPT, [{"role": "user", "content": message[:500]}], None, 1200 if oai else 300)
         except DogeAIError as e:
             _log_usage(user["id"], mode, model, {}, 0, ok=False, error=str(e)); raise
-        _log_usage(user["id"], mode, model, resp.get("usage", {}), 0)
-        return {"mode": mode, "reply": _text(resp.get("content", [])) or "Much wow! Ask me anything about DogeWorld.",
-                "tasks_proposed": [], "memory_saved": []}
+        _log_usage(user["id"], mode, model, usage, 0)
+        return {"mode": mode, "reply": reply or "Much wow! Ask me anything about DogeWorld.", "tasks_proposed": [], "memory_saved": []}
 
-    model = cfg["DOGEAI_MODEL"]
     system = EXECUTIVE_PROMPT.format(today=datetime.now(timezone.utc).strftime("%A %Y-%m-%d"),
                                      store_name=settings.get("store_name"))
     mem = tool_list_memory()["memory"]
@@ -377,7 +477,7 @@ def converse(user, message, channel="console"):
     history = query("SELECT role, content FROM dogeai_messages WHERE user_id=? ORDER BY id DESC LIMIT ?",
                     (user["id"], HISTORY_TURNS))
     msgs = [{"role": r["role"], "content": r["content"]} for r in reversed(history)]
-    while msgs and msgs[0]["role"] != "user":      # API needs user-first alternation
+    while msgs and msgs[0]["role"] != "user":      # providers want the conversation to start with the user
         msgs.pop(0)
     msgs.append({"role": "user", "content": message[:6000]})
     execute("INSERT INTO dogeai_messages(user_id, channel, role, content, created_at) VALUES (?,?,?,?,?)",
@@ -385,31 +485,31 @@ def converse(user, message, channel="console"):
 
     usage = {"input_tokens": 0, "output_tokens": 0}
     tool_calls, proposed, saved = 0, [], []
-    reply = ""
+
+    def add(u):
+        for k in usage:
+            usage[k] += int((u or {}).get(k, 0) or 0)
+
     try:
-        for _ in range(MAX_TOOL_ROUNDS):
-            resp = _post({"model": model, "max_tokens": 1500, "system": system, "tools": TOOLS, "messages": msgs})
-            for k in usage:
-                usage[k] += int(resp.get("usage", {}).get(k, 0))
-            content = resp.get("content", [])
-            uses = [b for b in content if b.get("type") == "tool_use"]
-            if resp.get("stop_reason") != "tool_use" or not uses:
-                reply = _text(content)
+        reply, calls, u, state = first(model, system, msgs, TOOLS, 4000 if oai else 1500)
+        add(u)
+        rounds = 1
+        while calls:
+            if rounds >= MAX_TOOL_ROUNDS:
+                reply = "I ran out of steps working on that. Ask me again, more narrowly, and I'll pick it up."
                 break
-            msgs.append({"role": "assistant", "content": content})
             results = []
-            for u in uses:
+            for c in calls:
                 tool_calls += 1
-                out = run_tool(u.get("name"), u.get("input"), user["id"])
-                if u.get("name") == "propose_task" and out.get("ok") and out.get("id"):
+                out = run_tool(c["name"], c["args"], user["id"])
+                if c["name"] == "propose_task" and out.get("ok") and out.get("id"):
                     proposed.append(out["id"])
-                if u.get("name") == "remember" and out.get("ok") and out.get("id"):
+                if c["name"] == "remember" and out.get("ok") and out.get("id"):
                     saved.append(out["id"])
-                results.append({"type": "tool_result", "tool_use_id": u.get("id"),
-                                "content": json.dumps(out, ensure_ascii=False, default=str)[:20000]})
-            msgs.append({"role": "user", "content": results})
-        else:
-            reply = "I ran out of steps working on that. Ask me again, more narrowly, and I'll pick it up."
+                results.append((c["id"], json.dumps(out, ensure_ascii=False, default=str)[:20000]))
+            reply, calls, u, state = nxt(state, results)
+            add(u)
+            rounds += 1
     except DogeAIError as e:
         _log_usage(user["id"], mode, model, usage, tool_calls, ok=False, error=str(e))
         raise
@@ -417,7 +517,8 @@ def converse(user, message, channel="console"):
     reply = reply or "Done."
     execute("INSERT INTO dogeai_messages(user_id, channel, role, content, created_at) VALUES (?,?,?,?,?)",
             (user["id"], channel, "assistant", reply[:12000], now()))
-    return {"mode": mode, "reply": reply, "tasks_proposed": proposed, "memory_saved": saved, "tool_calls": tool_calls}
+    return {"mode": mode, "reply": reply, "tasks_proposed": proposed, "memory_saved": saved, "tool_calls": tool_calls,
+            "provider": provider(), "model": model}
 
 
 # ---------------- CEO actions (called from Admin, never by the model) ----------------

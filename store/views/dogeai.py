@@ -28,7 +28,7 @@ def console():
                            memory=query("SELECT * FROM dogeai_memory WHERE archived=0 ORDER BY kind, id"),
                            budget=dogeai.budget_state(), enabled=settings.get("dogeai_enabled"),
                            guide_enabled=settings.get("dogeai_guide_enabled"),
-                           connected=bool(dogeai.current_app.config.get("DOGEAI_API_KEY")),
+                           connected=dogeai._has_key(), provider=dogeai.provider(), model=dogeai.models("executive"),
                            history=list(reversed(history)))
 
 

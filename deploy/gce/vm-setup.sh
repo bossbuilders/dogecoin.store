@@ -72,17 +72,22 @@ if ! command -v node >/dev/null; then
     DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -yq nodejs; } || echo "Node install failed; DogeWorld live play stays off until the next setup run"
 fi
 grep -q '^DOGEWORLD_TICKET_SECRET=' "$ETC/store.env" || echo "DOGEWORLD_TICKET_SECRET=$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" >> "$ETC/store.env"
-# DogeAI: the AI key can be pasted into the VM's metadata as 'dogeai-api-key' (handy from a phone).
-# It's copied into store.env (readable by root only). Remove it from metadata afterwards if you prefer;
-# store.env keeps it. Anyone with access to the Google Cloud project can read instance metadata.
-DOGEAI_KEY="$(md attributes/dogeai-api-key)"
-if [ -n "$DOGEAI_KEY" ]; then
-  grep -v '^DOGEAI_API_KEY=' "$ETC/store.env" > "$ETC/store.env.tmp" || true
-  echo "DOGEAI_API_KEY=$DOGEAI_KEY" >> "$ETC/store.env.tmp"
+# DogeAI: AI keys can be pasted into the VM's metadata (handy from a phone):
+#   dogeai-openai-key  -> DOGEAI_OPENAI_API_KEY   (OpenAI)
+#   dogeai-api-key     -> DOGEAI_API_KEY          (Anthropic)
+#   dogeai-provider    -> DOGEAI_PROVIDER         (optional: openai | anthropic; default = whichever key is set)
+# They're copied into store.env (root-only). Anyone with access to the Google Cloud project can read metadata,
+# so you can delete the metadata keys after a successful start; store.env keeps them.
+set_env() {  # set_env NAME VALUE: replace or add one line in store.env without printing the value
+  grep -v "^$1=" "$ETC/store.env" > "$ETC/store.env.tmp" || true
+  printf '%s=%s\n' "$1" "$2" >> "$ETC/store.env.tmp"
   chmod 600 "$ETC/store.env.tmp" && mv "$ETC/store.env.tmp" "$ETC/store.env"
-  echo "DogeAI key installed from metadata"
-fi
-unset DOGEAI_KEY
+}
+for pair in "dogeai-openai-key:DOGEAI_OPENAI_API_KEY" "dogeai-api-key:DOGEAI_API_KEY" "dogeai-provider:DOGEAI_PROVIDER"; do
+  VAL="$(md "attributes/${pair%%:*}")"
+  if [ -n "$VAL" ]; then set_env "${pair#*:}" "$VAL"; echo "DogeAI: ${pair#*:} set from metadata"; fi
+done
+unset VAL
 ORIGINS="https://$HOST"; [ "$ENVN" = "production" ] && ORIGINS="https://$HOST,https://www.$HOST"
 grep -q '^DOGEWORLD_ALLOWED_ORIGINS=' "$ETC/store.env" || echo "DOGEWORLD_ALLOWED_ORIGINS=$ORIGINS" >> "$ETC/store.env"
 sed -i "s|^DOGEWORLD_ALLOWED_ORIGINS=.*|DOGEWORLD_ALLOWED_ORIGINS=$ORIGINS|" "$ETC/store.env"

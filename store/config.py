@@ -55,6 +55,11 @@ class Config:
     DOGEAI_MODEL = os.environ.get("DOGEAI_MODEL", "claude-sonnet-5-5")          # CEO conversations
     DOGEAI_FAST_MODEL = os.environ.get("DOGEAI_FAST_MODEL", "claude-haiku-5-5")  # DogeWorld guide for players
     DOGEAI_API_URL = os.environ.get("DOGEAI_API_URL", "https://api.anthropic.com/v1/messages")
+    DOGEAI_PROVIDER = os.environ.get("DOGEAI_PROVIDER", "")                     # anthropic | openai | blank = whichever key is set
+    DOGEAI_OPENAI_API_KEY = os.environ.get("DOGEAI_OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    DOGEAI_OPENAI_MODEL = os.environ.get("DOGEAI_OPENAI_MODEL", "gpt-6.2-sol")       # CEO conversations
+    DOGEAI_OPENAI_FAST_MODEL = os.environ.get("DOGEAI_OPENAI_FAST_MODEL", "gpt-6-luna")  # DogeWorld guide
+    DOGEAI_OPENAI_API_URL = os.environ.get("DOGEAI_OPENAI_API_URL", "https://api.openai.com/v1/responses")
 
     RATE_LIMITS = {
         "login": (10, 300),          # 10 per 5 min per IP
@@ -95,6 +100,8 @@ class TestingConfig(DevelopmentConfig):
     DOGEWORLD_TICKET_SECRET = "test-dogeworld-ticket-secret"
     DOGEWORLD_SKIP_ENGINE_CHECK = True
     DOGEAI_API_KEY = None
+    DOGEAI_OPENAI_API_KEY = None
+    DOGEAI_PROVIDER = ""
     TESTING = True
     DEBUG = False
     CHAIN_ADAPTERS = "fake"

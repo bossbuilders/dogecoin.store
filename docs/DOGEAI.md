@@ -51,13 +51,18 @@ Changed: `store/app.py`, `store/config.py`, `store/settings.py`, `store/views/do
 
 ### Costs and dependencies
 
-* No new packages. Needs an Anthropic API key (`DOGEAI_API_KEY`).
-* Models (configurable): `claude-sonnet-5-5` for you, `claude-haiku-5-5` for players. Every call's token use is recorded. Your provider's price list turns tokens into dollars; I haven't put prices in the code, so nothing shown is a guess.
+* No new packages. Needs **one** AI key: OpenAI (`DOGEAI_OPENAI_API_KEY`) or Anthropic (`DOGEAI_API_KEY`).
+* Provider: `DOGEAI_PROVIDER=openai|anthropic`, or blank to use whichever key is set (Anthropic if both).
+* OpenAI uses the Responses API. Default models: `gpt-6.2-sol` for you, `gpt-6-luna` for players
+  (`DOGEAI_OPENAI_MODEL`, `DOGEAI_OPENAI_FAST_MODEL`). These IDs come from OpenAI's model docs as of December 2026;
+  if OpenAI answers that a model doesn't exist, the console says so, and you can change it in the VM metadata / store.env.
+* Anthropic defaults: `claude-sonnet-5-5` for you, `claude-haiku-5-5` for players. Every call's token use is recorded. Your provider's price list turns tokens into dollars; I haven't put prices in the code, so nothing shown is a guess.
 
 ### Turning it on
 
-1. Create an API key in the Anthropic Console (console.anthropic.com → API keys) and set a monthly spend limit there too.
-2. Release this version (GitHub → Releases → new tag on `main`), set the VM metadata `release` to it, add the metadata key `dogeai-api-key` with the API key, then **Stop → Start** the VM.
+1. Have an API key: OpenAI (platform.openai.com → API keys) or Anthropic (console.anthropic.com → API keys). Set a monthly spend limit there too.
+2. Release this version (GitHub → Releases → new tag on `main`), set the VM metadata `release` to it, and add **one** metadata key: `dogeai-openai-key` (OpenAI) or `dogeai-api-key` (Anthropic). Then **Stop → Start** the VM.
+   Optional metadata: `dogeai-provider` to force one provider. After a good start you can delete the key from metadata; the server keeps its copy.
 3. Open **Admin → DogeAI** and ask: "How can we increase revenue this week?"
 
 ### Not built yet (planned)

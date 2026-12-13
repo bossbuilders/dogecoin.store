@@ -13,7 +13,8 @@
   </div>
 </div>
 
-{% if not connected %}<div class="todo"><b>DogeAI isn't connected to its AI brain yet.</b> Add <code>DOGEAI_API_KEY</code> to the server (see docs/DOGEAI.md). The numbers, tasks and memory below work without it.</div>{% endif %}
+{% if connected %}<p class="help">AI: {{ 'OpenAI' if provider == 'openai' else 'Anthropic' }} · <code>{{ model }}</code></p>{% endif %}
+{% if not connected %}<div class="todo"><b>DogeAI isn't connected to its AI brain yet.</b> Add an AI key to the server: metadata <code>dogeai-openai-key</code> (OpenAI) or <code>dogeai-api-key</code> (Anthropic). See docs/DOGEAI.md. The numbers, tasks and memory below work without it.</div>{% endif %}
 {% if not enabled %}<div class="errors"><p>DogeAI is switched off. No AI calls are made.</p></div>{% endif %}
 
 <h2 class="section-h">Last 30 days <span class="pill">actual</span></h2>
