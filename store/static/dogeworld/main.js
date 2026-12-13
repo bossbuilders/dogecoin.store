@@ -17,24 +17,6 @@ let me, zone, local, live, npc, fightUI, selected = null, follow = null, nearSpo
 const remotes = new Map();   // id -> { avatar, interp, name }
 
 // ---------- renderer ----------
-// iPhone ignores user-scalable=no: stop pinch and double-tap zoom ourselves, and undo any zoom that slips through
-// (a zoomed page hides the joystick and fight buttons off-screen).
-for (const ev of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
-{
-  let lastTap = 0;
-  document.addEventListener('touchend', (e) => {
-    const t = Date.now();
-    if (t - lastTap < 350 && !e.target.closest('input, textarea')) e.preventDefault();
-    lastTap = t;
-  }, { passive: false });
-  const vp = document.querySelector('meta[name=viewport]');
-  const unzoom = () => {
-    if (!vp || !window.visualViewport || visualViewport.scale <= 1.01 || document.activeElement?.matches('input, textarea')) return;
-    const c = vp.content; vp.content = c + ', minimum-scale=1'; requestAnimationFrame(() => { vp.content = c; });
-  };
-  window.visualViewport?.addEventListener('resize', () => setTimeout(unzoom, 250));
-  document.addEventListener('focusout', () => setTimeout(unzoom, 300));
-}
 const canvas = $('#scene');
 let renderer;
 try {
