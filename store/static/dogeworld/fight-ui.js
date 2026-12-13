@@ -5,7 +5,10 @@ import { OCTAGON } from './world.js';
 const MOVES = [
   { move: 'jab', label: 'Jab', key: 'j' }, { move: 'cross', label: 'Cross', key: 'k' }, { move: 'kick', label: 'Kick', key: 'l' },
   { move: 'takedown', label: 'Takedown', key: 'o' }, { move: 'dodge', label: 'Dodge', key: ' ' }, { move: 'block', label: 'Block', key: 'i', hold: true },
+  { move: 'special', label: 'Moon Kick', key: 'u' },
 ];
+const STYLE_NAMES = { balanced: 'Balanced', boxer: 'Boxer', kicker: 'Kicker', wrestler: 'Wrestler' };
+const HEAVY = new Set(['cross', 'kick', 'takedown', 'special']);
 const METHOD = { ko: 'by knockout', points: 'on points', forfeit: 'by forfeit', draw: 'Draw', void: 'No contest' };
 
 export function createFightUI(ctx) {
@@ -13,6 +16,7 @@ export function createFightUI(ctx) {
   let fight = null;           // { id, a, b, mine, ranked }
   let club = null;            // last /api/fightclub
   let blocking = false;
+  let style = (() => { try { return localStorage.getItem('dw-fight-style') || 'balanced'; } catch { return 'balanced'; } })();
 
   const avatarOf = (pid) => (pid === getLive()?.you?.id ? local : pid === 'dogeai' ? getNpc()?.avatar : remotes.get(pid)?.avatar);
   const nameOf = (pid) => (pid === 'dogeai' ? 'DogeAI' : pid === getLive()?.you?.id ? me.player.display_name : remotes.get(pid)?.name || 'Fighter');
@@ -35,18 +39,26 @@ export function createFightUI(ctx) {
       li.appendChild(s); ol.appendChild(li);
     }
   }
-  $('#fc-spar').addEventListener('click', () => { if (!send({ t: 'fight_challenge', to: 'dogeai' })) toast('Live play is offline right now.'); ctx.closePanels(); });
+  $('#fc-spar').addEventListener('click', () => { if (!send({ t: 'fight_challenge', to: 'dogeai', style })) toast('Live play is offline right now.'); ctx.closePanels(); });
+  // fighting style (sent with every challenge and accept)
+  const styleBox = $('#fc-style');
+  for (const [k, n] of Object.entries(STYLE_NAMES)) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'dw-btn' + (k === style ? ' dw-gold' : ''); b.textContent = n; b.dataset.style = k;
+    b.addEventListener('click', () => { style = k; try { localStorage.setItem('dw-fight-style', k); } catch { /* private mode */ }
+      for (const x of styleBox.children) x.classList.toggle('dw-gold', x.dataset.style === k); });
+    styleBox.appendChild(b);
+  }
 
   // ---------- challenges ----------
   function challenge(pid, ranked) {
     if (ranked && club?.me && club.me.credits < 1) { toast('Ranked fights use a Game Pass entry. Sparring is free.'); return; }
-    if (!send({ t: 'fight_challenge', to: pid, ranked })) toast('Live play is offline right now.');
+    if (!send({ t: 'fight_challenge', to: pid, ranked, style })) toast('Live play is offline right now.');
   }
   const inv = $('#fight-invite');
   let invFrom = null;
   inv.addEventListener('click', (e) => {
     const a = e.target.dataset.inv; if (!a || !invFrom) return;
-    send({ t: a === 'accept' ? 'fight_accept' : 'fight_decline', from: invFrom });
+    send({ t: a === 'accept' ? 'fight_accept' : 'fight_decline', from: invFrom, style });
     inv.classList.add('hidden'); invFrom = null;
   });
 
@@ -61,6 +73,10 @@ export function createFightUI(ctx) {
     } else b.addEventListener('pointerdown', (e) => { e.preventDefault(); act(m.move); });
     ctrls.appendChild(b);
   }
+  const specialBtn = ctrls.querySelector('.fx-special');
+  // spectators: cheer for a fighter (cosmetic)
+  const cheers = $('#fight-cheer');
+  cheers.addEventListener('click', (e) => { const side = e.target.dataset.cheer; if (side && fight) send({ t: 'fight_cheer', for: fight[side] }); });
   const quit = document.createElement('button'); quit.type = 'button'; quit.className = 'fx-quit'; quit.textContent = 'Forfeit';
   quit.addEventListener('click', () => send({ t: 'fight_forfeit' })); ctrls.appendChild(quit);
 
@@ -74,6 +90,7 @@ export function createFightUI(ctx) {
   function showHud(on) {
     hud.classList.toggle('hidden', !on);
     ctrls.classList.toggle('hidden', !(on && fight?.mine));
+    cheers.classList.toggle('hidden', !(on && fight && !fight.mine));
     document.body.classList.toggle('dw-fighting', !!(on && fight?.mine));
   }
 
@@ -97,7 +114,8 @@ export function createFightUI(ctx) {
       case 'fight_declined': toast(`${m.name} declined the fight.`); return true;
       case 'fight_start': {
         fight = { id: m.id, a: m.a.id, b: m.b.id, ranked: m.ranked, phase: 'intro', mine: m.a.id === you || m.b.id === you };
-        $('#fh-a-name').textContent = m.a.name; $('#fh-b-name').textContent = m.b.name;
+        $('#fh-a-name').textContent = `${m.a.name} · ${STYLE_NAMES[m.a.style] || ''}`; $('#fh-b-name').textContent = `${m.b.name} · ${STYLE_NAMES[m.b.style] || ''}`;
+        $('#fc-cheer-a').textContent = `Cheer ${m.a.name}`; $('#fc-cheer-b').textContent = `Cheer ${m.b.name}`;
         $('#fh-round').textContent = m.ranked ? 'Ranked · Round 1' : 'Sparring · Round 1';
         bars(m.a.id, 100, 100); bars(m.b.id, 100, 100);
         for (const f of [m.a, m.b]) {
@@ -114,7 +132,7 @@ export function createFightUI(ctx) {
         if (!fight || m.id !== fight.id) return true;
         fight.phase = 'live';
         $('#fh-round').textContent = `${fight.ranked ? 'Ranked' : 'Sparring'} · Round ${m.round}`;
-        if (fight.mine) banner(`ROUND ${m.round}`, 'Fight!');
+        banner(`ROUND ${m.round}`, 'FIGHT!');
         return true;
       case 'fight_state': {
         if (!fight) {                       // joined mid-fight as a spectator
@@ -126,8 +144,10 @@ export function createFightUI(ctx) {
         if (m.id !== fight.id) return true;
         fight.phase = m.phase;
         $('#fh-time').textContent = m.phase === 'break' ? `Break ${m.left}s` : m.phase === 'intro' ? 'Get ready' : `${Math.floor(m.left / 60)}:${String(m.left % 60).padStart(2, '0')}`;
-        for (const [pid, hp, st, a, x, z, ry] of m.f) {
+        for (const [pid, hp, st, a, x, z, ry, sp] of m.f) {
           bars(pid, hp, st);
+          $(`#fh-${pid === fight.a ? 'a' : 'b'}-sp`).style.width = `${sp || 0}%`;
+          if (pid === you && specialBtn) { specialBtn.disabled = (sp || 0) < 100; specialBtn.classList.toggle('ready', (sp || 0) >= 100); }
           const av = avatarOf(pid);
           if (pid === 'dogeai') getNpc()?.fightAt(x, z, ry);
           if (av && pid !== you && (a === 'block' || a === 'stun' || a === 'dodge')) av.fightAct(a, 200);
@@ -138,7 +158,13 @@ export function createFightUI(ctx) {
       case 'fight_hit': {
         if (!fight) return true;
         const target = avatarOf(m.to);
-        if (m.result === 'hit') { target?.fightAct('stun', 260); ctx.spark(target); if (m.to === you) ctx.shake(0.25); }
+        if (m.result === 'hit') {
+          target?.fightAct('stun', 260); ctx.spark(target);
+          if (m.to === you) ctx.shake(m.move === 'special' ? 0.5 : 0.25);
+          if (HEAVY.has(m.move)) ctx.hitstop?.(m.move === 'special' ? 140 : 70);
+          if (m.move === 'special') banner('MOON KICK!', `${nameOf(m.by)} to the moon`, 1400);
+          else if (m.combo >= 3) banner(`COMBO ×${m.combo}`, nameOf(m.by), 900);
+        }
         if (m.result === 'blocked' && m.to === you) ctx.shake(0.08);
         floater(m.to, m.result === 'hit' ? `-${m.dmg}` : m.result === 'blocked' ? 'Blocked' : m.result === 'dodged' ? 'Dodged' : 'Miss');
         return true;
@@ -146,7 +172,7 @@ export function createFightUI(ctx) {
       case 'fight_end': {
         if (!fight || m.id !== fight.id) return true;
         const loser = m.winner ? (m.winner === fight.a ? fight.b : fight.a) : null;
-        if (m.method === 'ko' && loser) avatarOf(loser)?.knockout();
+        if (m.method === 'ko' && loser) { avatarOf(loser)?.knockout(); ctx.slowmo?.(1400); }
         const title = m.method === 'draw' ? 'DRAW' : m.method === 'void' ? 'NO CONTEST' : m.method === 'ko' ? 'KNOCKOUT!' : 'WINNER';
         banner(title, m.winner ? `${nameOf(m.winner)} wins ${METHOD[m.method]}` : METHOD[m.method] || '', 4000);
         const ended = fight; fight = null; blocking = false;
@@ -159,7 +185,14 @@ export function createFightUI(ctx) {
         }, 3500);
         return true;
       }
-      case 'fighter': if (m.id === you) refresh(); return true;
+      case 'fighter': if (m.id === you) refresh(); avatarOf(m.id)?.setTitles?.(m.fight?.champion ? ['fight'] : []); return true;
+      case 'fight_cheer': {
+        if (!fight || m.id !== fight.id) return true;
+        $('#fh-cheers').textContent = `📣 ${m.total}`;
+        avatarOf(m.for)?.say('📣', false);
+        if (fight.mine) floater(m.for, `${m.by} cheers!`);
+        return true;
+      }
       default: return false;
     }
   }

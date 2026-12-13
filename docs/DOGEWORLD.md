@@ -98,5 +98,25 @@ An octagon sits at the north end of Genesis Plaza (x 0, z 40). Players fight the
 - **Spar** — free, no rating change. Anyone can spar DogeAI from the Fight Club panel, or tap a player → Spar.
 - **Ranked fight** — uses 1 fight from each fighter's **Fight Pass**. Wins change Elo rating (K=32), streaks and KOs; the top-rated fighter with at least 3 wins is the champion.
 - **Rules** — 3 rounds × 45 s; moves jab, cross, kick, takedown (unblockable, stuns), dodge, block (takes 20 % damage). KO at 0 HP; otherwise decision on damage dealt. The realtime server runs the whole fight (hit timing, range, stamina); clients only send move names.
-- **Fight Pass** — product `fight-pass-10` (draft, created by migration 0009). Set a DOGE price in Admin → Products and publish it. Paying an order grants the credits (`fight_credit_ledger`), refunding or cancelling takes back the unused part. Credits are game credits with no cash value and can't be transferred. **There are no wagers, pots or cash prizes between players**: the store sells fights, not bets.
+- **Game Pass** — ranked fights use Game Pass entries, like every other game (see below).
 - **Store ↔ realtime** — the realtime server calls `POST /dogeworld/internal/fight/start` and `/result` on 127.0.0.1, signed with HMAC-SHA256 of the body using `DOGEWORLD_TICKET_SECRET`. nginx returns 404 for `/dogeworld/internal/` from outside. A void fight (a fighter leaves before the bell) returns both credits.
+
+
+## Doge Arcade and the Game Pass
+
+The Doge Arcade stands on the west side of Genesis Plaza (x -54, z 6), with chess tables, a poker table and Doge Blocks cabinets in front. Players open it from the **Games** button, the arcade door, or a player's card (**Play a game**).
+
+**Games are data, not code constants.** The `games` table (migration 0010) lists every game. Admin → DogeWorld games switches a game or its ranked mode on or off, renames it and orders the list. Players only see games that are on; the live server only starts games listed in the player's ticket, and the store refuses to start a closed game. Adding a new game means adding its module to `dogeworld/realtime/games/` and `GAMES` in `arcade.mjs`, a board in `store/static/dogeworld/games/`, and a row in `games`.
+
+| Game | Seats | How it's played | Ranked result |
+|---|---|---|---|
+| Doge Fight Club | 2 | Octagon MMA (see above). Styles, combos, Moon Kick, cheering. | Elo |
+| Doge Chess | 2 | Full rules on the server; players pick from the legal moves it sends. 10-minute clocks. DogeAI opponent. | Elo |
+| Doge Blocks | 1–2 | Falling blocks on the phone; same pieces for everyone (seeded); the server keeps the score from reported line clears (capped, rate-limited) and sends junk rows to the rival. DogeAI plays a simulated board. | Elo (versus); best score (solo) |
+| Doge Poker | 2–6 | No-limit Hold'em sit-and-go with **free table chips** (1,000 each, no cash value, can't be bought or kept). Server deck, side pots, blinds rise every 6 hands. DogeAI fills seats. | Elo across all seats by finishing place |
+
+**Game Pass.** Any product with "Game Pass: ranked game entries included" set (Admin → product) is a pass; the owner chooses the number (1–1000) and can sell several sizes. Paying the order adds the entries (`game_entry_ledger`); a refund takes back the unused part; Admin → DogeWorld games can also give or take back entries. **One ranked match in any game uses one entry from each player.** Casual play and games against DogeAI are free and never ranked. A match voided before it starts gives the entries back.
+
+**No money is ever won.** No wagers, pots or payouts between players; poker chips are free table chips. Ranked play earns ratings, streaks and titles: the Fight Club champion wears the gold belt; other champions get a gold star over their head.
+
+**Store ↔ live server.** `POST /dogeworld/internal/match/start {match_id, game, uids, ranked}` and `/match/result {match_id, places, method, scores}`, localhost only, HMAC-signed with `DOGEWORLD_TICKET_SECRET`. Seats are numbered; `uids` has `null` for DogeAI seats. Fight Club still uses `/fight/start` and `/fight/result`, which now record into the same tables.

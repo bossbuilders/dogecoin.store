@@ -211,3 +211,10 @@ body.dw-gaming .dw-bottom,body.dw-gaming .dw-modes,body.dw-gaming .dw-target,bod
 .pv-raise input{flex:1}
 .pv-note{font-size:.75rem;text-align:center}
 .hidden{display:none!important}
+/* Fight Club extras */
+.fh-bar.sp{height:3px}.fh-bar.sp i{background:linear-gradient(90deg,#c89d1f,#fff3c4)}
+#fh-cheers{font-size:.7rem;color:var(--muted)}
+.fx-special{grid-column:span 2;border-radius:2.1rem;font-size:.85rem}
+.fx-special:disabled{opacity:.35}
+.fx-special.ready{background:var(--gold);color:#0b0b0b;box-shadow:0 0 14px rgba(245,194,66,.8)}
+.fight-cheer{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(5.5rem + var(--safe-b));display:flex;gap:.5rem;z-index:5}

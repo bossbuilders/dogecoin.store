@@ -1,7 +1,7 @@
 // Doge Fight Club: server-authoritative MMA in the Genesis Plaza octagon.
 //
 // Clients only ask ("jab", "block on", "move here"). The server decides timing, range, stamina, blocks, dodges,
-// damage, rounds and the winner. Ranked fights are confirmed by the store (one Fight Pass fight from each
+// damage, rounds and the winner. Ranked fights are confirmed by the store (one Game Pass entry from each
 // fighter) before the bell; results go back to the store, which updates rankings. No money changes hands.
 import crypto from 'node:crypto';
 import http from 'node:http';
@@ -13,7 +13,17 @@ export const MOVES = {
   cross:    { dmg: 9,  st: 9,  range: 1.9, wind: 260, rec: 320 },
   kick:     { dmg: 13, st: 15, range: 2.3, wind: 380, rec: 460 },
   takedown: { dmg: 12, st: 22, range: 1.5, wind: 420, rec: 700, unblockable: true, stun: 900 },
+  special:  { dmg: 22, st: 0,  range: 2.4, wind: 520, rec: 650, stun: 700 },          // "Moon Kick": needs a full special meter
 };
+// Fighter styles: small trade-offs, picked before a fight. Multipliers on damage per move.
+export const STYLES = {
+  balanced: { name: 'Balanced' },
+  boxer:    { name: 'Boxer',    jab: 1.15, cross: 1.15, kick: 0.85, takedown: 0.9 },
+  kicker:   { name: 'Kicker',   kick: 1.2, jab: 0.9, cross: 0.9 },
+  wrestler: { name: 'Wrestler', takedown: 1.3, stun: 1.25, jab: 0.9, cross: 0.9 },
+};
+export const COMBO = { windowMs: 1300, bonusPerHit: 2, maxBonus: 8 };
+const CHEER = { everyMs: 1500 };
 const DODGE = { st: 12, ms: 350, cooldown: 750 };
 
 export class FightClub {
@@ -27,7 +37,21 @@ export class FightClub {
   busy(p) { return !!(p.fightId || p.matchId || p.tableId); }
 
   // ---------- invitations ----------
-  challenge(p, to, ranked) {
+  styleOf(s) { return STYLES[s] ? s : 'balanced'; }
+
+  cheer(p, side) {          // spectators only: cosmetic, no effect on the fight
+    const now = this.now();
+    if (p.fightId || now - (p.lastCheer || 0) < CHEER.everyMs) return;
+    for (const f of this.fights.values()) {
+      if (f.zone !== p.zone || f.phase === 'over') continue;
+      const who = f.f.find((x) => x.pid === side) || f.f[0];
+      p.lastCheer = now; f.cheers = (f.cheers || 0) + 1; who.cheers = (who.cheers || 0) + 1;
+      return this.broadcast(f.zone, { t: 'fight_cheer', id: f.id, for: who.pid, by: p.name, total: f.cheers });
+    }
+  }
+
+  challenge(p, to, ranked, style) {
+    p.fightStyle = this.styleOf(style);
     if (this.busy(p)) return this.send(p, { t: 'error', code: 'busy', message: "You're already in a fight." });
     if (p.zone !== OCTAGON.zone) return this.send(p, { t: 'error', code: 'zone', message: 'Fights happen at the Doge Fight Club in Genesis Plaza.' });
     if (this.fightsInZone() >= 1 && to !== 'dogeai') return this.send(p, { t: 'error', code: 'octagon_busy', message: 'The octagon is busy. Watch, then challenge next!' });
@@ -43,7 +67,8 @@ export class FightClub {
     this.send(p, { t: 'fight_invited', to: target.pid, ranked: !!ranked });
   }
 
-  accept(p, from) {
+  accept(p, from, style) {
+    p.fightStyle = this.styleOf(style);
     const key = `${from}>${p.pid}`, inv = this.invites.get(key);
     this.invites.delete(key);
     const a = this.players.get(from);
@@ -70,7 +95,7 @@ export class FightClub {
     catch (e) { res = { ok: false, code: 'store_down', error: String(e.message || e) }; }
     if (!res?.ok && (ranked || res?.code !== 'store_down')) {
       a.fightId = null; if (b) b.fightId = null;
-      const msg = res?.code === 'no_credits' ? 'Ranked fights need a Fight Pass fight from both fighters. Spar for free, or get a pass in the shop.'
+      const msg = res?.code === 'no_credits' ? 'Ranked fights use a Game Pass entry from both fighters. Spar for free, or get a Game Pass in the shop.'
         : "The Fight Club couldn't start this fight. Try again in a moment.";
       for (const p of [a, b]) if (p) this.send(p, { t: 'error', code: res?.code || 'start_failed', message: msg });
       return null;
@@ -81,11 +106,12 @@ export class FightClub {
       pid: p ? p.pid : 'dogeai', uid: p ? p.uid : null, name: p ? p.name : 'DogeAI', player: p, bot: !p,
       hp: 100, st: 100, x: OCTAGON.x + 2.6 * side, z: OCTAGON.z, ry: side < 0 ? Math.PI / 2 : -Math.PI / 2,
       act: null, blocking: false, dodgeUntil: 0, dodgeReady: 0, stunUntil: 0, landed: [0, 0, 0, 0], aiNext: t + 1500,
+      style: p ? this.styleOf(p.fightStyle) : Object.keys(STYLES)[Math.floor((t / 7) % 4)], special: 0, combo: 0, lastLand: 0, cheers: 0,
     });
     const f = { id, ranked, zone: a.zone, phase: 'intro', round: 1, phaseEnds: t + this.rules.introMs, f: [mk(a, -1), mk(b, 1)], credits: res?.credits };
     this.fights.set(id, f);
     for (const x of f.f) if (x.player) { x.player.x = x.x; x.player.z = x.z; x.player.ry = x.ry; x.player.dirty = true; x.player.lastMoveAt = t; }
-    this.broadcast(f.zone, { t: 'fight_start', id, ranked, octagon: OCTAGON, a: { id: f.f[0].pid, name: f.f[0].name, x: f.f[0].x, z: f.f[0].z }, b: { id: f.f[1].pid, name: f.f[1].name, x: f.f[1].x, z: f.f[1].z },
+    this.broadcast(f.zone, { t: 'fight_start', id, ranked, octagon: OCTAGON, a: { id: f.f[0].pid, name: f.f[0].name, x: f.f[0].x, z: f.f[0].z, style: f.f[0].style }, b: { id: f.f[1].pid, name: f.f[1].name, x: f.f[1].x, z: f.f[1].z, style: f.f[1].style },
                              credits: f.credits || null });
     this.log('fight_start', { id, ranked, a: f.f[0].pid, b: f.f[1].pid });
     return f;
@@ -109,6 +135,7 @@ export class FightClub {
       return;
     }
     const m = MOVES[move]; if (!m || me.st < m.st) return;
+    if (move === 'special') { if (me.special < 100) return; me.special = 0; }
     me.st -= m.st; me.blocking = false;
     me.act = { move, hitAt: t + m.wind, until: t + m.wind + m.rec, resolved: false };
     this.broadcast(f.zone, { t: 'fight_act', id: f.id, by: me.pid, move });
@@ -146,23 +173,30 @@ export class FightClub {
 
   resolve(f, me, other, t) {
     if (f.phase !== 'live' || t < me.stunUntil) return;
-    const m = MOVES[me.act.move];
+    const m = MOVES[me.act.move], st = STYLES[me.style] || {};
     const dist = Math.hypot(other.x - me.x, other.z - me.z);
-    let dmg = 0, blocked = false, result = 'miss';
+    let dmg = 0, blocked = false, result = 'miss', combo = 0;
     if (dist <= m.range && t >= other.dodgeUntil) {
       blocked = other.blocking && !m.unblockable && other.st > 0;
-      dmg = blocked ? Math.ceil(m.dmg * 0.2) : m.dmg;
+      const base = Math.round(m.dmg * (st[me.act.move] || 1));
+      if (!blocked) {                                      // combos: clean hits landed in quick succession
+        me.combo = t - me.lastLand <= COMBO.windowMs ? me.combo + 1 : 1; me.lastLand = t; combo = me.combo;
+      } else me.combo = 0;
+      const bonus = !blocked && combo >= 3 ? Math.min(COMBO.maxBonus, (combo - 2) * COMBO.bonusPerHit) : 0;
+      dmg = blocked ? Math.ceil(base * (me.act.move === 'special' ? 0.5 : 0.2)) : base + bonus;
+      if (me.act.move !== 'special') me.special = Math.min(100, me.special + dmg * 2.2);
       if (blocked) other.st = Math.max(0, other.st - m.dmg * 0.6);
       other.hp = Math.max(0, other.hp - dmg);
       if (!blocked) {                                        // a clean hit interrupts their wind-up
         if (other.act && !other.act.resolved) other.act = null;
-        other.stunUntil = Math.max(other.stunUntil, t + (m.stun || 220));
+        other.stunUntil = Math.max(other.stunUntil, t + Math.round((m.stun || 220) * (st.stun || 1)));
+        other.combo = 0;
         other.blocking = false;
       }
       me.landed[f.round] += dmg;
       result = blocked ? 'blocked' : 'hit';
     } else if (dist <= m.range) result = 'dodged';
-    this.broadcast(f.zone, { t: 'fight_hit', id: f.id, by: me.pid, to: other.pid, move: me.act.move, dmg, result });
+    this.broadcast(f.zone, { t: 'fight_hit', id: f.id, by: me.pid, to: other.pid, move: me.act.move, dmg, result, combo: combo >= 3 ? combo : 0 });
     if (other.hp <= 0) this.end(f, me, 'ko');
   }
 
@@ -179,6 +213,7 @@ export class FightClub {
       const s = Math.min(d - 1.5, 3.2 * 0.05); me.x += (dx / d) * s; me.z += (dz / d) * s;
       const c = this.move(null, me.x, me.z); if (c) { me.x = c.x; me.z = c.z; }
     }
+    if (me.special >= 100 && !me.act && d < 2.3 && t >= me.aiNext) { me.aiNext = t + 900; return this.doAct(f, me, 'special'); }
     if (t >= me.aiNext && !me.act && d < 2.2) {
       const pick = ['jab', 'jab', 'cross', 'kick', 'jab', 'cross', 'takedown'][Math.floor((t / 37) % 7)];
       if (me.st > 30) this.doAct(f, me, pick);
@@ -235,7 +270,7 @@ export class FightClub {
       if (f.zone !== zone || f.phase === 'over') continue;
       out.push({ t: 'fight_state', id: f.id, phase: f.phase, round: f.round, left: Math.max(0, Math.round((f.phaseEnds - t) / 1000)),
                  f: f.f.map((x) => [x.pid, Math.round(x.hp), Math.round(x.st), x.act ? x.act.move : (x.blocking ? 'block' : (t < x.dodgeUntil ? 'dodge' : (t < x.stunUntil ? 'stun' : ''))),
-                                    Math.round(x.x * 100) / 100, Math.round(x.z * 100) / 100, Math.round(x.ry * 100) / 100]) });
+                                    Math.round(x.x * 100) / 100, Math.round(x.z * 100) / 100, Math.round(x.ry * 100) / 100, Math.round(x.special), x.style]), cheers: f.cheers || 0 });
     }
     return out;
   }

@@ -260,8 +260,9 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
         return;
       }
       case 'ping': return p.conn.send({ t: 'pong', at: m.at });
-      case 'fight_challenge': return club.challenge(p, typeof m.to === 'string' ? m.to : '', !!m.ranked);
-      case 'fight_accept': return club.accept(p, String(m.from || ''));
+      case 'fight_challenge': return club.challenge(p, typeof m.to === 'string' ? m.to : '', !!m.ranked, String(m.style || ''));
+      case 'fight_accept': return club.accept(p, String(m.from || ''), String(m.style || ''));
+      case 'fight_cheer': return club.cheer(p, String(m.for || ''));
       case 'fight_decline': return club.decline(p, String(m.from || ''));
       case 'fight_act': return typeof m.move === 'string' && club.act(p, m.move);
       case 'fight_forfeit': return club.forfeit(p);

@@ -58,9 +58,11 @@
     <div class="dw-panel-head"><h2>Doge Fight Club</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
     <p class="fc-record" id="fc-record"></p>
     <p class="dw-note" id="fc-credits"></p>
+    <p class="dw-note">Your style:</p><div class="dw-ai-actions" id="fc-style" aria-label="Fighting style"></div>
     <div class="dw-ai-actions"><button type="button" class="dw-btn" id="fc-spar">Spar with DogeAI (free)</button><a class="dw-btn hidden" id="fc-pass" href="#">Get a Game Pass</a></div>
     <p class="dw-note">Tap a player and choose <b>Spar</b> (free) or <b>Ranked fight</b> (uses 1 fight from each fighter's pass). Wins earn rating and the champion title, not money.</p>
-    <p class="dw-note">Controls: J jab · K cross · L kick · O takedown · Space dodge · hold I to block.</p>
+    <p class="dw-note">Controls: J jab · K cross · L kick · O takedown · U Moon Kick (when the gold meter is full) · Space dodge · hold I to block. Land 3+ clean hits in a row for combo damage.</p>
+    <p class="dw-note">Styles: Boxer hits harder with punches, Kicker with kicks, Wrestler with takedowns. Balanced has no weak spot.</p>
     <h3>Leaderboard</h3>
     <ol class="fc-board" id="fc-board"></ol>
   </section>
@@ -96,11 +98,12 @@
   </div>
 
   <div class="fight-hud hidden" id="fight-hud" aria-live="polite">
-    <div class="fh-side"><b id="fh-a-name"></b><div class="fh-bar"><i id="fh-a-hp"></i></div><div class="fh-bar st"><i id="fh-a-st"></i></div></div>
-    <div class="fh-mid"><span id="fh-round"></span><b id="fh-time"></b></div>
-    <div class="fh-side r"><b id="fh-b-name"></b><div class="fh-bar"><i id="fh-b-hp"></i></div><div class="fh-bar st"><i id="fh-b-st"></i></div></div>
+    <div class="fh-side"><b id="fh-a-name"></b><div class="fh-bar"><i id="fh-a-hp"></i></div><div class="fh-bar st"><i id="fh-a-st"></i></div><div class="fh-bar sp"><i id="fh-a-sp"></i></div></div>
+    <div class="fh-mid"><span id="fh-round"></span><b id="fh-time"></b><span id="fh-cheers"></span></div>
+    <div class="fh-side r"><b id="fh-b-name"></b><div class="fh-bar"><i id="fh-b-hp"></i></div><div class="fh-bar st"><i id="fh-b-st"></i></div><div class="fh-bar sp"><i id="fh-b-sp"></i></div></div>
   </div>
   <div class="fight-controls hidden" id="fight-controls" aria-label="Fight moves"></div>
+  <div class="fight-cheer hidden" id="fight-cheer" aria-label="Cheer"><button type="button" class="dw-btn" data-cheer="a" id="fc-cheer-a">Cheer</button><button type="button" class="dw-btn" data-cheer="b" id="fc-cheer-b">Cheer</button></div>
   <div class="fight-invite hidden" id="fight-invite" role="alertdialog" aria-label="Fight challenge">
     <p id="fi-text"></p><div><button type="button" class="dw-btn dw-gold" data-inv="accept">Accept</button><button type="button" class="dw-btn" data-inv="decline">Decline</button></div>
   </div>

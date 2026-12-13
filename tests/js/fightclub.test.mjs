@@ -197,3 +197,37 @@ test('live: spar DogeAI over WebSocket; spectators are kept out of the cage', as
   assert.ok(calls.some(([p]) => p.endsWith('/start')) && calls.some(([p]) => p.endsWith('/result')));
   fighter.ws.close(); fan.ws.close(); server.close();
 });
+
+test('styles change damage, clean hits in a row build combos, and a full meter unlocks the Moon Kick', async () => {
+  const r = rig();
+  const a = r.add('pa', 1), b = r.add('pb', 2);
+  r.club.challenge(a, 'pb', false, 'boxer');
+  const f = await r.club.accept(b, 'pa', 'kicker');
+  r.step(150);
+  assert.deepEqual(f.f.map((x) => x.style), ['boxer', 'kicker']);
+  closeIn(f, a, b);
+  const hits = () => r.cast.filter((m) => m.t === 'fight_hit' && m.by === 'pa' && m.result === 'hit');
+  for (let i = 0; i < 4; i++) { r.club.act(a, 'jab'); r.step(MOVES.jab.wind + MOVES.jab.rec + 50); f.f[0].st = 100; closeIn(f, a, b); }
+  const h = hits();
+  assert.equal(h[0].dmg, Math.round(MOVES.jab.dmg * 1.15));          // boxer jab
+  assert.equal(h[2].combo, 3);
+  assert.ok(h[3].dmg > h[0].dmg);                                    // combo bonus
+  assert.ok(f.f[0].special > 0);
+  r.club.act(a, 'special'); r.step(50);
+  assert.equal(f.f[0].act, null);                                    // meter not full yet
+  f.f[0].special = 100; f.f[1].hp = 100;
+  r.club.act(a, 'special'); r.step(MOVES.special.wind + 50);
+  assert.equal(hits().at(-1).move, 'special');
+  assert.equal(f.f[0].special, 0);
+});
+
+test('spectators can cheer (cosmetic), fighters cannot', async () => {
+  const r = rig();
+  const { a, f } = await startFight(r);
+  const fan = r.add('pf', 9);
+  r.club.cheer(fan, 'pa'); r.club.cheer(fan, 'pa');                   // second one too soon
+  r.club.cheer(a, 'pa');                                             // fighters can't cheer
+  const c = r.cast.filter((m) => m.t === 'fight_cheer');
+  assert.equal(c.length, 1);
+  assert.equal(c[0].for, 'pa'); assert.equal(f.cheers, 1);
+});

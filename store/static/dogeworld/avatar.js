@@ -251,6 +251,7 @@ export class Avatar {
     mesh(ball(0.08, 18), creamM, 0, 0.26, -0.02, tail);
 
     this._wearExtras(look);
+    if (this._titles) { const t = this._titles; this._titles = null; this.setTitles(t.split(',').filter(Boolean)); }
   }
 
   _wearExtras(look) {
@@ -416,6 +417,29 @@ export class Avatar {
       case 'takedown': this.body.rotation.x = 0.65 * ext; this.body.position.y -= 0.25 * ext; p.armL.rotation.set(-1.4, 0, 0.3); p.armR.rotation.set(-1.4, 0, -0.3); break;
       case 'stun': p.head.rotation.x = 0.35; this.body.rotation.x = -0.18; break;
       default: break;
+    }
+  }
+
+  // Titles won in DogeWorld games: the Fight Club champion wears the gold belt; other champions get a gold star.
+  setTitles(list = []) {
+    const want = new Set(list || []);
+    const key = [...want].sort().join(',');
+    if (key === this._titles) return;
+    this._titles = key;
+    for (const o of this.titleParts || []) { o.parent?.remove(o); o.traverse?.((c) => { c.geometry?.dispose?.(); c.material?.dispose?.(); }); }
+    this.titleParts = [];
+    const b = this.bulk || 1;
+    if (want.has('fight')) {
+      const belt = new THREE.Group();
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.36 * b, 0.055, 10, 40), goldM());
+      band.rotation.x = Math.PI / 2; band.scale.set(1, 0.78, 1); belt.add(band);
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.04, 24), goldM());
+      plate.rotation.x = Math.PI / 2; plate.position.set(0, 0, 0.29 * b); belt.add(plate);
+      belt.position.y = 1.02; this.body.add(belt); this.titleParts.push(belt);   // on the body: it moves with fight poses
+    }
+    if ([...want].some((k) => k !== 'fight')) {
+      const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.11), goldM());
+      star.position.y = this._labelY() + 0.32; this.root.add(star); this.titleParts.push(star); this.titleStar = star;
     }
   }
 

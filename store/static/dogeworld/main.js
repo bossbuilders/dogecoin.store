@@ -15,6 +15,7 @@ const prefs = loadPrefs();
 const EMOTE_LABEL = { 'emote-wave': '👋', 'emote-highfive': '✋', 'emote-sit': '🪑', 'emote-dance': '💃', 'emote-moon': '🚀' };
 
 let me, zone, local, live, npc, fightUI, gamesUI, selected = null, follow = null, nearSpot = null, shakeT = 0;
+let freezeUntil = 0, slowUntil = 0;       // fight hit-stop and knockout slow motion (animation time only)
 const remotes = new Map();   // id -> { avatar, interp, name }
 
 // ---------- renderer ----------
@@ -105,7 +106,9 @@ async function boot() {
   setupDogeAI();
   fightUI = createFightUI({ $, api, toast, getLive: () => live, getNpc: () => npc, local, remotes, me, closePanels, openPanel,
     setFollow: (v) => { follow = v; }, spark: (av) => { if (!av) return; const p = av.root.position; const s = glow(scene, p.x, 2.4, p.z, 1.4, 0xffffff, 0.95); setTimeout(() => scene.remove(s), 140); },
-    shake: (a) => { shakeT = Math.max(shakeT, a); } });
+    shake: (a) => { shakeT = Math.max(shakeT, a); },
+    hitstop: (ms) => { if (!prefs.reducedMotion) freezeUntil = Math.max(freezeUntil, performance.now() + ms); },
+    slowmo: (ms) => { if (!prefs.reducedMotion) slowUntil = Math.max(slowUntil, performance.now() + ms); } });
   $('#btn-fightclub').addEventListener('click', () => fightUI.open());
   gamesUI = createGamesUI({ $, api, toast, getLive: () => live, closePanels, openPanel, openFight: () => fightUI.open(),
     players: () => [...remotes.entries()].map(([id, r]) => ({ id, name: r.name, playing: !!r.playing })),
@@ -134,6 +137,7 @@ function onStatus(s, welcome) {
     for (const id of [...remotes.keys()]) removeRemote(id);
     for (const p of welcome.players) addRemote(p);
     local.root.position.set(welcome.you.x, 0, welcome.you.z);
+    local.setTitles(welcome.you.titles || []);
   }
   if (s !== 'live') { for (const id of [...remotes.keys()]) removeRemote(id); }
   if (s === 'elsewhere') toast('DogeWorld is open in another tab or device. This one is paused.');
@@ -180,7 +184,8 @@ function addRemote(p) {
   avatar.root.position.set(p.x, 0, p.z); avatar.root.rotation.y = p.ry;
   const interp = new Interp(); interp.push(p.x, p.z, p.ry, p.anim);
   scene.add(avatar.root);
-  remotes.set(p.id, { avatar, interp, name: p.name, muted: prefs.muted.includes(p.id) });
+  remotes.set(p.id, { avatar, interp, name: p.name, muted: prefs.muted.includes(p.id), playing: !!p.playing });
+  avatar.setTitles(p.titles || []);
   updatePlayers();
 }
 function removeRemote(id) {
@@ -252,14 +257,16 @@ function stepCamera(dt) {
 const clock = new THREE.Clock();
 function loop() {
   const dt = Math.min(0.05, clock.getDelta()), t = clock.elapsedTime;
+  const now = performance.now();
+  const adt = now < freezeUntil ? 0 : now < slowUntil ? dt * 0.3 : dt;     // avatars' animation clock
   stepLocal(dt);
   for (const r of remotes.values()) {
     const s = r.interp.sample();
     if (s) { r.avatar.root.position.set(s.x, 0, s.z); r.avatar.root.rotation.y = s.ry; r.avatar.anim = s.anim; }
-    r.avatar.update(dt, prefs.reducedMotion);
+    r.avatar.update(adt, prefs.reducedMotion);
   }
-  local.update(dt, prefs.reducedMotion);
-  npc?.update(dt, local.root.position, prefs.reducedMotion);
+  local.update(adt, prefs.reducedMotion);
+  npc?.update(adt, local.root.position, prefs.reducedMotion);
   zone.update(t, prefs.reducedMotion);
   stepCamera(dt);
   if (selected) placeTargetCard();
