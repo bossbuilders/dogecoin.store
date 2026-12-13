@@ -28,6 +28,8 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
 setupSky(scene, renderer, { low: prefs.low });
+scene.add(camera);
+{ const face = new THREE.PointLight(0xfff0dd, 7, 16, 2); face.position.set(0.6, 0.9, 0); camera.add(face); }   // soft light that follows the camera so faces aren't lost in shadow
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 

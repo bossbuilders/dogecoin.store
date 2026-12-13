@@ -140,7 +140,7 @@ export const ZONES = {
 export function setupSky(scene, renderer, { low = false } = {}) {
   // Golden-hour look: filmic tone mapping, a warm dusk sky dome, soft reflections for gold and leather.
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  renderer.toneMappingExposure = 1.3;
   scene.fog = new THREE.Fog(0x1a120a, 50, 150);
   const sky = new THREE.Mesh(new THREE.SphereGeometry(180, 32, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
