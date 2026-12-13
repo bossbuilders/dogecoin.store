@@ -10,6 +10,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { FightClub, OCTAGON } from './fight.mjs';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 export const LIMITS = {
@@ -129,13 +130,16 @@ class Bucket {
 }
 
 // ---------- server ----------
-export function createWorldServer({ secret, zones = {}, allowedOrigins = [], allowNoOrigin = false, path = '/dogeworld/ws', log = defaultLog } = {}) {
+export function createWorldServer({ secret, zones = {}, allowedOrigins = [], allowNoOrigin = false, path = '/dogeworld/ws', log = defaultLog,
+                                   storeUrl = 'http://127.0.0.1:5080', storeCall = null, fightRules = null } = {}) {
   if (!secret || secret.length < 16) throw new Error('DOGEWORLD_TICKET_SECRET must be set (16+ characters)');
   const players = new Map();       // pid -> player
   const byUid = new Map();         // uid -> pid  (one live session per account)
   const usedNonces = new Map();    // nonce -> exp
   const pendingHighfives = new Map(); // `${from}>${to}` -> time
   const zoneCfg = (z) => zones[z] || null;
+  const club = new FightClub({ secret, storeUrl, storeCall, players, log, rules: fightRules,
+    send: (p, m) => p.conn.send(m), broadcast: (zone, m) => broadcast(zone, m) });
 
   const server = http.createServer((req, res) => {
     if (req.url === '/healthz' || req.url === path.replace(/\/ws$/, '/healthz')) {
@@ -161,7 +165,8 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
   });
 
   function publicPlayer(p) {
-    return { id: p.pid, name: p.name, look: p.look, x: round(p.x), z: round(p.z), ry: round(p.ry), anim: p.anim, role: p.role === 'admin' ? 'admin' : undefined };
+    return { id: p.pid, name: p.name, look: p.look, x: round(p.x), z: round(p.z), ry: round(p.ry), anim: p.anim, role: p.role === 'admin' ? 'admin' : undefined,
+             fight: p.fight || null, fighting: !!p.fightId };
   }
 
   function zonePlayers(zone) { return [...players.values()].filter((p) => p.zone === zone); }
@@ -184,7 +189,7 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
     const [sx, , sz] = cfg.spawn || [0, 0, 0];
     const p = {
       pid: body.pid, uid: body.uid, name: clean(body.name, 20) || 'Doge', look: body.look || {}, role: body.role,
-      emotes: new Set(Array.isArray(body.emotes) ? body.emotes : []), zone: body.zone,
+      emotes: new Set(Array.isArray(body.emotes) ? body.emotes : []), zone: body.zone, fight: body.fight || null, fightId: null,
       x: sx + (Math.random() - 0.5) * 4, z: sz + (Math.random() - 0.5) * 4, ry: Math.PI, anim: 'idle',
       lastMoveAt: Date.now(), lastActive: Date.now(), moveWindow: { at: Date.now(), n: 0 },
       chat: new Bucket(LIMITS.chatBurst, LIMITS.chatRefillMs), emote: new Bucket(LIMITS.emoteBurst, LIMITS.emoteRefillMs),
@@ -192,7 +197,8 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
     };
     conn.player = p;
     players.set(p.pid, p); byUid.set(p.uid, p.pid);
-    conn.send({ t: 'welcome', you: publicPlayer(p), zone: { id: p.zone, name: cfg.name }, players: zonePlayers(p.zone).filter((q) => q !== p).map(publicPlayer), limits: { chatMax: LIMITS.chatMax, worldRadius: LIMITS.worldRadius } });
+    conn.send({ t: 'welcome', you: publicPlayer(p), zone: { id: p.zone, name: cfg.name }, players: zonePlayers(p.zone).filter((q) => q !== p).map(publicPlayer), limits: { chatMax: LIMITS.chatMax, worldRadius: LIMITS.worldRadius }, octagon: OCTAGON });
+    for (const m of club.snapshot(p.zone)) conn.send(m);
     broadcast(p.zone, { t: 'join', p: publicPlayer(p) }, p.pid);
     log('join', { pid: p.pid, zone: p.zone });
   }
@@ -228,7 +234,7 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
         const body = verifyTicket(m.ticket, secret);
         if (!body || body.uid !== p.uid || usedNonces.has(body.nonce)) return p.conn.send({ t: 'error', code: 'bad_ticket' });
         usedNonces.set(body.nonce, body.exp);
-        p.look = body.look || {}; p.name = clean(body.name, 20) || p.name; p.emotes = new Set(body.emotes || []);
+        p.look = body.look || {}; p.name = clean(body.name, 20) || p.name; p.emotes = new Set(body.emotes || []); p.fight = body.fight || p.fight;
         return broadcast(p.zone, { t: 'look', id: p.pid, name: p.name, look: p.look });
       }
       case 'report': {
@@ -243,6 +249,11 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
         return;
       }
       case 'ping': return p.conn.send({ t: 'pong', at: m.at });
+      case 'fight_challenge': return club.challenge(p, typeof m.to === 'string' ? m.to : '', !!m.ranked);
+      case 'fight_accept': return club.accept(p, String(m.from || ''));
+      case 'fight_decline': return club.decline(p, String(m.from || ''));
+      case 'fight_act': return typeof m.move === 'string' && club.act(p, m.move);
+      case 'fight_forfeit': return club.forfeit(p);
       default: return;
     }
   }
@@ -259,6 +270,16 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
     if (dist > LIMITS.maxSpeed * dt + 0.5 || r > LIMITS.worldRadius) {
       p.conn.send({ t: 'correct', x: round(p.x), z: round(p.z) });
       return;
+    }
+    if (p.zone === OCTAGON.zone) {
+      if (p.fightId) {                                   // fighters stay inside the cage
+        const c = club.move(p, x, z);
+        if (c) { p.x = c.x; p.z = c.z; p.lastMoveAt = now; p.dirty = true; p.conn.send({ t: 'correct', x: round(c.x), z: round(c.z) }); return; }
+      } else if (Math.hypot(x - OCTAGON.x, z - OCTAGON.z) < OCTAGON.r + 0.6) {   // spectators stay outside
+        const d = Math.hypot(x - OCTAGON.x, z - OCTAGON.z) || 1, k = (OCTAGON.r + 0.7) / d;
+        p.x = OCTAGON.x + (x - OCTAGON.x) * k; p.z = OCTAGON.z + (z - OCTAGON.z) * k; p.lastMoveAt = now; p.dirty = true;
+        p.conn.send({ t: 'correct', x: round(p.x), z: round(p.z) }); return;
+      }
     }
     p.x = x; p.z = z; p.lastMoveAt = now;
     if (ry !== null) p.ry = ry;
@@ -292,6 +313,7 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
     clearTimeout(conn.helloTimer);
     const p = conn.player;
     if (!p || players.get(p.pid) !== p) return;
+    club.leave(p);
     players.delete(p.pid);
     if (byUid.get(p.uid) === p.pid) byUid.delete(p.uid);
     broadcast(p.zone, { t: 'leave', id: p.pid });
@@ -309,11 +331,15 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
       byZone.get(p.zone).push([p.pid, round(p.x), round(p.z), round(p.ry), p.anim]);
     }
     for (const [zone, ps] of byZone) broadcast(zone, { t: 'state', ps });
+    for (const zone of new Set([...players.values()].map((q) => q.zone))) for (const m of club.snapshot(zone)) broadcast(zone, m);
     for (const [k, at] of pendingHighfives) if (now - at > LIMITS.highfiveWindowMs) pendingHighfives.delete(k);
   }, LIMITS.tickMs);
   tick.unref();
+  const fightTick = setInterval(() => club.tick(), 50);   // hit timing and stamina at 20 Hz
+  fightTick.unref();
 
-  server.on('close', () => clearInterval(tick));
+  server.on('close', () => { clearInterval(tick); clearInterval(fightTick); });
+  server.club = club;
   server.players = players;
   return server;
 }
@@ -330,6 +356,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     zones,
     allowedOrigins: (process.env.DOGEWORLD_ALLOWED_ORIGINS || 'https://dogecoin.store').split(',').map((s) => s.trim()).filter(Boolean),
     allowNoOrigin: process.env.DOGEWORLD_ALLOW_NO_ORIGIN === '1',
+    storeUrl: process.env.DOGEWORLD_STORE_URL || 'http://127.0.0.1:5080',
   });
   const port = Number(process.env.DOGEWORLD_PORT || 5081);
   server.listen(port, process.env.DOGEWORLD_HOST || '127.0.0.1', () => defaultLog('listening', { port }));
