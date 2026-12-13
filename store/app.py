@@ -78,11 +78,33 @@ def create_app(env=None, overrides=None):
         resp.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self'"
         return resp
 
+    # Versioned static: /static/v/<hash>/dogeworld/main.js. The hash changes whenever a DogeWorld file
+    # changes, so phones that cached the old scripts (static is cached for days) load the new ones, and
+    # the modules' relative imports (./avatar.js ...) pick up the same version automatically.
+    # nginx serves this path straight from disk too (deploy/gce/nginx_add_dogeworld.py).
+    app.config["ASSET_VERSION"] = _asset_version(os.path.join(app.static_folder, "dogeworld"))
+    app.jinja_env.globals["asset"] = lambda f: f"/static/v/{app.config['ASSET_VERSION']}/{f}"
+
+    @app.get("/static/v/<ver>/<path:filename>")
+    def static_versioned(ver, filename):
+        return send_from_directory(app.static_folder, filename, max_age=86400 * 365)
+
     @app.get("/healthz")
     def healthz():
         return {"ok": True, "service": "dogecoin.store", "env": app.config["ENV"], "time": now()}
 
     return app
+
+
+def _asset_version(folder):
+    import hashlib
+    h = hashlib.sha1()
+    for root, _dirs, files in sorted(os.walk(folder)):
+        for name in sorted(files):
+            if name.endswith((".js", ".css", ".json")):
+                with open(os.path.join(root, name), "rb") as f:
+                    h.update(name.encode()); h.update(f.read())
+    return h.hexdigest()[:10]
 
 
 def _register_filters(app):

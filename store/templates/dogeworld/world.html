@@ -8,7 +8,7 @@
   <meta name="robots" content="noindex">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <link rel="icon" href="{{ url_for('static', filename='img/mark.svg') }}" type="image/svg+xml">
-  <link rel="stylesheet" href="{{ url_for('static', filename='dogeworld/world.css') }}">
+  <link rel="stylesheet" href="{{ asset('dogeworld/world.css') }}">
 </head>
 <body class="dw">
   <canvas id="scene" aria-label="DogeWorld 3D view"></canvas>
@@ -107,6 +107,6 @@
   </div>
 
   <noscript><p class="dw-noscript">DogeWorld needs JavaScript and WebGL.</p></noscript>
-  <script type="module" src="{{ url_for('static', filename='dogeworld/main.js') }}"></script>
+  <script type="module" src="{{ asset('dogeworld/main.js') }}"></script>
 </body>
 </html>

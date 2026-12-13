@@ -22,9 +22,20 @@ INTERNAL = """location ^~ /dogeworld/internal/ { return 404; }   # live server -
     """
 
 
+VERSIONED = """location ~ ^/static/v/[0-9a-f]+/(.+)$ {   # versioned DogeWorld assets: the hash changes on every release
+        alias {root}$1;
+        expires 365d;
+        add_header Cache-Control "public, immutable";
+    }
+    """
+
+
 def add(text):
     changed = False
-    for marker, block in (("/dogeworld/ws", BLOCK), ("/dogeworld/internal/", INTERNAL)):
+    m = re.search(r"location /static/ \{\s*alias ([^;]+);", text)
+    root = (m.group(1).strip() if m else "/opt/dogecoin-store/store/static/").rstrip("/") + "/"
+    versioned = VERSIONED.replace("{root}", root)
+    for marker, block in (("/dogeworld/ws", BLOCK), ("/dogeworld/internal/", INTERNAL), ("/static/v/", versioned)):
         if marker in text:
             continue
         text, n = re.subn(r"(?m)^(\s*)location / \{(?=[^}]*proxy_pass http://127\.0\.0\.1:5080)",
