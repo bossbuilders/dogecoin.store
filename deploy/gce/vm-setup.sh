@@ -91,7 +91,7 @@ unset VAL
 ORIGINS="https://$HOST"; [ "$ENVN" = "production" ] && ORIGINS="https://$HOST,https://www.$HOST"
 grep -q '^DOGEWORLD_ALLOWED_ORIGINS=' "$ETC/store.env" || echo "DOGEWORLD_ALLOWED_ORIGINS=$ORIGINS" >> "$ETC/store.env"
 sed -i "s|^DOGEWORLD_ALLOWED_ORIGINS=.*|DOGEWORLD_ALLOWED_ORIGINS=$ORIGINS|" "$ETC/store.env"
-if [ -f scripts/vendor_three.sh ] && [ ! -f store/static/dogeworld/vendor/three.module.min.js ]; then
+if [ -f scripts/vendor_three.sh ] && { [ ! -f store/static/dogeworld/vendor/three.module.min.js ] || [ ! -f store/static/dogeworld/vendor/GLTFLoader.js ]; }; then
   sudo -u dogestore bash scripts/vendor_three.sh || echo "three.js download failed; /dogeworld shows 'being set up' until the next run"
 fi
 

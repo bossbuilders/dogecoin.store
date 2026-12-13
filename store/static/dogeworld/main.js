@@ -5,6 +5,7 @@ import { Avatar } from './avatar.js';
 import { ZONES, setupSky } from './world.js';
 import { Live, Interp, api } from './net.js';
 import { DogeAINPC } from './npc.js';
+import { loadModels } from './models.js';
 
 const $ = (s) => document.querySelector(s);
 const prefs = loadPrefs();
@@ -25,7 +26,7 @@ try {
 renderer.setPixelRatio(Math.min(devicePixelRatio, prefs.low ? 1 : 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 400);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
 setupSky(scene, renderer, { low: prefs.low });
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
@@ -58,16 +59,16 @@ function moveStick(e) {
 }
 
 // camera orbit: drag on the canvas; tap selects a player
-const cam = { yaw: 0, pitch: 0.42, dist: 9 };
+const cam = { yaw: 0, pitch: 0.2, dist: 6.5 };   // low and close, over the shoulder: faces, not the tops of heads
 let drag = null;
 canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, moved: 0, id: e.pointerId }; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
-  cam.yaw -= dx * 0.006; cam.pitch = Math.min(1.2, Math.max(0.12, cam.pitch + dy * 0.004));
+  cam.yaw -= dx * 0.006; cam.pitch = Math.min(1.1, Math.max(0.02, cam.pitch + dy * 0.004));
 });
 canvas.addEventListener('pointerup', (e) => { if (drag && drag.moved < 8) pick(e.clientX, e.clientY); drag = null; });
-canvas.addEventListener('wheel', (e) => { cam.dist = Math.min(18, Math.max(4, cam.dist + e.deltaY * 0.01)); }, { passive: true });
+canvas.addEventListener('wheel', (e) => { cam.dist = Math.min(18, Math.max(3, cam.dist + e.deltaY * 0.01)); }, { passive: true });
 
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 function pick(x, y) {
@@ -86,6 +87,7 @@ boot().catch((e) => { console.error(e); toast(e.status === 401 ? 'Sign in with y
 
 async function boot() {
   me = await api('/dogeworld/api/me');
+  await loadModels();          // real 3D characters if the server has any; otherwise the sculpted Shibas
   enterZone('genesis-plaza');
   local = new Avatar({ name: me.player.display_name, look: me.player.look, isLocal: true });
   local.root.position.copy(zone.spawn);
@@ -221,9 +223,9 @@ function stepLocal(dt) {
 
 function stepCamera(dt) {
   const p = local.root.position;
-  const want = new THREE.Vector3(p.x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * cam.dist, 1.6 + Math.sin(cam.pitch) * cam.dist, p.z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * cam.dist);
+  const want = new THREE.Vector3(p.x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * cam.dist, 2.0 + Math.sin(cam.pitch) * cam.dist, p.z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * cam.dist);
   camera.position.lerp(want, prefs.reducedMotion ? 1 : Math.min(1, dt * 8));
-  camera.lookAt(p.x, 1.6, p.z);
+  camera.lookAt(p.x + Math.cos(cam.yaw) * 0.45, 1.95, p.z - Math.sin(cam.yaw) * 0.45);
 }
 
 // ---------- loop ----------

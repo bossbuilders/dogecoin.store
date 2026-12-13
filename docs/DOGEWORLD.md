@@ -74,3 +74,19 @@ That is a BossOS change, so it needs your approval there. Players sign in once o
 * Only Genesis Plaza is designed. Business District and Marketplace are placeholder zones.
 * Friends lists, private messages, voice, player-owned shops and creator-made items (ÐLab) aren't built.
 * The live server keeps presence in memory on one process. Past a few hundred concurrent players, run one process per zone.
+
+## Real 3D characters (GLB)
+
+Characters are sculpted from shapes by default (`store/static/dogeworld/avatar.js`). To use real models:
+
+1. Make or commission a character as **GLB** (glTF binary): about 10–15k triangles, one 2048 px texture set,
+   facing +Z, standing on Y=0, about 2.6 m tall (or set `scale`). A Mixamo-style humanoid skeleton works best.
+2. Animations: idle, walk, run (required); wave, highfive, dance, sit, cheer (optional). Mixamo exports each
+   as its own file; list each in `clips` with a `url`.
+3. Put the files in `store/static/dogeworld/models/` and describe them in `models/manifest.json` (format at
+   the top of `models.js`). Character keys: `npc-exec` (DogeAI), `shiba-classic`, `shiba-gold`, `shiba-midnight`.
+4. Hats and accessories from the wardrobe attach to the `head` / `hand_L` / `hand_R` bones you name.
+   Tops (suit, hoodie) are part of the model, so each top needs its own model variant to change outfits.
+5. `scripts/vendor_three.sh` installs the glTF loader next to three.js (the server does this at boot).
+
+If a model is missing or fails to load, that character falls back to the sculpted Shiba.

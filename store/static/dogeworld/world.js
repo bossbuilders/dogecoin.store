@@ -54,6 +54,7 @@ function storefront(group, { x, z, ry, w = 12, h = 9, title, sub, href, label })
 function lamp(group, x, z) {
   cyl(group, 0.08, 0.12, 4.2, M.black, x, 2.1, z, 10);
   const bulb = cyl(group, 0.28, 0.28, 0.5, M.goldGlow, x, 4.4, z, 12);
+  glow(group, x, 4.4, z, 2.6);
   return bulb;
 }
 
@@ -89,6 +90,7 @@ export function buildGenesisPlaza(scene, { low = false } = {}) {
     line.rotation.x = -Math.PI / 2; line.position.y = 0.02; g.add(line);
   }
   const mon = monument(g);
+  glow(mon.D, 0, 0, 0.4, 7, 0xffc85a, 0.35);
   const lamps = [];
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2;
@@ -136,27 +138,68 @@ export const ZONES = {
 };
 
 export function setupSky(scene, renderer, { low = false } = {}) {
-  scene.background = new THREE.Color(INK);
-  scene.fog = new THREE.Fog(INK, 45, 120);
-  scene.add(new THREE.HemisphereLight(0x8a7a5a, 0x0a0a0a, 0.9));
-  const key = new THREE.DirectionalLight(0xfff1d0, 1.6);
-  key.position.set(25, 40, 18);
+  // Golden-hour look: filmic tone mapping, a warm dusk sky dome, soft reflections for gold and leather.
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.15;
+  scene.fog = new THREE.Fog(0x1a120a, 50, 150);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(180, 32, 16), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color(0x07080c) }, mid: { value: new THREE.Color(0x3a2610) }, low: { value: new THREE.Color(0xd99a3a) } },
+    vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 mid; uniform vec3 low; varying vec3 vP; void main(){ float h = vP.y; vec3 c = h > 0.08 ? mix(mid, top, smoothstep(0.08, 0.6, h)) : mix(low, mid, smoothstep(-0.05, 0.08, h)); gl_FragColor = vec4(c, 1.0); }',
+  }));
+  scene.add(sky);
+  scene.background = new THREE.Color(0x07080c);
+  // Environment map for reflections, rendered once from a small warm "studio": no files to download.
+  try {
+    const pm = new THREE.PMREMGenerator(renderer);
+    const env = new THREE.Scene();
+    env.add(new THREE.Mesh(new THREE.SphereGeometry(10, 16, 8), new THREE.MeshBasicMaterial({ color: 0x2a1c10, side: THREE.BackSide })));
+    for (const [x, y, z, c, s] of [[0, 8, 0, 0xfff1d6, 4], [-7, 3, 4, 0xffb54a, 2.5], [7, 2, -4, 0xffd27a, 2], [0, -2, 8, 0x6a4a20, 3]]) {
+      const panel = new THREE.Mesh(new THREE.PlaneGeometry(s, s), new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide }));
+      panel.position.set(x, y, z); panel.lookAt(0, 0, 0); env.add(panel);
+    }
+    scene.environment = pm.fromScene(env, 0.04).texture;
+    scene.environmentIntensity = 0.7;
+    pm.dispose();
+  } catch { /* older GPUs: plain lighting still works */ }
+  scene.add(new THREE.HemisphereLight(0xffe2b0, 0x1a1208, 0.9));
+  const key = new THREE.DirectionalLight(0xffd9a0, 2.2);          // low golden sun
+  key.position.set(-30, 22, 25);
   key.castShadow = !low;
   if (!low) {
-    key.shadow.mapSize.set(1024, 1024);
-    Object.assign(key.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 120 });
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.bias = -0.0005; key.shadow.normalBias = 0.02;
+    Object.assign(key.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 140 });
   }
   scene.add(key);
-  const fill = new THREE.PointLight(GOLD, 40, 30, 2); fill.position.set(0, 6, 0); scene.add(fill);
+  const rim = new THREE.DirectionalLight(0x9fb4ff, 0.6); rim.position.set(20, 15, -30); scene.add(rim);   // cool rim light
+  const fill = new THREE.PointLight(GOLD, 60, 34, 2); fill.position.set(0, 7, 0); scene.add(fill);
   if (!low) {
     const stars = new THREE.BufferGeometry();
-    const n = 600, pos = new Float32Array(n * 3);
+    const n = 500, pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, e = Math.random() * 0.45 + 0.08, r = 110;
+      const a = Math.random() * Math.PI * 2, e = Math.random() * 0.4 + 0.25, r = 170;
       pos[i * 3] = Math.cos(a) * Math.cos(e) * r; pos[i * 3 + 1] = Math.sin(e) * r; pos[i * 3 + 2] = Math.sin(a) * Math.cos(e) * r;
     }
     stars.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    scene.add(new THREE.Points(stars, new THREE.PointsMaterial({ color: 0xece7dc, size: 0.5, fog: false })));
+    scene.add(new THREE.Points(stars, new THREE.PointsMaterial({ color: 0xece7dc, size: 0.6, fog: false })));
   }
   renderer.shadowMap.enabled = !low;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+}
+
+// Soft glow halos (a cheap stand-in for bloom) for lamps and gold.
+let glowTex = null;
+export function glow(parent, x, y, z, size = 2.2, color = 0xffc85a, opacity = 0.55) {
+  if (!glowTex) {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d'), grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(255,255,255,1)'); grad.addColorStop(0.35, 'rgba(255,255,255,0.35)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad; g.fillRect(0, 0, 64, 64);
+    glowTex = new THREE.CanvasTexture(c);
+  }
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false }));
+  s.position.set(x, y, z); s.scale.set(size, size, 1); parent.add(s);
+  return s;
 }
