@@ -1,0 +1,270 @@
+// Dogecoin.Store Wallet core: keys, addresses, message signing and transactions for Dogecoin mainnet.
+// Non-custodial: everything here runs in the browser on wallet.dogecoin.store. Private keys never leave this code.
+// Built from BossOS's DogeKey (same key file format, so OG Wallet keys import with their passphrase).
+import * as secp from './vendor/noble-secp256k1.esm.js';
+import { ripemd160 } from './vendor/ripemd160.js';
+
+const subtle = globalThis.crypto.subtle;
+// noble signs with RFC 6979 nonces; give it Web Crypto HMAC so it works the same everywhere
+secp.utils.hmacSha256 = async (key, ...msgs) => {
+  const k = await subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await subtle.sign('HMAC', k, concat(...msgs)));
+};
+
+export const NET = { p2pkh: 0x1e, p2sh: 0x16, wif: 0x9e };
+export const KOINU = 100_000_000n;
+export const FEE_PER_KB = 1_000_000n;          // 0.01 DOGE per kB: Dogecoin Core's recommended relay fee
+export const DUST = 1_000_000n;                // 0.01 DOGE: smallest payment we make; smaller change goes to the fee
+export const BLOB_TYPE = 'dogekey.pbkdf2.aesgcm.v1';
+export const KDF_ITER = 250000;
+
+// ---------- bytes ----------
+export const hex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
+export const unhex = (h) => {
+  if (typeof h !== 'string' || h.length % 2 || /[^0-9a-f]/i.test(h)) throw new Error('bad hex');
+  return new Uint8Array(h.match(/../g)?.map((x) => parseInt(x, 16)) || []);
+};
+export function concat(...parts) {
+  const n = parts.reduce((a, p) => a + p.length, 0), out = new Uint8Array(n);
+  let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+export const sha256 = async (b) => new Uint8Array(await subtle.digest('SHA-256', b));
+export const sha256d = async (b) => sha256(await sha256(b));
+export const hash160 = async (b) => ripemd160(await sha256(b));
+const eq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+// ---------- base58check ----------
+const ALPHA = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+export function b58encode(buf) {
+  let x = 0n; for (const b of buf) x = (x << 8n) | BigInt(b);
+  let out = ''; while (x > 0n) { out = ALPHA[Number(x % 58n)] + out; x /= 58n; }
+  for (const b of buf) { if (b === 0) out = '1' + out; else break; }
+  return out;
+}
+export function b58decode(s) {
+  let x = 0n;
+  for (const ch of s) { const v = ALPHA.indexOf(ch); if (v < 0) throw new Error('bad base58'); x = x * 58n + BigInt(v); }
+  const bytes = []; while (x > 0n) { bytes.unshift(Number(x & 255n)); x >>= 8n; }
+  let lead = 0; for (const ch of s) { if (ch === '1') lead++; else break; }
+  return new Uint8Array([...Array(lead).fill(0), ...bytes]);
+}
+export async function b58check(payload) { return b58encode(concat(payload, (await sha256d(payload)).slice(0, 4))); }
+export async function b58checkDecode(s) {
+  const full = b58decode(String(s).trim());
+  if (full.length < 5) throw new Error('too short');
+  const payload = full.slice(0, -4);
+  if (!eq((await sha256d(payload)).slice(0, 4), full.slice(-4))) throw new Error('bad checksum');
+  return payload;
+}
+
+// ---------- keys & addresses ----------
+export async function addressFromPub(pub) { return b58check(concat([NET.p2pkh], await hash160(pub))); }
+
+export async function decodeAddress(addr) {
+  const p = await b58checkDecode(addr);
+  if (p.length !== 21) throw new Error('not a Dogecoin address');
+  if (p[0] === NET.p2pkh) return { type: 'p2pkh', h160: p.slice(1) };
+  if (p[0] === NET.p2sh) return { type: 'p2sh', h160: p.slice(1) };
+  throw new Error('not a Dogecoin mainnet address');
+}
+export async function isAddress(addr) { try { await decodeAddress(addr); return true; } catch { return false; } }
+
+export async function wifEncode(priv, compressed = true) {
+  return b58check(concat([NET.wif], priv, compressed ? [1] : []));
+}
+export async function wifDecode(wif) {
+  const p = await b58checkDecode(wif);
+  if (p[0] !== NET.wif) throw new Error('Not a Dogecoin private key (WIF)');
+  if (p.length === 34 && p[33] === 1) return { priv: p.slice(1, 33), compressed: true };
+  if (p.length === 33) return { priv: p.slice(1, 33), compressed: false };
+  throw new Error('Invalid private key length');
+}
+
+export async function keyFromWIF(wif) {
+  const { priv, compressed } = await wifDecode(wif);
+  if (!secp.utils.isValidPrivateKey(priv)) throw new Error('Invalid private key');
+  const pub = secp.getPublicKey(priv, compressed);
+  return { priv, pub, compressed, address: await addressFromPub(pub), wif: String(wif).trim() };
+}
+
+export async function generateKey() {
+  let priv;
+  do { priv = globalThis.crypto.getRandomValues(new Uint8Array(32)); } while (!secp.utils.isValidPrivateKey(priv));
+  return keyFromWIF(await wifEncode(priv, true));
+}
+
+// Same file format as OG Wallet (DogeKey): PBKDF2-SHA256 (250k) + AES-256-GCM over the WIF text.
+async function aesKey(pass, salt, iter, use) {
+  const km = await subtle.importKey('raw', new TextEncoder().encode(pass), { name: 'PBKDF2' }, false, ['deriveKey']);
+  return subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, km, { name: 'AES-GCM', length: 256 }, false, [use]);
+}
+export async function encryptKey(key, pass) {
+  if (typeof pass !== 'string' || pass.length < 10) throw new Error('Use a passphrase of at least 10 characters.');
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16)), iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(pass, salt, KDF_ITER, 'encrypt'), new TextEncoder().encode(key.wif)));
+  return { type: BLOB_TYPE, kdf: 'PBKDF2-SHA256', iter: KDF_ITER, salt: hex(salt), iv: hex(iv), ct: hex(ct), address: key.address };
+}
+export async function decryptKey(blob, pass) {
+  if (!blob || blob.type !== BLOB_TYPE) throw new Error('This is not a DogeKey / OG Wallet key file.');
+  const iter = Number(blob.iter || KDF_ITER);
+  if (!(iter >= 100000 && iter <= 5000000)) throw new Error('Unsupported key file.');
+  let wif;
+  try {
+    const pt = await subtle.decrypt({ name: 'AES-GCM', iv: unhex(blob.iv) }, await aesKey(pass, unhex(blob.salt), iter, 'decrypt'), unhex(blob.ct));
+    wif = new TextDecoder().decode(pt).trim();
+  } catch { throw new Error('Wrong passphrase.'); }
+  const key = await keyFromWIF(wif);
+  if (blob.address && key.address !== String(blob.address).trim()) throw new Error('Key file is damaged: the address does not match the key.');
+  return key;
+}
+
+// ---------- signed messages (same as Dogecoin Core / OG Wallet / BossOS) ----------
+function varint(n) {
+  n = Number(n);
+  if (n < 0xfd) return new Uint8Array([n]);
+  if (n <= 0xffff) return new Uint8Array([0xfd, n & 255, n >> 8]);
+  const b = new Uint8Array(5); b[0] = 0xfe; new DataView(b.buffer).setUint32(1, n, true); return b;
+}
+export async function messageHash(message) {
+  const p = new TextEncoder().encode('Dogecoin Signed Message:\n'), m = new TextEncoder().encode(message);
+  return sha256d(concat(varint(p.length), p, varint(m.length), m));
+}
+export async function signMessage(key, message) {
+  const [sig, recid] = await secp.sign(await messageHash(message), key.priv, { recovered: true, der: false, canonical: true });
+  const out = concat([27 + recid + (key.compressed ? 4 : 0)], sig);
+  return btoa(String.fromCharCode(...out));
+}
+export async function verifyMessage(address, message, b64) {
+  const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  if (raw.length !== 65 || raw[0] < 27 || raw[0] > 34) return false;
+  const compressed = raw[0] >= 31, recid = (raw[0] - 27) & 3;
+  const h = await messageHash(message);
+  const pub = secp.recoverPublicKey(h, raw.slice(1), recid, compressed);
+  return !!pub && (await addressFromPub(pub)) === address;
+}
+
+// ---------- scripts ----------
+export const p2pkhScript = (h160) => concat([0x76, 0xa9, 0x14], h160, [0x88, 0xac]);
+export const p2shScript = (h160) => concat([0xa9, 0x14], h160, [0x87]);
+export async function scriptFor(address) {
+  const a = await decodeAddress(address);
+  return a.type === 'p2pkh' ? p2pkhScript(a.h160) : p2shScript(a.h160);
+}
+export function opReturnScript(data) {
+  if (data.length > 80) throw new Error('OP_RETURN data is limited to 80 bytes');
+  return concat([0x6a], data.length < 0x4c ? [data.length] : [0x4c, data.length], data);
+}
+function push(data) { return data.length < 0x4c ? concat([data.length], data) : concat([0x4c, data.length], data); }
+
+// ---------- transactions (legacy, P2PKH inputs) ----------
+const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n >>> 0, true); return b; };
+const u64 = (n) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt.asUintN(64, BigInt(n)), true); return b; };
+const txidBytes = (txid) => { if (!/^[0-9a-f]{64}$/i.test(txid)) throw new Error('bad txid'); return unhex(txid).reverse(); };
+
+export function serialize(tx) {
+  const parts = [u32(tx.version ?? 1), varint(tx.vin.length)];
+  for (const i of tx.vin) parts.push(txidBytes(i.txid), u32(i.vout), varint(i.script.length), i.script, u32(i.sequence ?? 0xffffffff));
+  parts.push(varint(tx.vout.length));
+  for (const o of tx.vout) parts.push(u64(o.value), varint(o.script.length), o.script);
+  parts.push(u32(tx.locktime ?? 0));
+  return concat(...parts);
+}
+export async function txid(raw) { return hex((await sha256d(raw)).reverse()); }
+
+export const SIGHASH = { ALL: 0x01, SINGLE_ANYONECANPAY: 0x83 };
+
+// Legacy signature hash (pre-segwit, which is what Dogecoin uses).
+export async function sighash(tx, i, prevScript, type = SIGHASH.ALL) {
+  const anyone = (type & 0x80) !== 0, base = type & 0x1f;
+  let vin = tx.vin.map((x, k) => ({ ...x, script: k === i ? prevScript : new Uint8Array(0) }));
+  let vout = tx.vout;
+  if (base === 0x03) {                                  // SINGLE: only the output at the same index is signed
+    if (i >= tx.vout.length) throw new Error('SIGHASH_SINGLE needs an output at the same index');
+    vout = tx.vout.slice(0, i + 1).map((o, k) => (k === i ? o : { value: -1n, script: new Uint8Array(0) }));
+    vin = vin.map((x, k) => (k === i ? x : { ...x, sequence: 0 }));
+  } else if (base !== 0x01) throw new Error('unsupported sighash');
+  if (anyone) vin = [vin[i]];
+  return sha256d(concat(serialize({ ...tx, vin, vout }), u32(type)));
+}
+
+export async function signInput(tx, i, key, type = SIGHASH.ALL) {
+  const prev = p2pkhScript(await hash160(key.pub));
+  const h = await sighash(tx, i, prev, type);
+  const der = await secp.sign(h, key.priv, { canonical: true, der: true });
+  if (!secp.verify(der, h, key.pub, { strict: true })) throw new Error('signature check failed');
+  tx.vin[i].script = concat(push(concat(der, [type])), push(key.pub));
+  return tx;
+}
+
+export const estimateSize = (nIn, outs) => 10 + nIn * 148 + outs.reduce((a, s) => a + 9 + s.length, 0);
+export const feeFor = (bytes, perKb = FEE_PER_KB) => (BigInt(bytes) * perKb + 999n) / 1000n;
+
+// Coins that might carry a Doginal are never spent. A coin is only spendable when the indexer said it carries
+// nothing, or (indexer unavailable) when it is large enough that it can't be an inscription coin.
+export const SAFE_UNKNOWN_MIN = KOINU;         // 1 DOGE
+export function spendable(u) {
+  if (u.inscriptions === false) return true;
+  if (u.inscriptions == null) return BigInt(u.koinu) >= SAFE_UNKNOWN_MIN;
+  return false;
+}
+
+// Build and sign a payment from one key. utxos: [{txid, vout, koinu, inscriptions}]. to: [{address, koinu}].
+export async function buildPayment({ key, utxos, to = [], opReturn = null, changeAddress = null, feePerKb = FEE_PER_KB }) {
+  if (!to.length && !opReturn) throw new Error('Nothing to send');
+  const outs = [];
+  for (const t of to) {
+    const v = BigInt(t.koinu);
+    if (v < DUST) throw new Error('Amounts under 0.01 DOGE can’t be sent');
+    outs.push({ value: v, script: await scriptFor(t.address), address: t.address });
+  }
+  if (opReturn) outs.push({ value: 0n, script: opReturnScript(typeof opReturn === 'string' ? new TextEncoder().encode(opReturn) : opReturn) });
+  const need = outs.reduce((a, o) => a + o.value, 0n);
+  const coins = utxos.filter(spendable).map((u) => ({ ...u, v: BigInt(u.koinu) })).sort((a, b) => (b.v > a.v ? 1 : b.v < a.v ? -1 : 0));
+  const changeScript = await scriptFor(changeAddress || key.address);
+  const picked = []; let have = 0n, fee = 0n, change = 0n;
+  for (const c of coins) {
+    picked.push(c); have += c.v;
+    fee = feeFor(estimateSize(picked.length, [...outs.map((o) => o.script), changeScript]), feePerKb);
+    if (have >= need + fee) break;
+  }
+  if (have < need + fee) {
+    const locked = utxos.filter((u) => !spendable(u)).length;
+    throw new Error('Not enough spendable DOGE' + (locked ? ` (${locked} coin${locked > 1 ? 's are' : ' is'} protected because ${locked > 1 ? 'they' : 'it'} may hold a Doginal)` : ''));
+  }
+  change = have - need - fee;
+  const vout = outs.map(({ value, script }) => ({ value, script }));
+  if (change >= DUST) vout.push({ value: change, script: changeScript });
+  else { fee += change; change = 0n; }
+  const tx = { version: 1, locktime: 0, vin: picked.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0), sequence: 0xffffffff })), vout };
+  for (let i = 0; i < tx.vin.length; i++) await signInput(tx, i, key);
+  const raw = serialize(tx);
+  return { hex: hex(raw), txid: await txid(raw), fee, change, sent: need, inputs: picked.length, size: raw.length };
+}
+
+// Read a raw transaction (for showing what was signed, and for tests).
+export function parseTx(h) {
+  const b = unhex(h); let o = 0;
+  const dv = new DataView(b.buffer);
+  const rd = (n) => { const s = b.slice(o, o + n); o += n; if (s.length !== n) throw new Error('truncated'); return s; };
+  const r32 = () => { const v = dv.getUint32(o, true); o += 4; return v; };
+  const rv = () => { const f = b[o++]; if (f < 0xfd) return f; if (f === 0xfd) { const v = dv.getUint16(o, true); o += 2; return v; } if (f === 0xfe) return r32(); throw new Error('too big'); };
+  const version = r32(), vin = [], vout = [];
+  for (let n = rv(); n > 0; n--) vin.push({ txid: hex(rd(32).reverse()), vout: r32(), script: rd(rv()), sequence: r32() });
+  for (let n = rv(); n > 0; n--) { const value = dv.getBigUint64(o, true); o += 8; vout.push({ value, script: rd(rv()) }); }
+  const locktime = r32();
+  if (o !== b.length) throw new Error('trailing bytes');
+  return { version, vin, vout, locktime };
+}
+export async function addressOfScript(s) {
+  if (s.length === 25 && s[0] === 0x76 && s[1] === 0xa9 && s[2] === 0x14 && s[23] === 0x88 && s[24] === 0xac) return b58check(concat([NET.p2pkh], s.slice(3, 23)));
+  if (s.length === 23 && s[0] === 0xa9 && s[1] === 0x14 && s[22] === 0x87) return b58check(concat([NET.p2sh], s.slice(2, 22)));
+  return null;
+}
+
+export const toKoinu = (doge) => {
+  const m = String(doge).trim().match(/^(\d{1,11})(?:\.(\d{0,8}))?$/);
+  if (!m) throw new Error('Enter an amount like 12.5');
+  return BigInt(m[1]) * KOINU + BigInt((m[2] || '').padEnd(8, '0') || '0');
+};
+export const fromKoinu = (k) => { k = BigInt(k); const w = k / KOINU, f = (k % KOINU).toString().padStart(8, '0').replace(/0+$/, ''); return f ? `${w}.${f}` : `${w}`; };
