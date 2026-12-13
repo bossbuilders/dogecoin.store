@@ -88,6 +88,11 @@ for pair in "dogeai-openai-key:DOGEAI_OPENAI_API_KEY" "dogeai-api-key:DOGEAI_API
   if [ -n "$VAL" ]; then set_env "${pair#*:}" "$VAL"; echo "DogeAI: ${pair#*:} set from metadata"; fi
 done
 unset VAL
+# Dogecoin.Store Wallet on its own host (metadata wallet-host, e.g. wallet.dogecoin.store; DNS A record -> this VM).
+# Blank = the wallet runs at /wallet/ on the main host. Optional: doginals-indexer-url (ord-style indexer).
+WHOST="$(md attributes/wallet-host)"
+set_env STORE_WALLET_HOST "$WHOST"
+IDX="$(md attributes/doginals-indexer-url)"; [ -n "$IDX" ] && set_env DOGINALS_INDEXER_URL "$IDX"
 ORIGINS="https://$HOST"; [ "$ENVN" = "production" ] && ORIGINS="https://$HOST,https://www.$HOST"
 grep -q '^DOGEWORLD_ALLOWED_ORIGINS=' "$ETC/store.env" || echo "DOGEWORLD_ALLOWED_ORIGINS=$ORIGINS" >> "$ETC/store.env"
 sed -i "s|^DOGEWORLD_ALLOWED_ORIGINS=.*|DOGEWORLD_ALLOWED_ORIGINS=$ORIGINS|" "$ETC/store.env"
@@ -142,6 +147,30 @@ rm -f /etc/nginx/sites-enabled/default /etc/nginx/sites-enabled/dogecoin-store /
 ln -sf "$SITE" "/etc/nginx/sites-enabled/dogecoin-store-$HOST"
 # DogeWorld live server: WebSocket on the same host (works on sites certbot already edited).
 python3 "$APP/deploy/gce/nginx_add_dogeworld.py" "$SITE" || echo "could not add the DogeWorld location to nginx"
+if [ -n "$WHOST" ]; then
+  WSITE=/etc/nginx/sites-available/dogecoin-store-wallet-$WHOST
+  if [ ! -f "$WSITE" ]; then
+    cat > "$WSITE" <<NGX
+server {
+    listen 80;
+    server_name $WHOST;
+    client_max_body_size 1m;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+    location ~ ^/static/v/[0-9a-f]+/(.+)\$ { alias $APP/store/static/\$1; expires 365d; add_header Cache-Control "public, immutable"; }
+    location /static/ { alias $APP/store/static/; expires 7d; }
+    location / {
+        proxy_pass http://127.0.0.1:5080;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header X-Forwarded-Host \$host;
+        proxy_read_timeout 30s;
+    }
+}
+NGX
+  fi
+  ln -sf "$WSITE" "/etc/nginx/sites-enabled/dogecoin-store-wallet-$WHOST"
+fi
 nginx -t && systemctl reload nginx
 touch "$DATA/.installed"
 
@@ -182,6 +211,18 @@ if ! grep -q ssl_certificate "$SITE"; then
           [ \"\$(dig +short A \$extra @8.8.8.8 | tail -n1)\" = \"$IP\" ] && DOMS=\"\$DOMS -d \$extra\"
         done
         certbot --nginx -n --agree-tos --register-unsafely-without-email --redirect --expand --cert-name $HOST \$DOMS && exit 0
+      fi
+      sleep 60
+    done"
+fi
+# HTTPS for the wallet's host, once its DNS points here
+if [ -n "$WHOST" ] && ! grep -q ssl_certificate "/etc/nginx/sites-available/dogecoin-store-wallet-$WHOST"; then
+  IP="$(md network-interfaces/0/access-configs/0/external-ip)"
+  systemctl stop dstore-wallet-cert 2>/dev/null || true
+  systemd-run --unit=dstore-wallet-cert --collect bash -c "
+    for i in \$(seq 1 1440); do
+      if [ \"\$(dig +short A $WHOST @8.8.8.8 | tail -n1)\" = \"$IP\" ]; then
+        certbot --nginx -n --agree-tos --register-unsafely-without-email --redirect --cert-name $WHOST -d $WHOST && exit 0
       fi
       sleep 60
     done"

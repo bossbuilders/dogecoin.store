@@ -1,0 +1,136 @@
+"""Dogecoin.Store Wallet pages and its small chain API.
+
+Non-custodial: keys are created, encrypted and used only in the browser (store/static/wallet/). In production
+the wallet lives on its own host (STORE_WALLET_HOST, e.g. wallet.dogecoin.store) so no other page of the store
+can reach it. Shop pages talk to it through a popup (connect) that only answers the store's own origins.
+"""
+import hashlib
+import hmac
+
+from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for)
+
+from .. import settings, walletchain
+from .. import wallet as W
+from ..chain import ChainError
+from ..doge import is_p2pkh
+from ..security import audit, csrf_token, current_user, rate_limit
+
+bp = Blueprint("wallet", __name__, url_prefix="/wallet")
+
+WALLET_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
+              "connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
+
+
+def wallet_host():
+    return (current_app.config.get("WALLET_HOST") or "").strip().lower()
+
+
+def wallet_origin():
+    h = wallet_host()
+    return f"https://{h}" if h else request.host_url.rstrip("/")
+
+
+def store_origins():
+    """Origins whose pages may ask the wallet to sign or pay."""
+    raw = current_app.config.get("WALLET_ORIGINS") or ""
+    out = [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+    h = wallet_host()
+    if not out and h.startswith("wallet."):
+        base = h[len("wallet."):]
+        out = [f"https://{base}", f"https://www.{base}"]
+    if not h:
+        out.append(request.host_url.rstrip("/"))
+    return out
+
+
+def preview_code():
+    key = (current_app.config.get("SECRET_KEY") or "").encode()
+    return hmac.new(key, b"dogecoin-store-wallet-preview", hashlib.sha256).hexdigest()[:24]
+
+
+def _open():
+    if settings.get("wallet_enabled") or session.get("wallet_preview"):
+        return True
+    me = current_user()
+    return bool(me and me["role"] == "admin")
+
+
+@bp.before_request
+def _host():
+    h = wallet_host()
+    if h and request.host.split(":")[0].lower() != h:
+        if request.method == "GET" and not request.path.startswith("/wallet/api/"):
+            return redirect(f"https://{h}{request.full_path.rstrip('?')}", 302)
+        abort(404)
+    code = request.args.get("preview")
+    if code and hmac.compare_digest(code, preview_code()):
+        session["wallet_preview"] = True
+
+
+@bp.after_request
+def _headers(resp):
+    resp.headers["Content-Security-Policy"] = WALLET_CSP
+    resp.headers["Cache-Control"] = "no-store"
+    # The approval popup must keep its link to the shop page that opened it (to answer it), so only the main
+    # wallet page cuts ties with other windows.
+    if request.endpoint == "wallet.app_page":
+        resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
+def _ctx(**kw):
+    return dict(csrf=csrf_token(), is_open=_open(), limits=W.limits(), store_origins=store_origins(),
+                indexer=bool(current_app.config.get("DOGINALS_INDEXER_URL")), **kw)
+
+
+@bp.get("/")
+def app_page():
+    return render_template("wallet/app.html", **_ctx())
+
+
+@bp.get("/connect")
+def connect():
+    return render_template("wallet/connect.html", **_ctx())
+
+
+@bp.get("/api/coins")
+def api_coins():
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    address = (request.args.get("address") or "").strip()
+    if not is_p2pkh(address):
+        return jsonify(ok=False, error="Not a Dogecoin address."), 400
+    rate_limit("wallet_coins")
+    try:
+        coins = walletchain.utxos(address)
+    except ChainError as e:
+        return jsonify(ok=False, error="Couldn't reach the Dogecoin network. Try again in a minute.", detail=str(e)[:200]), 503
+    for c in coins[:120]:
+        c["inscriptions"] = walletchain.inscribed(c["txid"], c["vout"])
+    for c in coins[120:]:
+        c["inscriptions"] = None
+    return jsonify(ok=True, address=address, coins=coins, limits=W.limits(), sent_today=W.sent_today(address))
+
+
+@bp.post("/api/send")
+def api_send():
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_send")
+    body = request.get_json(silent=True) or {}
+    try:
+        info = W.check(str(body.get("hex") or ""), body.get("own"))
+    except W.WalletError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    try:
+        txid = walletchain.broadcast(body["hex"])
+    except ChainError as e:
+        msg = str(e)
+        nice = ("The network refused it: those coins may already be spent. Refresh and try again."
+                if any(w in msg.lower() for w in ("spent", "conflict", "missing")) else
+                "The Dogecoin network didn't accept it right now. Nothing was sent. Try again in a minute.")
+        return jsonify(ok=False, error=nice, detail=msg[:300]), 502
+    W.record(txid, body["own"][0], info["out_koinu"])
+    audit("wallet.send", "wallet", txid, out_koinu=info["out_koinu"])
+    return jsonify(ok=True, txid=txid, out_koinu=info["out_koinu"])

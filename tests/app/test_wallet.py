@@ -1,0 +1,138 @@
+"""Dogecoin.Store Wallet (non-custodial): pages, isolation, chain API, and the limits the server enforces."""
+from conftest import csrf
+from test_dogeworld import _login
+
+from store.doge import _b58decode
+from store.dogecrypto import b58check
+
+KOINU = 100_000_000
+
+
+def _addr(n):
+    return b58check(b"\x1e" + bytes([n]) * 20)
+
+
+ME, VAULT, SHOP = _addr(1), _addr(2), _addr(3)
+
+
+def _tx(outs):
+    """A well-formed legacy transaction paying outs = [(address | 'opreturn' | 'weird', koinu)]."""
+    b = (1).to_bytes(4, "little") + b"\x01" + bytes(32) + (0).to_bytes(4, "little") + b"\x00" + b"\xff\xff\xff\xff" + bytes([len(outs)])
+    for a, v in outs:
+        if a == "opreturn":
+            s = b"\x6a\x05hello"
+        elif a == "weird":
+            s = b"\x51"
+        else:
+            s = b"\x76\xa9\x14" + _b58decode(a)[1:21] + b"\x88\xac"
+        b += v.to_bytes(8, "little") + bytes([len(s)]) + s
+    return (b + (0).to_bytes(4, "little")).hex()
+
+
+def _open(app, on=True, **kw):
+    with app.app_context():
+        from store import settings
+        settings.set_value("wallet_enabled", "1" if on else "0")
+        for k, v in kw.items():
+            settings.set_value(k, str(v))
+
+
+def _send(client, hexstr, own=(ME, VAULT)):
+    return client.post("/wallet/api/send", json={"hex": hexstr, "own": list(own)}, headers={"X-CSRF-Token": csrf(client)})
+
+
+def test_closed_until_the_owner_opens_it(app, client):
+    r = client.get("/wallet/")
+    assert r.status_code == 200 and b'data-open="0"' in r.data
+    assert client.get(f"/wallet/api/coins?address={ME}").status_code == 403
+    assert b"dsw-origin" not in client.get("/").data                       # shop doesn't offer it yet
+    # the admin test link opens it on this device only
+    with app.test_request_context():
+        from store.views.wallet import preview_code
+        code = preview_code()
+    assert b'data-open="1"' in client.get(f"/wallet/?preview={code}").data
+    assert b'data-open="0"' in app.test_client().get("/wallet/").data
+    _open(app)
+    assert b'data-open="1"' in app.test_client().get("/wallet/").data
+    assert b"dsw-origin" in app.test_client().get("/").data
+
+
+def test_wallet_pages_are_locked_down(app, client):
+    r = client.get("/wallet/")
+    csp = r.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in csp and "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
+    assert r.headers["Cache-Control"] == "no-store"
+    assert b"<script>" not in r.data                                       # no inline scripts on the wallet's pages
+
+
+def test_own_host_in_production(app):
+    app.config["WALLET_HOST"] = "wallet.dogecoin.store"
+    c = app.test_client()
+    r = c.get("/wallet/", headers={"Host": "dogecoin.store"})               # main site sends you to the wallet's host
+    assert r.status_code == 302 and r.headers["Location"].startswith("https://wallet.dogecoin.store/wallet/")
+    r = c.get("/shop", headers={"Host": "wallet.dogecoin.store"})          # the wallet's host shows nothing else
+    assert r.status_code == 302 and r.headers["Location"].endswith("/wallet/")
+    assert c.get("/wallet/", headers={"Host": "wallet.dogecoin.store"}).status_code == 200
+    assert c.get(f"/wallet/api/coins?address={ME}", headers={"Host": "dogecoin.store"}).status_code == 404
+    with app.test_request_context("/", headers={"Host": "wallet.dogecoin.store"}):
+        from store.views.wallet import store_origins
+        assert store_origins() == ["https://dogecoin.store", "https://www.dogecoin.store"]
+
+
+def test_coins_report_doginals(app, client):
+    _open(app)
+    app.config["FAKE_UTXOS"] = {ME: [{"txid": "a" * 64, "vout": 0, "koinu": 100000, "confirmations": 3},
+                                     {"txid": "b" * 64, "vout": 1, "koinu": 50 * KOINU, "confirmations": 9}]}
+    app.config["FAKE_INSCRIBED"] = {f"{'a' * 64}:0": True, f"{'b' * 64}:1": False}
+    j = client.get(f"/wallet/api/coins?address={ME}").json
+    assert [c["inscriptions"] for c in j["coins"]] == [True, False]
+    assert j["limits"]["max_send_koinu"] == 1000 * KOINU
+    assert client.get("/wallet/api/coins?address=nope").status_code == 400
+    app.config["FAKE_CHAIN_DOWN"] = True
+    assert client.get(f"/wallet/api/coins?address={ME}").status_code == 503
+
+
+def test_send_passes_signed_transactions_and_enforces_limits(app, client):
+    _open(app, wallet_max_send_doge=100, wallet_daily_send_doge=150)
+    r = _send(client, _tx([(SHOP, 80 * KOINU), ("opreturn", 0), (ME, 900 * KOINU)]))   # change back doesn't count
+    assert r.status_code == 200 and r.json["out_koinu"] == 80 * KOINU
+    assert len(app.config["FAKE_BROADCASTS"]) == 1
+    r = _send(client, _tx([(SHOP, 101 * KOINU)]))
+    assert r.status_code == 400 and "100 DOGE" in r.json["error"]
+    r = _send(client, _tx([(SHOP, 80 * KOINU)]))                                      # 160 today > 150
+    assert r.status_code == 400 and "per day" in r.json["error"]
+    assert _send(client, _tx([(VAULT, 500 * KOINU)])).status_code == 200              # moving to your own vault is fine
+    assert "proof output" in _send(client, _tx([(SHOP, KOINU), ("opreturn", 5)])).json["error"]
+    assert "only pays to Dogecoin addresses" in _send(client, _tx([("weird", KOINU)])).json["error"]
+    assert _send(client, "zz").status_code == 400
+    assert _send(client, _tx([(SHOP, KOINU)]), own=[]).status_code == 400
+    assert client.post("/wallet/api/send", json={"hex": _tx([(SHOP, KOINU)]), "own": [ME]}).status_code == 400   # CSRF
+    app.config["FAKE_CHAIN_DOWN"] = True
+    r = _send(client, _tx([(SHOP, KOINU)]))
+    assert r.status_code == 502 and "Nothing was sent" in r.json["error"]
+    with app.app_context():
+        from store.db import query
+        assert query("SELECT COUNT(*) n FROM wallet_sends", one=True)["n"] == 2
+
+
+def test_shop_pages_offer_the_wallet(app, client):
+    _open(app)
+    assert b'data-dsw="address"' in client.get("/account/login").data
+    a = _login(client, 0x7A1)
+    with app.app_context():
+        from store.db import execute
+        execute("UPDATE users SET role='admin' WHERE wallet_address=?", (a,))
+    assert b"preview=" in client.get("/admin/settings").data
+
+
+def test_pay_page_offers_one_tap_payment(app, client):
+    from conftest import first_variant, post
+    _open(app)
+    with app.app_context():
+        from store.db import query
+        slug = query("SELECT slug FROM products WHERE status='active' AND game_entries IS NULL LIMIT 1", one=True)["slug"]
+    post(client, "/bag/add", {"variant_id": first_variant(app, slug), "quantity": 1})
+    r = post(client, "/checkout", {"place": "1", "email": "a@b.co", "name": "A", "line1": "1 St", "city": "X", "region": "QC",
+                                   "postal": "H0H0H0", "country": "CA"})
+    page = client.get(r.headers["Location"]).data.decode()
+    assert 'data-dsw="pay"' in page and 'data-koinu="' in page

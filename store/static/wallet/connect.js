@@ -1,0 +1,72 @@
+// Approval popup: a Dogecoin.Store page asks the wallet to sign a message or make a payment.
+// Answers go back with postMessage ONLY to the store's own origins (listed by the server).
+import * as W from './core.js';
+import * as V from './vault.js';
+
+const $ = (s) => document.querySelector(s);
+const main = $('#main');
+const origins = JSON.parse(main.dataset.origins || '[]');
+let req = null;
+try { req = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch { req = null; }
+history.replaceState(null, '', location.pathname);           // don't leave the request in history
+
+function msg(t, err = false) { const m = $('#msg'); m.textContent = t; m.classList.toggle('err', err); }
+function reply(data) {
+  if (window.opener && req && origins.includes(req.origin)) window.opener.postMessage({ dsw: 1, id: req.id, ...data }, req.origin);
+  setTimeout(() => window.close(), data.ok ? 1200 : 300);
+}
+function row(k, v) { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#c-sum').append(dt, dd); }
+const doge = (k) => `Ð ${Number(W.fromKoinu(k)).toLocaleString(undefined, { maximumFractionDigits: 8 })}`;
+
+async function init() {
+  if (!req || typeof req !== 'object' || !origins.includes(req.origin) || !req.id) { $('#c-title').textContent = 'Not a valid request'; return; }
+  $('#c-from').textContent = `Request from ${req.origin.replace(/^https?:\/\//, '')}`;
+  if (main.dataset.open !== '1') { $('#c-title').textContent = 'The wallet isn’t open yet'; return reply({ ok: false, error: 'closed' }); }
+  const saved = V.saved();
+  if (!saved) { $('#c-title').textContent = 'No wallet here yet'; $('#c-none').classList.remove('hidden'); return; }
+  if (req.kind === 'address') {
+    $('#c-title').textContent = 'Share your address';
+    row('Address', saved.spend.address);
+    row('What it does', 'Lets the shop see your public address. It can’t move funds.');
+  } else if (req.kind === 'sign') {
+    if (typeof req.message !== 'string' || req.message.length > 2000) { $('#c-title').textContent = 'Not a valid request'; return; }
+    if (req.address && ![saved.spend.address, saved.vault?.address].includes(req.address)) {
+      $('#c-title').textContent = 'Different address'; msg(`This wallet doesn’t hold ${req.address}.`, true); return reply({ ok: false, error: 'address' });
+    }
+    $('#c-title').textContent = 'Sign a message';
+    row('Address', req.address || saved.spend.address);
+    row('Message', req.message);
+    row('What it does', 'Proves this address is yours. It can’t move funds.');
+  } else if (req.kind === 'pay') {
+    if (!(await W.isAddress(String(req.to || ''))) || !/^\d{1,19}$/.test(String(req.koinu || ''))) { $('#c-title').textContent = 'Not a valid payment'; return; }
+    $('#c-title').textContent = 'Approve payment';
+    row('Pay', doge(BigInt(req.koinu)));
+    row('To', req.to);
+    if (req.memo) row('For', String(req.memo).slice(0, 120));
+    row('From', saved.spend.address);
+  } else { $('#c-title').textContent = 'Not a valid request'; return; }
+  $('#c-auth').classList.remove('hidden');
+  $('#c-pass').focus();
+}
+
+$('#c-no').addEventListener('click', () => reply({ ok: false, error: 'declined' }));
+$('#c-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#c-ok').click(); });
+$('#c-ok').addEventListener('click', async (e) => {
+  const btn = e.target; btn.disabled = true; msg('Working…');
+  try {
+    const keys = await V.unlock($('#c-pass').value);
+    $('#c-pass').value = '';
+    if (req.kind === 'address') return done({ ok: true, address: keys.spend.address }, 'Shared.');
+    if (req.kind === 'sign') {
+      const key = req.address && keys.vault?.address === req.address ? keys.vault : keys.spend;
+      return done({ ok: true, address: key.address, signature: await W.signMessage(key, req.message) }, 'Signed.');
+    }
+    const p = await V.pay(keys, { to: req.to, koinu: BigInt(req.koinu), opReturn: req.op_return || null });
+    row('Network fee', doge(p.built.fee));
+    const r = await V.send(p.built.hex, p.own);
+    return done({ ok: true, txid: r.txid }, 'Paid. You can close this window.');
+  } catch (err) { msg(err.message || String(err), true); btn.disabled = false; }
+});
+function done(data, text) { msg(text); $('#c-auth').classList.add('hidden'); reply(data); }
+
+init();

@@ -1,0 +1,65 @@
+// Saved wallet on this device (encrypted key files only), unlocking, and the wallet's small server API.
+import * as W from './core.js';
+
+const KEY = 'dsw.v1';
+export const csrf = () => document.querySelector('meta[name=csrf]')?.content || '';
+
+export function saved() {
+  try { const v = JSON.parse(localStorage.getItem(KEY) || 'null'); return v && v.spend?.type === W.BLOB_TYPE ? v : null; } catch { return null; }
+}
+export function save(v) { localStorage.setItem(KEY, JSON.stringify(v)); }
+export function forget() { localStorage.removeItem(KEY); }
+
+// Both keys share one passphrase. The vault is created alongside the spending key.
+export async function create(pass, spendKey = null) {
+  const spend = spendKey || await W.generateKey(), vault = await W.generateKey();
+  const v = { v: 1, created: Date.now(), spend: await W.encryptKey(spend, pass), vault: await W.encryptKey(vault, pass) };
+  save(v);
+  return { v, keys: { spend, vault } };
+}
+
+export async function unlock(pass) {
+  const v = saved(); if (!v) throw new Error('No wallet on this device.');
+  const spend = await W.decryptKey(v.spend, pass);
+  const vault = v.vault ? await W.decryptKey(v.vault, pass) : null;
+  return { spend, vault };
+}
+
+export function backupFile() {
+  const v = saved(); if (!v) return null;
+  const body = JSON.stringify({ wallet: 'Dogecoin.Store Wallet', note: 'Encrypted with your passphrase. Keep it safe; anyone with this file AND your passphrase controls your DOGE.', ...v }, null, 2);
+  return new Blob([body], { type: 'application/json' });
+}
+
+// Accepts our backup file, or a single OG Wallet / DogeKey key file.
+export function parseKeyFile(text) {
+  let j; try { j = JSON.parse(text); } catch { throw new Error('That file isn’t a key file.'); }
+  if (j && j.spend?.type === W.BLOB_TYPE) return { spend: j.spend, vault: j.vault?.type === W.BLOB_TYPE ? j.vault : null };
+  const blob = j?.blob?.type === W.BLOB_TYPE ? j.blob : j?.type === W.BLOB_TYPE ? j : null;
+  if (!blob) throw new Error('That isn’t an OG Wallet / DogeKey key file.');
+  return { spend: blob, vault: null };
+}
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'X-CSRF-Token': csrf(), ...(opts.headers || {}) } });
+  let j = {}; try { j = await r.json(); } catch { /* not json */ }
+  if (!r.ok || !j.ok) throw new Error(j.error || 'Something went wrong. Try again.');
+  return j;
+}
+export const coins = (address) => api(`/wallet/api/coins?address=${encodeURIComponent(address)}`);
+export const send = (hex, own) => api('/wallet/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hex, own }) });
+
+export function summarize(list) {
+  let total = 0n, free = 0n, prot = 0n, ins = 0;
+  for (const c of list) { const k = BigInt(c.koinu); total += k; if (W.spendable(c)) free += k; else prot += k; if (c.inscriptions === true) ins++; }
+  return { total, free, prot, ins };
+}
+
+// Build, sign and send a payment from the spending key, with the server's limits checked first.
+export async function pay(keys, { to, koinu, opReturn = null }) {
+  const c = await coins(keys.spend.address);
+  const own = [keys.spend.address, keys.vault?.address].filter(Boolean);
+  const built = await W.buildPayment({ key: keys.spend, utxos: c.coins, to: [{ address: to, koinu }], opReturn });
+  return { built, limits: c.limits, sentToday: c.sent_today, own };
+}
+export const explorer = (txid) => `https://blockchair.com/dogecoin/transaction/${txid}`;

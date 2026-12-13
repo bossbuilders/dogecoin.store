@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>{% include "wallet/_head.html" %}<title>Dogecoin.Store Wallet</title></head>
+<body class="dsw">
+<header class="dsw-top"><span class="d" aria-hidden="true">Ð</span> Dogecoin.Store <b>Wallet</b><span class="dsw-beta">Beta</span></header>
+<main class="dsw-main" id="main" data-open="{{ 1 if is_open else 0 }}" data-indexer="{{ 1 if indexer else 0 }}"
+      data-max="{{ limits.max_send_koinu }}" data-daily="{{ limits.daily_koinu }}">
+
+  <section id="v-closed" class="hidden">
+    <h1>Opening soon</h1>
+    <p class="muted">The Dogecoin.Store Wallet isn't open to everyone yet.</p>
+  </section>
+
+  <section id="v-setup" class="hidden">
+    <h1>Your Dogecoin wallet</h1>
+    <p class="muted">Non-custodial: your keys are created and kept on this device, locked with your passphrase. Dogecoin.Store never sees them and can't recover them.</p>
+    <div class="dsw-card">
+      <h2>Create a new wallet</h2>
+      <div class="field"><label for="c-pass">Passphrase (at least 10 characters)</label><input id="c-pass" type="password" autocomplete="new-password"></div>
+      <div class="field"><label for="c-pass2">Passphrase again</label><input id="c-pass2" type="password" autocomplete="new-password"></div>
+      <button class="btn block" id="c-go" type="button">Create wallet</button>
+    </div>
+    <div class="dsw-card">
+      <h2>Bring your OG Wallet</h2>
+      <p class="small muted">Use your OG Wallet / DogeKey key file and its passphrase. Same address, same coins.</p>
+      <div class="field"><label for="i-file">Key file (.json)</label><input id="i-file" type="file" accept=".json,application/json"></div>
+      <div class="field"><label for="i-text">…or paste the key file text</label><textarea id="i-text" rows="3" spellcheck="false"></textarea></div>
+      <div class="field"><label for="i-pass">Its passphrase</label><input id="i-pass" type="password" autocomplete="current-password"></div>
+      <button class="btn ghost block" id="i-go" type="button">Import key file</button>
+    </div>
+    <details class="dsw-card"><summary>Import a private key (WIF)</summary>
+      <div class="field"><label for="w-wif">Private key (starts with Q or 6)</label><input id="w-wif" type="password" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="w-pass">New passphrase for this device</label><input id="w-pass" type="password" autocomplete="new-password"></div>
+      <button class="btn ghost block" id="w-go" type="button">Import private key</button>
+    </details>
+  </section>
+
+  <section id="v-backup" class="hidden">
+    <h1>Back up your wallet</h1>
+    <p>Download your key file now and keep it somewhere safe (not only on this phone). You'll need it and your passphrase to get your DOGE back on another device. <b>Nobody can recover it for you.</b></p>
+    <button class="btn block" id="b-dl" type="button">Download key file</button>
+    <label class="check"><input type="checkbox" id="b-ok"> I saved my key file and I remember my passphrase</label>
+    <button class="btn ghost block" id="b-done" type="button" disabled>Continue</button>
+  </section>
+
+  <section id="v-unlock" class="hidden">
+    <h1>Unlock</h1>
+    <p class="muted small" id="u-addr"></p>
+    <div class="field"><label for="u-pass">Passphrase</label><input id="u-pass" type="password" autocomplete="current-password"></div>
+    <button class="btn block" id="u-go" type="button">Unlock</button>
+    <button class="linkbtn" id="u-forget" type="button">Remove this wallet from this device…</button>
+  </section>
+
+  <section id="v-home" class="hidden">
+    <div class="dsw-card dsw-bal">
+      <span class="muted small">Spending</span>
+      <b id="h-bal">…</b>
+      <span class="muted small" id="h-prot"></span>
+      <div class="dsw-addr"><code id="h-addr"></code><button class="btn sm ghost" type="button" data-copy="h-addr">Copy</button></div>
+      <div class="dsw-actions"><button class="btn" id="h-send" type="button">Send</button><button class="btn ghost" id="h-recv" type="button">Receive</button><button class="btn ghost" id="h-refresh" type="button" aria-label="Refresh">↻</button></div>
+    </div>
+    <div class="dsw-card">
+      <span class="muted small">Vault: for Doginals and NFTs. Never used to pay.</span>
+      <b id="v-bal">…</b>
+      <div class="dsw-addr"><code id="v-addr"></code><button class="btn sm ghost" type="button" data-copy="v-addr">Copy</button></div>
+      <p class="small muted" id="v-ins"></p>
+    </div>
+    <div class="dsw-recv hidden" id="h-qr-box"><img id="h-qr" alt="QR code for your spending address"><p class="small muted">Send DOGE to this address. Send Doginals to your vault address.</p></div>
+    <div class="dsw-actions">
+      <button class="btn sm ghost" id="h-backup" type="button">Download backup</button>
+      <button class="btn sm ghost" id="h-lock" type="button">Lock</button>
+    </div>
+    <p class="note" id="h-limits"></p>
+  </section>
+
+  <section id="v-send" class="hidden">
+    <h1>Send DOGE</h1>
+    <div class="field"><label for="s-to">To (Dogecoin address)</label><input id="s-to" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="s-amt">Amount (DOGE)</label><input id="s-amt" inputmode="decimal" autocomplete="off"></div>
+    <button class="btn block" id="s-review" type="button">Review</button>
+    <button class="btn ghost block" id="s-cancel" type="button">Cancel</button>
+  </section>
+
+  <section id="v-confirm" class="hidden">
+    <h1>Confirm</h1>
+    <dl class="dsw-sum" id="cf-sum"></dl>
+    <p class="small muted">Dogecoin payments can't be undone. Check the address.</p>
+    <button class="btn block" id="cf-go" type="button">Send now</button>
+    <button class="btn ghost block" id="cf-back" type="button">Back</button>
+  </section>
+
+  <section id="v-done" class="hidden">
+    <h1>Sent</h1>
+    <p>Your payment is on its way. It usually confirms in about a minute.</p>
+    <p class="small"><code id="d-txid"></code></p>
+    <p><a id="d-link" target="_blank" rel="noopener noreferrer">View on a block explorer</a></p>
+    <button class="btn block" id="d-home" type="button">Done</button>
+  </section>
+
+  <p class="dsw-msg" id="msg" role="status" aria-live="polite"></p>
+</main>
+<script src="{{ url_for('static', filename='js/qrcode-generator.js') }}"></script>
+<script type="module" src="{{ asset('wallet/app.js') }}"></script>
+</body>
+</html>

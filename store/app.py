@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 import click
-from flask import Flask, render_template, request, send_from_directory, session, url_for
+from flask import Flask, redirect, render_template, request, send_from_directory, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import catalog, chain, fx, money, orders, settings
@@ -59,7 +59,7 @@ def create_app(env=None, overrides=None):
     _register_errors(app)
     _register_cli(app)
 
-    from .views import account, act, admin, ads as ads_views, api, dogeai as dogeai_views, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views
+    from .views import account, act, admin, ads as ads_views, api, dogeai as dogeai_views, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views, wallet as wallet_views
     app.register_blueprint(shop.bp)
     app.register_blueprint(checkout.bp)
     app.register_blueprint(account.bp)
@@ -71,6 +71,7 @@ def create_app(env=None, overrides=None):
     app.register_blueprint(ads_views.bp)
     app.register_blueprint(dogeworld_views.bp)
     app.register_blueprint(dogeai_views.bp)
+    app.register_blueprint(wallet_views.bp)
 
     @app.get("/media/<path:name>")
     def media(name):
@@ -82,7 +83,14 @@ def create_app(env=None, overrides=None):
     # changes, so phones that cached the old scripts (static is cached for days) load the new ones, and
     # the modules' relative imports (./avatar.js ...) pick up the same version automatically.
     # nginx serves this path straight from disk too (deploy/gce/nginx_add_dogeworld.py).
-    app.config["ASSET_VERSION"] = _asset_version(os.path.join(app.static_folder, "dogeworld"))
+    app.config["ASSET_VERSION"] = _asset_version(os.path.join(app.static_folder, "dogeworld"), os.path.join(app.static_folder, "wallet"))
+
+    @app.before_request
+    def _wallet_host_only():
+        # The wallet's own host serves the wallet and nothing else.
+        h = (app.config.get("WALLET_HOST") or "").strip().lower()
+        if h and request.host.split(":")[0].lower() == h and not request.path.startswith(("/wallet", "/static/", "/healthz")):
+            return redirect("/wallet/")
     app.jinja_env.globals["asset"] = lambda f: f"/static/v/{app.config['ASSET_VERSION']}/{f}"
 
     @app.get("/static/v/<ver>/<path:filename>")
@@ -96,10 +104,10 @@ def create_app(env=None, overrides=None):
     return app
 
 
-def _asset_version(folder):
+def _asset_version(*folders):
     import hashlib
     h = hashlib.sha1()
-    for root, _dirs, files in sorted(os.walk(folder)):
+    for root, _dirs, files in sorted(w for folder in folders for w in os.walk(folder)):
         for name in sorted(files):
             if name.endswith((".js", ".css", ".json")):
                 with open(os.path.join(root, name), "rb") as f:
@@ -139,12 +147,21 @@ def _register_filters(app):
 
 
 def _register_context(app):
+    def _dsw_origin():
+        # Where the Dogecoin.Store Wallet lives, when it's open to this visitor (everyone, or admins while testing).
+        me = current_user()
+        if not (settings.get("wallet_enabled") or (me and me["role"] == "admin")):
+            return None
+        h = (app.config.get("WALLET_HOST") or "").strip()
+        return f"https://{h}" if h else request.host_url.rstrip("/")
+
     @app.context_processor
     def ctx():
         cart = session.get("cart") or []
         return {
             "csrf_token": csrf_token,
             "me": current_user(),
+            "dsw_origin": _dsw_origin(),
             "cart_count": sum(int(i.get("quantity", 0)) for i in cart),
             "S": settings.all_settings(),
             "nav_categories": catalog.categories(),

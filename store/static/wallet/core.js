@@ -100,7 +100,7 @@ async function aesKey(pass, salt, iter, use) {
   return subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, km, { name: 'AES-GCM', length: 256 }, false, [use]);
 }
 export async function encryptKey(key, pass) {
-  if (typeof pass !== 'string' || pass.length < 10) throw new Error('Use a passphrase of at least 10 characters.');
+  if (typeof pass !== 'string' || pass.length < 8) throw new Error('Use a passphrase of at least 8 characters.');
   const salt = globalThis.crypto.getRandomValues(new Uint8Array(16)), iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(pass, salt, KDF_ITER, 'encrypt'), new TextEncoder().encode(key.wif)));
   return { type: BLOB_TYPE, kdf: 'PBKDF2-SHA256', iter: KDF_ITER, salt: hex(salt), iv: hex(iv), ct: hex(ct), address: key.address };

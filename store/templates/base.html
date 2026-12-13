@@ -10,6 +10,7 @@
   <link rel="icon" href="{{ url_for('static', filename='img/mark.svg') }}" type="image/svg+xml">
   <link rel="preload" href="{{ url_for('static', filename='fonts/cardo-regular.woff') }}" as="font" type="font/woff" crossorigin>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/store.css') }}">
+  {% if dsw_origin %}<meta name="dsw-origin" content="{{ dsw_origin }}">{% endif %}
 </head>
 <body>
   <a class="sr" href="#main">Skip to content</a>
@@ -94,5 +95,6 @@
   </footer>
   {% endblock %}
   {% block scripts %}{% endblock %}
+  {% if dsw_origin %}<script src="{{ url_for('static', filename='js/storewallet.js') }}"></script>{% endif %}
 </body>
 </html>

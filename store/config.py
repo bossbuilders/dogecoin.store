@@ -43,6 +43,10 @@ class Config:
 
     # Optional BossOS integration (off unless configured). Never required for store operation.
     BOSSOS_URL = os.environ.get("BOSSOS_URL", "https://bossbuilders.ca")
+    # Dogecoin.Store Wallet: its own host keeps the keys away from the rest of the site's pages.
+    WALLET_HOST = os.environ.get("STORE_WALLET_HOST", "")                 # e.g. wallet.dogecoin.store ("" = same host)
+    WALLET_ORIGINS = os.environ.get("STORE_WALLET_ORIGINS", "")           # store origins the wallet may answer, comma-separated
+    DOGINALS_INDEXER_URL = os.environ.get("DOGINALS_INDEXER_URL", "")      # ord-style indexer: GET /output/<txid>:<vout>
     BOSSOS_HEALTH_PATH = "/healthz"
 
     # DogeWorld live server (dogeworld/realtime). The secret is shared by the store and the realtime
@@ -72,6 +76,8 @@ class Config:
         "dogeai_exec": (60, 3600),
         "dogeai_guide": (20, 3600),
         "dogeworld_profile": (60, 600),
+        "wallet_coins": (120, 600),
+        "wallet_send": (20, 600),
     }
 
     @classmethod

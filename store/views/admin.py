@@ -1,5 +1,5 @@
 """Administration. Staff: catalog + orders. Admin: also settings, money settings, users, sellers, audit log."""
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 
 from .. import catalog, chain, fx, orders, payments, settings
 from ..catalog import slugify
@@ -617,7 +617,10 @@ def settings_page():
         audit("settings.update", "settings", "", changed=changed)
         flash("Settings saved." if changed else "No changes.", "ok")
         return redirect(request.url)
-    return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings())
+    from .wallet import preview_code
+    h = (current_app.config.get("WALLET_HOST") or "").strip()
+    wallet_test = (f"https://{h}" if h else request.host_url.rstrip("/")) + "/wallet/?preview=" + preview_code()
+    return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings(), wallet_test=wallet_test)
 
 
 @bp.route("/shipping", methods=["GET", "POST"])

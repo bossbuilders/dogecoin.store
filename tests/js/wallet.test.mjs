@@ -32,7 +32,7 @@ test('key files: OG Wallet format, passphrase required, tamper detected', async 
   assert.equal((await W.decryptKey(blob, 'a long enough passphrase')).wif, k.wif);
   await assert.rejects(W.decryptKey(blob, 'wrong passphrase!!'), /Wrong passphrase/);
   await assert.rejects(W.decryptKey({ ...blob, address: 'DDCyH9UkeJ6Kv8Jgz3eNhqZeud196bkGTL' }, 'a long enough passphrase'), /damaged/);
-  await assert.rejects(W.encryptKey(k, 'short'), /at least 10/);
+  await assert.rejects(W.encryptKey(k, 'short'), /at least 8/);
 });
 
 test('signed messages verify (same format the store checks at sign-in)', async () => {
