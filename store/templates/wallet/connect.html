@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>{% include "wallet/_head.html" %}<title>Dogecoin.Store Wallet: approve</title></head>
+<head>{% include "wallet/_head.html" %}<title>ÐWallet: approve</title></head>
 <body class="dsw">
-<header class="dsw-top"><span class="d" aria-hidden="true">Ð</span> Dogecoin.Store <b>Wallet</b></header>
+<header class="dsw-top"><span class="d" aria-hidden="true">Ð</span><b>Wallet</b><span class="dsw-by">by Dogecoin.Store</span></header>
 <main class="dsw-main" id="main" data-open="{{ 1 if is_open else 0 }}" data-origins='{{ store_origins | tojson }}'>
   <h1 id="c-title">Request</h1>
   <p class="muted small" id="c-from"></p>
@@ -12,7 +12,7 @@
     <button class="btn block" id="c-ok" type="button">Approve</button>
     <button class="btn ghost block" id="c-no" type="button">Decline</button>
   </div>
-  <p id="c-none" class="hidden">There's no Dogecoin.Store Wallet on this device yet. <a href="/wallet/" target="_blank" rel="noopener">Create or import one</a>, then try again.</p>
+  <p id="c-none" class="hidden">There's no ÐWallet on this device yet. <a href="/wallet/" target="_blank" rel="noopener">Create or import one</a>, then try again.</p>
   <p class="dsw-msg" id="msg" role="status" aria-live="polite"></p>
 </main>
 <script type="module" src="{{ asset('wallet/connect.js') }}"></script>

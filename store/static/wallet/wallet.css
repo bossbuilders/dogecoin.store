@@ -1,7 +1,8 @@
 .dsw{min-height:100vh;background:#0b0b0b}
 .dsw-top{display:flex;align-items:center;gap:.45rem;padding:1rem 1.25rem;border-bottom:1px solid var(--line);font-size:1.05rem}
 .dsw-top .d{color:var(--gold);font-family:var(--display);font-size:1.4rem}
-.dsw-top b{color:var(--gold)}
+.dsw-top b{color:var(--gold);font-size:1.15rem;margin-left:-.35rem}
+.dsw-by{color:var(--muted);font-size:.78rem}
 .dsw-beta{margin-left:auto;font-size:.7rem;border:1px solid var(--gold);color:var(--gold);border-radius:99px;padding:.1rem .5rem}
 .dsw-main{max-width:30rem;margin:0 auto;padding:1.25rem 1.25rem 3rem}
 .dsw-main h1{font-family:var(--display);font-weight:400;font-size:2rem;margin:.5rem 0}

@@ -7,7 +7,7 @@
   {% if sign_url %}
   <h1>Approve in OG Wallet</h1>
   <p class="muted">We sent a sign-in request to OG Wallet for <code>{{ ch.address[:6] }}…{{ ch.address[-4:] }}</code>. Approve it there and come back. This page signs you in by itself.</p>
-  {% if dsw_origin %}<button class="btn block" type="button" data-dsw="sign" data-message="{{ ch.message }}" data-address="{{ ch.address }}" data-fill="sig">Sign with Dogecoin.Store Wallet</button>{% endif %}
+  {% if dsw_origin %}<button class="btn block" type="button" data-dsw="sign" data-message="{{ ch.message }}" data-address="{{ ch.address }}" data-fill="sig">Sign with ÐWallet</button>{% endif %}
   <a class="btn {{ 'ghost ' if dsw_origin }}block" href="{{ sign_url }}" target="_blank" rel="noopener">Open OG Wallet to approve</a>
   <p class="wait" id="wait" data-nonce="{{ ch.nonce }}" data-csrf="{{ csrf_token() }}" data-url="{{ url_for('account.wallet_status') }}" role="status" aria-live="polite">Waiting for your approval…</p>
   <noscript><p class="note">After approving, reload this page.</p></noscript>
@@ -23,7 +23,7 @@
     <div class="btn-row"><button type="button" class="btn ghost" data-copy="{{ ch.message }}">Copy message</button></div>
     <form method="post" action="{{ url_for('account.wallet_verify') }}">{{ m.csrf() }}
       <input type="hidden" name="nonce" value="{{ ch.nonce }}">
-      {% if dsw_origin and not sign_url %}<button class="btn block" type="button" data-dsw="sign" data-message="{{ ch.message }}" data-address="{{ ch.address }}" data-fill="sig">Sign with Dogecoin.Store Wallet</button>{% endif %}
+      {% if dsw_origin and not sign_url %}<button class="btn block" type="button" data-dsw="sign" data-message="{{ ch.message }}" data-address="{{ ch.address }}" data-fill="sig">Sign with ÐWallet</button>{% endif %}
       <div class="field"><label for="sig">Signature</label><textarea id="sig" name="signature" rows="3" spellcheck="false" autocapitalize="off" required></textarea></div>
       <button class="btn ghost block">Sign in</button>
     </form>

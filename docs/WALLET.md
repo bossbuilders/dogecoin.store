@@ -1,6 +1,6 @@
-# Dogecoin.Store Wallet
+# ÐWallet
 
-A non-custodial Dogecoin wallet built into Dogecoin.Store, made from BossOS's DogeKey (the OG Wallet engine).
+ÐWallet by Dogecoin.Store: a non-custodial Dogecoin wallet, made from BossOS's DogeKey (the OG Wallet engine).
 
 ## How it keeps funds safe
 - **Keys never leave the device.** They're created with the browser's secure random generator, encrypted with the
@@ -30,4 +30,4 @@ The core already signs marketplace listings (SIGHASH_SINGLE|ANYONECANPAY); the m
 2. VM metadata: `wallet-host` = `wallet.dogecoin.store` (optional: `doginals-indexer-url`). Stop/Start; HTTPS is issued
    automatically once the DNS answers.
 3. Admin → Payments and settings → "Open the wallet (test access)": test with a small amount.
-4. Tick "Dogecoin.Store Wallet open to everyone" when ready.
+4. Tick "ÐWallet open to everyone" when ready.

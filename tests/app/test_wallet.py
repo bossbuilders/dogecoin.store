@@ -1,4 +1,4 @@
-"""Dogecoin.Store Wallet (non-custodial): pages, isolation, chain API, and the limits the server enforces."""
+"""ÐWallet (non-custodial): pages, isolation, chain API, and the limits the server enforces."""
 from conftest import csrf
 from test_dogeworld import _login
 

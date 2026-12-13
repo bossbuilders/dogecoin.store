@@ -1,4 +1,4 @@
-// Shop pages ↔ Dogecoin.Store Wallet: opens the wallet's approval popup and waits for its answer.
+// Shop pages ↔ ÐWallet: opens the wallet's approval popup and waits for its answer.
 // Buttons: <button data-dsw="address|sign|pay" ...> with data attributes described below.
 (function () {
   var host = document.querySelector('meta[name=dsw-origin]');
@@ -10,7 +10,7 @@
       req.id = Math.random().toString(36).slice(2) + Date.now().toString(36);
       req.origin = location.origin;
       var w = window.open(walletOrigin + '/wallet/connect#' + encodeURIComponent(JSON.stringify(req)), 'dsw' + req.id, 'width=420,height=680');
-      if (!w) return reject(new Error('Allow pop-ups for this site to use the Dogecoin.Store Wallet.'));
+      if (!w) return reject(new Error('Allow pop-ups for this site to use the ÐWallet.'));
       function onMsg(e) {
         if (e.origin !== walletOrigin || !e.data || e.data.dsw !== 1 || e.data.id !== req.id) return;
         window.removeEventListener('message', onMsg); clearInterval(t);

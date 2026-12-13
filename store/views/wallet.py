@@ -1,4 +1,4 @@
-"""Dogecoin.Store Wallet pages and its small chain API.
+"""ÐWallet pages and its small chain API.
 
 Non-custodial: keys are created, encrypted and used only in the browser (store/static/wallet/). In production
 the wallet lives on its own host (STORE_WALLET_HOST, e.g. wallet.dogecoin.store) so no other page of the store

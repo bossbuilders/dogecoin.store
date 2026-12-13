@@ -1,4 +1,4 @@
-// Dogecoin.Store Wallet core: keys, addresses, message signing and transactions for Dogecoin mainnet.
+// ÐWallet core: keys, addresses, message signing and transactions for Dogecoin mainnet.
 // Non-custodial: everything here runs in the browser on wallet.dogecoin.store. Private keys never leave this code.
 // Built from BossOS's DogeKey (same key file format, so OG Wallet keys import with their passphrase).
 import * as secp from './vendor/noble-secp256k1.esm.js';

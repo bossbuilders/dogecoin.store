@@ -27,7 +27,7 @@ export async function unlock(pass) {
 
 export function backupFile() {
   const v = saved(); if (!v) return null;
-  const body = JSON.stringify({ wallet: 'Dogecoin.Store Wallet', note: 'Encrypted with your passphrase. Keep it safe; anyone with this file AND your passphrase controls your DOGE.', ...v }, null, 2);
+  const body = JSON.stringify({ wallet: 'ÐWallet', note: 'Encrypted with your passphrase. Keep it safe; anyone with this file AND your passphrase controls your DOGE.', ...v }, null, 2);
   return new Blob([body], { type: 'application/json' });
 }
 

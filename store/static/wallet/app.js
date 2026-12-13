@@ -1,4 +1,4 @@
-// Dogecoin.Store Wallet app (wallet.dogecoin.store/wallet/). Keys stay in memory only while unlocked.
+// ÐWallet app (wallet.dogecoin.store/wallet/). Keys stay in memory only while unlocked.
 import * as W from './core.js';
 import * as V from './vault.js';
 

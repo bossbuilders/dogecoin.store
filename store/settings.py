@@ -40,7 +40,7 @@ DEFAULTS = {
     "dogeai_guide_share_pct": ("int", 30, "Share of the budget players may use (%)",
                                "Keeps player chats from using up the CEO's budget."),
     "tip_goal_doge": ("int", 0, "Tip jar goal (DOGE)", "Optional milestone shown under the jar. 0 picks the next round number."),
-    "wallet_enabled": ("bool", False, "Dogecoin.Store Wallet open to everyone",
+    "wallet_enabled": ("bool", False, "ÐWallet open to everyone",
                        "Non-custodial: keys stay in each person's browser. Off = only admins can open the wallet (to test it)."),
     "wallet_max_send_doge": ("int", 1000, "Wallet: most one payment can send (DOGE)",
                              "Counted on DOGE going to other addresses. 0 = no limit. Start small and raise it."),

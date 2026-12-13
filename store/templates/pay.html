@@ -7,7 +7,7 @@
        data-uri="{{ uri }}" data-seconds="{{ seconds_left }}" data-order="{{ url_for('checkout.order', token=o.public_token) }}">
     <div>
       <div class="qrbox"><img id="qr" alt="QR code with the Dogecoin payment details for order {{ o.number }}" width="300" height="300"></div>
-      {% if dsw_origin %}<button class="btn block" type="button" data-dsw="pay" data-to="{{ pr.address }}" data-koinu="{{ pr.amount_koinu }}" data-memo="Order {{ o.number }}" data-op-return="{{ pr.op_return_text }}">Pay with Dogecoin.Store Wallet</button>{% endif %}
+      {% if dsw_origin %}<button class="btn block" type="button" data-dsw="pay" data-to="{{ pr.address }}" data-koinu="{{ pr.amount_koinu }}" data-memo="Order {{ o.number }}" data-op-return="{{ pr.op_return_text }}">Pay with ÐWallet</button>{% endif %}
       <a class="btn {{ 'ghost ' if dsw_origin }}block" href="{{ uri }}">Open my Dogecoin wallet</a>
     </div>
     <div>
