@@ -13,6 +13,7 @@
     <a href="{{ url_for('ads.mine') }}">My ads</a>
     {% else %}
     <a href="{{ url_for('admin.dashboard') }}" {% if ep == 'admin.dashboard' %}aria-current="page"{% endif %}>Overview</a>
+    {% if me.role == 'admin' %}<a href="{{ url_for('dogeai.console') }}" {% if ep == 'dogeai.console' %}aria-current="page"{% endif %}>DogeAI <span class="pill">CEO</span></a>{% endif %}
     <a href="{{ url_for('admin.approvals') }}" {% if ep == 'admin.approvals' %}aria-current="page"{% endif %}>Approvals{% if pending_approvals %} <span class="count">{{ pending_approvals }}</span>{% endif %}</a>
     <h4>Sell</h4>
     <a href="{{ url_for('admin.orders_list') }}" {% if ep.startswith('admin.order') %}aria-current="page"{% endif %}>Orders</a>

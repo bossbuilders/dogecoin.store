@@ -81,3 +81,14 @@ button,.dw-btn,a.dw-item,a.dw-emote{font:inherit;color:inherit;cursor:pointer}
   .dw-emotes{position:absolute;right:.8rem;bottom:calc(4.2rem + var(--safe-b));max-width:none;flex-direction:column-reverse}
   .dw-toast{bottom:calc(9.5rem + var(--safe-b))}
 }
+
+.dw-modes .dw-gold{border-color:var(--gold);color:var(--gold)}
+.dw-ai-log{display:flex;flex-direction:column;gap:.45rem;max-height:40vh;overflow-y:auto;margin:.6rem 0;padding-right:.2rem}
+.dw-ai-msg{max-width:90%;padding:.5rem .7rem;border-radius:12px;white-space:pre-wrap;font-size:.9rem;line-height:1.45}
+.dw-ai-msg.me{align-self:flex-end;background:var(--gold);color:#0b0b0b}
+.dw-ai-msg.ai{align-self:flex-start;background:#141414;border:1px solid var(--line)}
+.dw-ai-msg.err{border-color:#a5483b}
+.dw-ai-msg.wait{color:var(--muted);font-style:italic}
+.dw-ai-form{display:flex;gap:.4rem}
+.dw-ai-form input{flex:1;font:inherit;color:var(--fg);background:#0b0b0b;border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem}
+.dw-ai-actions{display:flex;gap:.4rem;margin-top:.6rem;flex-wrap:wrap}

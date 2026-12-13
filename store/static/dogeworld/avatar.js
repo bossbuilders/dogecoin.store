@@ -26,26 +26,29 @@ function mesh(geo, material, x = 0, y = 0, z = 0, parent) {
 }
 
 export class Avatar {
-  constructor({ name = 'Doge', look = {}, isLocal = false } = {}) {
+  constructor({ name = 'Doge', look = {}, isLocal = false, build = 'standard', labelColor = null } = {}) {
     this.root = new THREE.Group();
     this.body = new THREE.Group();
     this.root.add(this.body);
     this.isLocal = isLocal;
+    this.bulk = build === 'executive' ? 1.32 : 1;   // the Doge Executive: broad, muscular build
+    this.labelColor = labelColor;
     this.anim = 'idle';
     this.emote = null; this.emoteUntil = 0;
     this.t = Math.random() * 10;
     this.parts = {};
     this.wearables = new THREE.Group();
     this.setLook(look);
-    this.label = makeLabel(name, isLocal);
-    this.label.position.y = 2.55;
+    this.label = makeLabel(name, isLocal || !!labelColor);
+    this.label.position.y = 2.55 + (this.bulk - 1) * 0.6;
     this.root.add(this.label);
     this.bubble = null;
+    if (this.bulk > 1) this.root.scale.setScalar(1.08);
   }
 
   setName(name) {
     this.root.remove(this.label); disposeSprite(this.label);
-    this.label = makeLabel(name, this.isLocal); this.label.position.y = 2.55; this.root.add(this.label);
+    this.label = makeLabel(name, this.isLocal || !!this.labelColor); this.label.position.y = 2.55 + (this.bulk - 1) * 0.6; this.root.add(this.label);
   }
 
   setLook(look) {
@@ -59,22 +62,25 @@ export class Avatar {
     const p = this.parts;
 
     // legs
-    p.legL = new THREE.Group(); p.legL.position.set(-0.22, 0.85, 0); this.body.add(p.legL);
-    p.legR = new THREE.Group(); p.legR.position.set(0.22, 0.85, 0); this.body.add(p.legR);
+    const b = this.bulk;
+    p.legL = new THREE.Group(); p.legL.position.set(-0.22 * b, 0.85, 0); this.body.add(p.legL);
+    p.legR = new THREE.Group(); p.legR.position.set(0.22 * b, 0.85, 0); this.body.add(p.legR);
     for (const leg of [p.legL, p.legR]) {
-      mesh(new THREE.CylinderGeometry(0.13, 0.12, 0.8, 10), mat(0x1a1a1a), 0, -0.4, 0, leg);
-      mesh(new THREE.BoxGeometry(0.24, 0.12, 0.38), mat(0x0a0a0a, { rough: 0.3 }), 0, -0.82, 0.06, leg);
+      mesh(new THREE.CylinderGeometry(0.13 * b, 0.12 * b, 0.8, 10), mat(0x1a1a1a), 0, -0.4, 0, leg);
+      mesh(new THREE.BoxGeometry(0.24 * b, 0.12, 0.38 * b), mat(0x050505, { rough: 0.15, metal: 0.3 }), 0, -0.82, 0.06, leg);
     }
-    // torso (fur base; the top item covers it)
-    p.torso = mesh(new THREE.CylinderGeometry(0.42, 0.36, 0.95, 14), furM, 0, 1.32, 0, this.body);
-    mesh(new THREE.SphereGeometry(0.3, 12, 10), bellyM, 0, 1.38, 0.22, this.body).scale.set(1, 1.2, 0.5);
+    // torso (fur base; the top item covers it). Executive: V-shaped chest.
+    p.torso = mesh(new THREE.CylinderGeometry(0.42 * b * (b > 1 ? 1.12 : 1), 0.36 * b, 0.95, 14), furM, 0, 1.32, 0, this.body);
+    mesh(new THREE.SphereGeometry(0.3 * b, 12, 10), bellyM, 0, 1.38, 0.22 * b, this.body).scale.set(1, 1.2, 0.5);
     // arms
-    p.armL = new THREE.Group(); p.armL.position.set(-0.55, 1.68, 0); this.body.add(p.armL);
-    p.armR = new THREE.Group(); p.armR.position.set(0.55, 1.68, 0); this.body.add(p.armR);
+    const ax = 0.55 * b * (b > 1 ? 1.08 : 1);
+    p.armL = new THREE.Group(); p.armL.position.set(-ax, 1.68, 0); this.body.add(p.armL);
+    p.armR = new THREE.Group(); p.armR.position.set(ax, 1.68, 0); this.body.add(p.armR);
     for (const arm of [p.armL, p.armR]) {
-      p[arm === p.armL ? 'sleeveL' : 'sleeveR'] = mesh(new THREE.CylinderGeometry(0.11, 0.1, 0.7, 10), furM, 0, -0.35, 0, arm);
-      mesh(new THREE.SphereGeometry(0.11, 10, 8), furM, 0, -0.72, 0, arm);
+      p[arm === p.armL ? 'sleeveL' : 'sleeveR'] = mesh(new THREE.CylinderGeometry(0.11 * b * (b > 1 ? 1.25 : 1), 0.1 * b, 0.7, 10), furM, 0, -0.35, 0, arm);
+      mesh(new THREE.SphereGeometry(0.11 * b, 10, 8), furM, 0, -0.72, 0, arm);
     }
+    if (b > 1) for (const s of [-1, 1]) mesh(new THREE.SphereGeometry(0.2 * b, 12, 10), furM, s * ax * 0.92, 1.68, 0, this.body);  // shoulders
     // head
     p.head = new THREE.Group(); p.head.position.set(0, 2.05, 0); this.body.add(p.head);
     mesh(new THREE.SphereGeometry(0.36, 18, 14), furM, 0, 0, 0, p.head).scale.set(1.05, 0.95, 1);
@@ -98,12 +104,17 @@ export class Avatar {
     if (top) {
       const c = col(top.color, '#141414');
       const m = mat(c, { rough: top.model === 'suit' ? 0.5 : 0.85 });
-      const jacket = mesh(new THREE.CylinderGeometry(0.45, 0.39, 0.98, 14), m, 0, 1.32, 0, this.body);
+      const b = this.bulk, wide = b > 1 ? 1.12 : 1;
+      const jacket = mesh(new THREE.CylinderGeometry(0.45 * b * wide, 0.39 * b, 0.98, 14), m, 0, 1.32, 0, this.body);
       jacket.scale.z = 0.95;
+      if (b > 1) for (const s of [-1, 1]) mesh(new THREE.SphereGeometry(0.22 * b, 12, 10), m, s * 0.55 * b * 1.08 * 0.92, 1.7, 0, this.body);
       p.sleeveL.material = m; p.sleeveR.material = m;
       if (top.model === 'suit') {
-        mesh(new THREE.BoxGeometry(0.2, 0.55, 0.05), mat(0xf4f1ea), 0, 1.5, 0.4, this.body);
-        mesh(new THREE.BoxGeometry(0.08, 0.45, 0.06), mat(col(top.tie, '#f5c242'), { metal: 0.4, rough: 0.35 }), 0, 1.47, 0.43, this.body);
+        const z = 0.4 * this.bulk;
+        mesh(new THREE.BoxGeometry(0.2 * this.bulk, 0.55, 0.05), mat(0xf4f1ea), 0, 1.5, z, this.body);
+        mesh(new THREE.BoxGeometry(0.08, 0.45, 0.06), mat(col(top.tie, '#f5c242'), { metal: 0.4, rough: 0.35 }), 0, 1.47, z + 0.03, this.body);
+        if (top.pin) mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 14), mat(0xf5c242, { metal: 1, rough: 0.2, emissive: GOLD }), -0.24 * this.bulk, 1.68, z - 0.02, this.body).rotation.x = Math.PI / 2;
+        if (top.pocket) { const sq = mesh(new THREE.ConeGeometry(0.07, 0.1, 3), mat(col(top.pocket, '#f5c242'), { metal: 0.5, rough: 0.3 }), 0.25 * this.bulk, 1.62, z - 0.03, this.body); sq.rotation.z = Math.PI; }
       } else if (top.model === 'hoodie') {
         mesh(new THREE.TorusGeometry(0.3, 0.09, 8, 16), m, 0, 1.85, -0.05, this.body).rotation.x = Math.PI / 2;
         mesh(new THREE.BoxGeometry(0.34, 0.2, 0.05), mat(col(top.print, '#f5c242'), { metal: 0.5, rough: 0.3 }), 0, 1.45, 0.43, this.body);
@@ -129,6 +140,15 @@ export class Avatar {
         }
       }
     }
+    const prop = look.prop?.spec;
+    if (prop?.model === 'briefcase') {            // carried in the left hand, like the blueprint
+      const bc = new THREE.Group(); bc.position.set(0, -0.98, 0.05); p.armL.add(bc);
+      mesh(new THREE.BoxGeometry(0.5, 0.36, 0.12), mat(0x0d0d0d, { rough: 0.25, metal: 0.3 }), 0, 0, 0, bc);
+      mesh(new THREE.BoxGeometry(0.52, 0.03, 0.14), mat(GOLD, { metal: 1, rough: 0.25 }), 0, 0.15, 0, bc);
+      mesh(new THREE.TorusGeometry(0.07, 0.015, 6, 12, Math.PI), mat(GOLD, { metal: 1, rough: 0.25 }), 0, 0.2, 0, bc);
+      mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.01, 16), mat(GOLD, { metal: 1, rough: 0.2, emissive: GOLD }), 0, -0.02, 0.065, bc).rotation.x = Math.PI / 2;
+    }
+    if (look.watch?.spec) mesh(new THREE.TorusGeometry(0.115 * this.bulk, 0.03, 8, 16), mat(GOLD, { metal: 1, rough: 0.2, emissive: GOLD }), 0, -0.62, 0, p.armR).rotation.x = Math.PI / 2;
     const acc = look.accessory?.spec;
     if (acc) {
       if (acc.model === 'chain') {

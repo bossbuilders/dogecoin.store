@@ -4,12 +4,13 @@ import * as THREE from './vendor/three.module.min.js';
 import { Avatar } from './avatar.js';
 import { ZONES, setupSky } from './world.js';
 import { Live, Interp, api } from './net.js';
+import { DogeAINPC } from './npc.js';
 
 const $ = (s) => document.querySelector(s);
 const prefs = loadPrefs();
 const EMOTE_LABEL = { 'emote-wave': '👋', 'emote-highfive': '✋', 'emote-sit': '🪑', 'emote-dance': '💃', 'emote-moon': '🚀' };
 
-let me, zone, local, live, selected = null, follow = null, nearSpot = null;
+let me, zone, local, live, npc, selected = null, follow = null, nearSpot = null;
 const remotes = new Map();   // id -> { avatar, interp, name }
 
 // ---------- renderer ----------
@@ -73,8 +74,10 @@ function pick(x, y) {
   ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
   ray.setFromCamera(ndc, camera);
   const roots = [...remotes.values()].map((r) => r.avatar.root);
+  if (npc) roots.push(npc.avatar.root);
   const hit = ray.intersectObjects(roots, true)[0];
   if (!hit) return select(null);
+  if (npc) { let o = hit.object; while (o) { if (o === npc.avatar.root) { select(null); openDogeAI(); return; } o = o.parent; } }
   for (const [id, r] of remotes) { let o = hit.object; while (o) { if (o === r.avatar.root) return select(id); o = o.parent; } }
 }
 
@@ -88,6 +91,8 @@ async function boot() {
   local.root.position.copy(zone.spawn);
   scene.add(local.root);
   buildEmoteBar(); buildWardrobe();
+  npc = new DogeAINPC(scene, { serverOffsetMs: (me.server_time_ms || Date.now()) - Date.now() });
+  setupDogeAI();
   if (me.live.enabled) {
     live = new Live({ url: me.live.url, zone: 'genesis-plaza', onEvent, onStatus });
     live.connect();
@@ -175,8 +180,10 @@ function stepLocal(dt) {
   if (keys.has('a') || keys.has('arrowleft')) fx -= 1;
   if (keys.has('d') || keys.has('arrowright')) fx += 1;
   fx += stick.x; fz += stick.y;
-  if (follow && remotes.has(follow) && !fx && !fz) {
-    const t = remotes.get(follow).avatar.root.position, p = local.root.position;
+  const followPos = follow === 'dogeai' ? npc?.position : remotes.get(follow)?.avatar.root.position;
+  if (follow === 'dogeai' && npc?.engaged) follow = null;
+  if (follow && followPos && !fx && !fz) {
+    const t = followPos, p = local.root.position;
     const d = Math.hypot(t.x - p.x, t.z - p.z);
     if (d > 2.5) { const a = Math.atan2(t.x - p.x, t.z - p.z) - cam.yaw; fx = Math.sin(a); fz = Math.cos(a); }
   }
@@ -230,6 +237,7 @@ function loop() {
     r.avatar.update(dt, prefs.reducedMotion);
   }
   local.update(dt, prefs.reducedMotion);
+  npc?.update(dt, local.root.position, prefs.reducedMotion);
   zone.update(t, prefs.reducedMotion);
   stepCamera(dt);
   if (selected) placeTargetCard();
@@ -382,3 +390,32 @@ function loadPrefs() {
   };
 }
 function savePrefs() { try { localStorage.setItem('dogeworld.prefs', JSON.stringify(prefs)); } catch { /* ignore */ } }
+
+// ---------- DogeAI ----------
+function setupDogeAI() {
+  $('#ai-mode').textContent = me.is_ceo
+    ? 'Executive line: DogeAI knows you as the CEO and can check the business, remember decisions and propose tasks.'
+    : 'Ask DogeAI how to play, where things are, or what to try on. It can’t see orders or accounts.';
+  if (me.is_ceo) $('#ai-summon').classList.remove('hidden');
+  $('#btn-dogeai').addEventListener('click', openDogeAI);
+  $('#ai-find').addEventListener('click', () => { follow = 'dogeai'; closePanels(); toast(`Walking to DogeAI, near ${npc.where(zone)}…`); });
+  $('#ai-summon').addEventListener('click', () => { npc.summon(local.root.position); closePanels(); toast('DogeAI is on the way.'); });
+  aiLine('ai', me.is_ceo ? 'Welcome back, boss. Want the numbers, or a walk around the plaza?' : 'Much wow, welcome to Genesis Plaza! Ask me anything.');
+  $('#ai-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = $('#ai-input'), text = input.value.trim(); if (!text) return;
+    input.value = ''; aiLine('me', text);
+    const wait = aiLine('ai wait', 'DogeAI is thinking…');
+    try {
+      const r = await api('/dogeworld/api/dogeai', { message: text });
+      wait.remove(); aiLine('ai', r.reply);
+      npc.avatar.say(r.reply.length > 90 ? r.reply.slice(0, 87) + '…' : r.reply, prefs.hideChat);
+      if (r.tasks_proposed?.length) aiLine('ai', `${r.tasks_proposed.length} task proposal(s) are waiting for you in Admin → DogeAI.`);
+    } catch (err) { wait.remove(); aiLine('ai err', err.data?.error || err.message || 'DogeAI couldn’t answer right now.'); }
+  });
+}
+function openDogeAI() { openPanel('dogeai'); setTimeout(() => $('#ai-input').focus(), 50); }
+function aiLine(cls, text) {
+  const d = document.createElement('div'); d.className = 'dw-ai-msg ' + cls; d.textContent = text;
+  const log = $('#ai-log'); log.appendChild(d); log.scrollTop = log.scrollHeight; return d;
+}

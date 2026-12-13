@@ -72,6 +72,17 @@ if ! command -v node >/dev/null; then
     DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -yq nodejs; } || echo "Node install failed; DogeWorld live play stays off until the next setup run"
 fi
 grep -q '^DOGEWORLD_TICKET_SECRET=' "$ETC/store.env" || echo "DOGEWORLD_TICKET_SECRET=$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" >> "$ETC/store.env"
+# DogeAI: the AI key can be pasted into the VM's metadata as 'dogeai-api-key' (handy from a phone).
+# It's copied into store.env (readable by root only). Remove it from metadata afterwards if you prefer;
+# store.env keeps it. Anyone with access to the Google Cloud project can read instance metadata.
+DOGEAI_KEY="$(md attributes/dogeai-api-key)"
+if [ -n "$DOGEAI_KEY" ]; then
+  grep -v '^DOGEAI_API_KEY=' "$ETC/store.env" > "$ETC/store.env.tmp" || true
+  echo "DOGEAI_API_KEY=$DOGEAI_KEY" >> "$ETC/store.env.tmp"
+  chmod 600 "$ETC/store.env.tmp" && mv "$ETC/store.env.tmp" "$ETC/store.env"
+  echo "DogeAI key installed from metadata"
+fi
+unset DOGEAI_KEY
 ORIGINS="https://$HOST"; [ "$ENVN" = "production" ] && ORIGINS="https://$HOST,https://www.$HOST"
 grep -q '^DOGEWORLD_ALLOWED_ORIGINS=' "$ETC/store.env" || echo "DOGEWORLD_ALLOWED_ORIGINS=$ORIGINS" >> "$ETC/store.env"
 sed -i "s|^DOGEWORLD_ALLOWED_ORIGINS=.*|DOGEWORLD_ALLOWED_ORIGINS=$ORIGINS|" "$ETC/store.env"

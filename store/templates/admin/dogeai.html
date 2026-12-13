@@ -1,0 +1,98 @@
+{% extends "admin/base.html" %}{% block atitle %}DogeAI{% endblock %}
+{% block admin %}
+<div class="ai-head">
+  <div>
+    <h1>DogeAI</h1>
+    <p class="muted">Your AI executive. It reads the store's real records, proposes work, and waits for your approval before anything happens.</p>
+  </div>
+  <div class="ai-switches">
+    <form method="post" action="{{ url_for('dogeai.switch') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="key" value="dogeai_enabled"><input type="hidden" name="on" value="{{ '0' if enabled else '1' }}">
+      <button class="btn sm {{ 'ghost' if enabled else '' }}">{{ 'Switch DogeAI off' if enabled else 'Switch DogeAI on' }}</button></form>
+    <form method="post" action="{{ url_for('dogeai.switch') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="key" value="dogeai_guide_enabled"><input type="hidden" name="on" value="{{ '0' if guide_enabled else '1' }}">
+      <button class="btn sm ghost">{{ 'Stop talking to players' if guide_enabled else 'Let it talk to players' }}</button></form>
+  </div>
+</div>
+
+{% if not connected %}<div class="todo"><b>DogeAI isn't connected to its AI brain yet.</b> Add <code>DOGEAI_API_KEY</code> to the server (see docs/DOGEAI.md). The numbers, tasks and memory below work without it.</div>{% endif %}
+{% if not enabled %}<div class="errors"><p>DogeAI is switched off. No AI calls are made.</p></div>{% endif %}
+
+<h2 class="section-h">Last 30 days <span class="pill">actual</span></h2>
+{% set t = snap.this_period %}{% set p = snap.previous_period %}
+<div class="stats">
+  <div class="stat"><b>Ð {{ '{:,.0f}'.format(t.revenue_doge) }}</b><span>Revenue from paid orders{% if p.revenue_doge %} · prev. Ð {{ '{:,.0f}'.format(p.revenue_doge) }}{% endif %}</span></div>
+  <div class="stat"><b>{{ t.orders }}</b><span>Paid orders{% if p.orders %} · prev. {{ p.orders }}{% endif %}</span></div>
+  <div class="stat"><b>{{ snap.awaiting_shipment }}</b><span>To prepare and ship</span></div>
+  <div class="stat"><b>{{ snap.products.get('active', 0) }}</b><span>Active products · {{ snap.products.get('draft', 0) }} drafts</span></div>
+  <div class="stat"><b>Ð {{ '{:,.0f}'.format(snap.tips_this_period.doge) }}</b><span>Tips ({{ snap.tips_this_period.count }})</span></div>
+  <div class="stat"><b>{{ snap.dogeworld.players_with_profiles }}</b><span>DogeWorld players · {{ snap.dogeworld.items_owned_from_purchases }} items bought</span></div>
+  <div class="stat"><b>{{ approvals.sellers_pending + approvals.ads_in_review + approvals.orders_needing_review + approvals.dogeai_task_proposals|length }}</b><span>Waiting on you</span></div>
+  <div class="stat"><b>{{ '{:,}'.format(budget.used) }}</b><span>AI tokens this month of {{ '{:,}'.format(budget.budget) }}</span></div>
+</div>
+<p class="help">Not tracked yet, so not shown: {{ snap.not_tracked_yet|join(', ') }}.</p>
+
+<div class="ai-grid">
+  <section class="panel ai-chat" aria-label="Talk to DogeAI">
+    <h2>Talk to DogeAI</h2>
+    <div class="ai-log" id="ai-log" aria-live="polite">
+      {% for m in history %}<div class="ai-msg {{ m.role }}">{{ m.content }}</div>{% else %}
+      <div class="ai-msg assistant">Ready when you are. Try: “How can we increase revenue this week?” or “What's costing us sales?”</div>{% endfor %}
+    </div>
+    <form id="ai-form" class="ai-form" autocomplete="off">
+      <label class="sr" for="ai-input">Message DogeAI</label>
+      <textarea id="ai-input" rows="2" maxlength="6000" placeholder="Ask DogeAI…"></textarea>
+      <button class="btn" id="ai-send" {% if not enabled %}disabled{% endif %}>Send</button>
+    </form>
+    <div class="ai-quick">
+      {% for q in ['How can we increase revenue this week?', 'What is costing us sales right now?', 'What should I focus on as CEO this week?', 'What do you need my approval for?'] %}
+      <button type="button" class="btn sm ghost" data-q="{{ q }}">{{ q }}</button>{% endfor %}
+    </div>
+  </section>
+
+  <section id="tasks" class="ai-side">
+    <h2>Tasks</h2>
+    {% for t in tasks %}
+    <div class="panel ai-task">
+      <div class="ai-task-h"><b>{{ t.title }}</b> <span class="pill">{{ t.status|replace('_', ' ') }}</span></div>
+      <p class="small muted">{{ t.area }} · proposed by {{ 'you' if t.proposed_by == 'ceo' else 'DogeAI' }} · {{ t.created_at|when }}</p>
+      {% if t.why %}<details><summary>Why</summary><p class="pre">{{ t.why }}</p></details>{% endif %}
+      {% if t.plan %}<details {% if t.status == 'proposed' %}open{% endif %}><summary>Plan</summary><p class="pre">{{ t.plan }}</p></details>{% endif %}
+      <form method="post" action="{{ url_for('dogeai.task_decide', task_id=t.id) }}" class="toolbar">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        {% if t.status == 'proposed' %}<button class="btn sm" name="decision" value="approve">Approve</button><button class="btn sm ghost" name="decision" value="reject">Reject</button>
+        {% elif t.status == 'approved' %}<button class="btn sm ghost" name="decision" value="start">Mark started</button><input name="result" placeholder="Result (optional)"><button class="btn sm ghost" name="decision" value="done">Mark done</button>
+        {% elif t.status == 'in_progress' %}<input name="result" placeholder="Result"><button class="btn sm ghost" name="decision" value="done">Mark done</button>{% endif %}
+        <button class="btn sm ghost" name="decision" value="cancel">Cancel</button>
+      </form>
+    </div>
+    {% else %}<p class="muted">No open tasks. Ask DogeAI for ideas, or add one.</p>{% endfor %}
+    <details class="panel"><summary>Add a task yourself</summary>
+      <form method="post" action="{{ url_for('dogeai.task_add') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div class="field"><label for="tt">Title</label><input id="tt" name="title" maxlength="120" required></div>
+        <div class="field"><label for="tp">Plan</label><textarea id="tp" name="plan" rows="3"></textarea></div>
+        <div class="field"><label for="ta">Area</label><select id="ta" name="area">{% for a in ['business','commerce','marketing','content','development','dogeworld','finance','other'] %}<option>{{ a }}</option>{% endfor %}</select></div>
+        <button class="btn sm">Add as approved</button>
+      </form></details>
+    {% if done %}<details><summary class="muted">Finished and rejected ({{ done|length }})</summary><ul class="small">{% for t in done %}<li>{{ t.title }} — {{ t.status }}{% if t.result %}: {{ t.result }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+
+    <h2 id="memory" class="section-h">Memory</h2>
+    <p class="help">What DogeAI keeps in mind in every conversation. Edit or archive anything.</p>
+    {% for m in memory %}
+    <form method="post" action="{{ url_for('dogeai.memory_save') }}" class="ai-mem">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="id" value="{{ m.id }}">
+      <select name="kind" aria-label="Kind">{% for k in ['objective','decision','policy','note'] %}<option {% if k == m.kind %}selected{% endif %}>{{ k }}</option>{% endfor %}</select>
+      <input name="text" value="{{ m.text }}" maxlength="500" aria-label="Memory text">
+      <span class="small muted">{{ 'you' if m.source == 'ceo' else 'DogeAI' }}</span>
+      <button class="btn sm ghost">Save</button><button class="btn sm ghost" name="archive" value="1">Archive</button>
+    </form>
+    {% else %}<p class="muted">Nothing saved yet.</p>{% endfor %}
+    <form method="post" action="{{ url_for('dogeai.memory_save') }}" class="ai-mem">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <select name="kind" aria-label="Kind"><option>objective</option><option>decision</option><option>policy</option><option>note</option></select>
+      <input name="text" maxlength="500" placeholder="e.g. Grow ÐRIP sales without paid ads this quarter" aria-label="New memory">
+      <button class="btn sm">Add</button>
+    </form>
+  </section>
+</div>
+<script src="{{ url_for('static', filename='js/dogeai.js') }}" defer></script>
+{% endblock %}

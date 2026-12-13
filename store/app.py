@@ -57,7 +57,7 @@ def create_app(env=None, overrides=None):
     _register_errors(app)
     _register_cli(app)
 
-    from .views import account, act, admin, ads as ads_views, api, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views
+    from .views import account, act, admin, ads as ads_views, api, dogeai as dogeai_views, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views
     app.register_blueprint(shop.bp)
     app.register_blueprint(checkout.bp)
     app.register_blueprint(account.bp)
@@ -68,6 +68,7 @@ def create_app(env=None, overrides=None):
     app.register_blueprint(sell.bp)
     app.register_blueprint(ads_views.bp)
     app.register_blueprint(dogeworld_views.bp)
+    app.register_blueprint(dogeai_views.bp)
 
     @app.get("/media/<path:name>")
     def media(name):
