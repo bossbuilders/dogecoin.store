@@ -1,0 +1,32 @@
+{% extends "admin/base.html" %}{% block atitle %}DogeWorld games{% endblock %}
+{% block admin %}
+<h1>DogeWorld games</h1>
+<p class="muted">Every game in DogeWorld. Switch a game or its ranked mode off at any time; matches already being played finish normally. One Game Pass entry pays for one ranked match in any game that's on. Casual play is always free. Nobody wins money: ranked play earns ratings, streaks and titles.</p>
+
+<h2 class="section-h">Game Passes</h2>
+{% if passes %}<ul>{% for p in passes %}<li><a href="{{ url_for('admin.product_edit', pid=p.id) }}">{{ p.title }}</a> · {{ p.game_entries }} entries · {{ p.status }}</li>{% endfor %}</ul>
+{% else %}<p class="help">No Game Pass yet. Open any product, set "Game Pass: ranked game entries included", give it a DOGE price and publish it.</p>{% endif %}
+<p class="help">To sell another size, create another product with a different number of entries.</p>
+
+<h2 class="section-h">Games</h2>
+{% for g in games %}
+<form method="post" class="card" style="margin-bottom:1rem">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="key" value="{{ g.key }}">
+  <div class="field"><label>Name</label><input name="name" value="{{ g.name }}" maxlength="60"></div>
+  <div class="field"><label>Tagline</label><input name="tagline" value="{{ g.tagline }}" maxlength="160"></div>
+  <div class="field"><label>Order on the games list</label><input name="sort_order" value="{{ g.sort_order }}" inputmode="numeric"></div>
+  <label class="check"><input type="checkbox" name="enabled" value="1" {% if g.enabled %}checked{% endif %}> Open to players</label>
+  <label class="check"><input type="checkbox" name="ranked_enabled" value="1" {% if g.ranked_enabled %}checked{% endif %}> Ranked matches (use Game Pass entries)</label>
+  {% set pl = played.get(g.key) %}<p class="help">{{ g.min_players }}–{{ g.max_players }} players · leaderboard by {{ 'best score' if g.board == 'score' else 'rating' }} · last 30 days: {{ pl.n if pl else 0 }} matches, {{ (pl.r or 0) if pl else 0 }} ranked</p>
+  <button class="btn sm">Save {{ g.name }}</button>
+</form>
+{% endfor %}
+
+<h2 class="section-h">Give or take back entries</h2>
+<form method="post" class="card">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div class="field"><label>Player's wallet address</label><input name="grant_to" placeholder="D…"></div>
+  <div class="field"><label>Entries (negative to take back)</label><input name="grant_n" inputmode="numeric" placeholder="e.g. 5"></div>
+  <button class="btn sm">Save</button>
+</form>
+{% endblock %}

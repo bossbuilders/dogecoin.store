@@ -112,8 +112,8 @@ def product_edit(pid=None):
                 flash("Unknown DogeWorld item.", "err")
                 return redirect(request.url)
             fields["dogeworld_item_key"] = key
-            fc = (f.get("fight_credits") or "").strip()
-            fields["fight_credits"] = int(fc) if fc.isdigit() and 1 <= int(fc) <= 1000 else None
+            fc = (f.get("game_entries") or "").strip()
+            fields["game_entries"] = int(fc) if fc.isdigit() and 1 <= int(fc) <= 1000 else None
         if sc:  # merchants: own seller only, no featuring, and going live needs an admin's approval
             current = p["status"] if p else "draft"
             fields.update(seller_id=sc["id"], is_featured=p["is_featured"] if p else 0)
@@ -741,3 +741,39 @@ def audit_log():
     rows = query("SELECT a.*, u.email, u.wallet_address FROM audit_log a LEFT JOIN users u ON u.id=a.actor_user_id "
                  "ORDER BY a.id DESC LIMIT 500")
     return render_template("admin/audit.html", rows=rows)
+
+
+# ---------------- DogeWorld games ----------------
+@bp.route("/games", methods=["GET", "POST"])
+@role_required("admin")
+def games():
+    from .. import games as g
+    if request.method == "POST":
+        f = request.form
+        key = f.get("key", "")
+        row = g.game(key)
+        if f.get("grant_to") is not None:
+            addr = (f.get("grant_to") or "").strip()
+            n = int(f.get("grant_n") or 0) if (f.get("grant_n") or "").lstrip("-").isdigit() else 0
+            u = query("SELECT id FROM users WHERE wallet_address=?", (addr,), one=True)
+            if not u or not (-1000 <= n <= 1000) or n == 0:
+                flash("Grant: enter a wallet address that has signed in, and a number of entries (1 to 1000, or negative to remove).", "err")
+            else:
+                con = get_db()
+                with transaction(con):
+                    g.grant(con, u["id"], n)
+                audit("games.grant", "user", u["id"], entries=n)
+                flash(f"{'Granted' if n > 0 else 'Removed'} {abs(n)} game entries.", "ok")
+            return redirect(url_for("admin.games"))
+        if not row:
+            abort(404)
+        name = (f.get("name") or row["name"]).strip()[:60] or row["name"]
+        execute("UPDATE games SET name=?, tagline=?, enabled=?, ranked_enabled=?, sort_order=?, updated_at=? WHERE key=?",
+                (name, (f.get("tagline") or "")[:160], 1 if f.get("enabled") else 0, 1 if f.get("ranked_enabled") else 0,
+                 int(f.get("sort_order") or 0) if (f.get("sort_order") or "0").lstrip("-").isdigit() else row["sort_order"], now(), key))
+        audit("games.save", "game", None, key=key, enabled=bool(f.get("enabled")), ranked=bool(f.get("ranked_enabled")))
+        flash(f"{name} saved. Players see the change next time they open DogeWorld.", "ok")
+        return redirect(url_for("admin.games"))
+    passes = query("SELECT id, title, status, game_entries, price_currency, price_minor FROM products WHERE game_entries IS NOT NULL ORDER BY game_entries")
+    played = {r["game"]: r for r in query("SELECT game, COUNT(*) n, SUM(ranked) r FROM matches WHERE started_at>? GROUP BY game", (now() - 30 * 86400,))}
+    return render_template("admin/games.html", games=g.all_games(), passes=passes, played=played)

@@ -95,18 +95,33 @@ def api_ticket():
                     "url": current_app.config.get("DOGEWORLD_REALTIME_URL")})
 
 
-# ---------------- Doge Fight Club ----------------
+# ---------------- Games: Game Pass, Fight Club, Chess, Blocks, Poker, ... ----------------
+def _pass_url():
+    from .. import games
+    p = games.pass_product()
+    return url_for("shop.product", slug=p["slug"]) if p else None
+
+
 @bp.get("/api/fightclub")
 def api_fightclub():
     from .. import fightclub
-    from ..db import query as q
     u = _player()
-    p = q("SELECT slug FROM products WHERE fight_credits IS NOT NULL AND status='active' ORDER BY fight_credits LIMIT 1", one=True)
     return jsonify({
         "leaderboard": fightclub.leaderboard(10),
         "me": ({"credits": fightclub.credits(u["id"]), **fightclub.fighter(u["id"])} if u else None),
-        "pass_url": url_for("shop.product", slug=p["slug"]) if p else None,
+        "pass_url": _pass_url(),
     })
+
+
+@bp.get("/api/games")
+def api_games():
+    from .. import games
+    u = _player()
+    out = []
+    for g in games.public_games():
+        out.append({**g, "leaderboard": games.leaderboard(g["key"], 10),
+                    "me": games.stats(u["id"], g["key"]) if u else None})
+    return jsonify({"games": out, "entries": games.entries(u["id"]) if u else 0, "pass_url": _pass_url()})
 
 
 def _internal_body():
@@ -128,6 +143,40 @@ def _internal_body():
     if abs(int(body.get("ts", 0)) - int(time.time())) > 60:
         abort(403)
     return body
+
+
+@bp.post("/internal/match/start")
+def internal_match_start():
+    from .. import games
+    from ..db import get_db, transaction
+    b = _internal_body()
+    uids = b.get("uids")
+    con = get_db()
+    try:
+        with transaction(con):
+            mid = games.start_match(con, str(b.get("match_id", ""))[:40], str(b.get("game", ""))[:20], uids, bool(b.get("ranked")))
+    except games.GameError as e:
+        return jsonify({"ok": False, "code": e.code, "error": str(e)}), 409
+    out = {"ok": True, "id": mid}
+    if b.get("ranked"):
+        out["entries"] = {str(u): games.entries(u) for u in uids if u}
+    return jsonify(out)
+
+
+@bp.post("/internal/match/result")
+def internal_match_result():
+    from .. import games
+    from ..db import get_db, transaction
+    b = _internal_body()
+    con = get_db()
+    try:
+        with transaction(con):
+            m = games.finish_match(con, str(b.get("match_id", ""))[:40], b.get("places"), str(b.get("method", "")),
+                                   b.get("detail"), b.get("scores"))
+    except (games.GameError, ValueError, TypeError) as e:
+        return jsonify({"ok": False, "code": getattr(e, "code", "bad_request"), "error": str(e)}), 409
+    uids = [r["user_id"] for r in get_db().execute("SELECT user_id FROM match_players WHERE match_id=?", (m["id"],)) if r["user_id"]]
+    return jsonify({"ok": True, "status": m["status"], "cards": {str(u): games.card(u) for u in uids}})
 
 
 @bp.post("/internal/fight/start")
