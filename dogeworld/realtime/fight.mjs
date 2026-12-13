@@ -24,7 +24,7 @@ export class FightClub {
     this.storeCall = storeCall || ((path, body) => signedPost(this.storeUrl + path, body, this.secret));
   }
 
-  busy(p) { return !!p.fightId; }
+  busy(p) { return !!(p.fightId || p.matchId || p.tableId); }
 
   // ---------- invitations ----------
   challenge(p, to, ranked) {

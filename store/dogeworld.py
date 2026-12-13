@@ -223,6 +223,11 @@ def _games_card(user_id):
     return games.card(user_id)
 
 
+def _games_open():
+    from . import games
+    return [{"key": g["key"], "ranked": g["ranked"]} for g in games.public_games()]
+
+
 def issue_ticket(user, zone):
     """HMAC-SHA256 ticket: base64url(json).base64url(sig). Verified by dogeworld/realtime/server.mjs."""
     if zone not in ZONES:
@@ -235,6 +240,7 @@ def issue_ticket(user, zone):
         "zone": zone, "role": user["role"], "exp": now() + TICKET_TTL, "nonce": secrets.token_urlsafe(9),
         "fight": _fight_card(user["id"]),
         "games": _games_card(user["id"]),
+        "games_open": _games_open(),
     }
     raw = json.dumps(body, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode()
     sig = hmac.new(_secret(), raw, hashlib.sha256).digest()

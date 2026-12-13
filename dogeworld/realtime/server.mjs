@@ -11,10 +11,11 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { FightClub, OCTAGON } from './fight.mjs';
+import { Arcade, ARCADE } from './arcade.mjs';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 export const LIMITS = {
-  maxPayload: 4096,
+  maxPayload: 16384,
   helloTimeoutMs: 5000,
   tickMs: 100,             // 10 state snapshots per second
   maxSpeed: 9,             // metres per second (run speed 7 + slack)
@@ -35,7 +36,7 @@ const b64u = (buf) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, 
 const unb64u = (s) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
 
 export function verifyTicket(ticket, secret, nowSec = Math.floor(Date.now() / 1000)) {
-  if (typeof ticket !== 'string' || ticket.length > 4000) return null;
+  if (typeof ticket !== 'string' || ticket.length > 12000) return null;
   const parts = ticket.split('.');
   if (parts.length !== 2) return null;
   const raw = unb64u(parts[0]);
@@ -131,7 +132,7 @@ class Bucket {
 
 // ---------- server ----------
 export function createWorldServer({ secret, zones = {}, allowedOrigins = [], allowNoOrigin = false, path = '/dogeworld/ws', log = defaultLog,
-                                   storeUrl = 'http://127.0.0.1:5080', storeCall = null, fightRules = null } = {}) {
+                                   storeUrl = 'http://127.0.0.1:5080', storeCall = null, fightRules = null, gameRules = {} } = {}) {
   if (!secret || secret.length < 16) throw new Error('DOGEWORLD_TICKET_SECRET must be set (16+ characters)');
   const players = new Map();       // pid -> player
   const byUid = new Map();         // uid -> pid  (one live session per account)
@@ -139,6 +140,8 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
   const pendingHighfives = new Map(); // `${from}>${to}` -> time
   const zoneCfg = (z) => zones[z] || null;
   const club = new FightClub({ secret, storeUrl, storeCall, players, log, rules: fightRules,
+    send: (p, m) => p.conn.send(m), broadcast: (zone, m) => broadcast(zone, m) });
+  const arcade = new Arcade({ secret, storeUrl, storeCall, players, log, rules: gameRules,
     send: (p, m) => p.conn.send(m), broadcast: (zone, m) => broadcast(zone, m) });
 
   const server = http.createServer((req, res) => {
@@ -166,7 +169,12 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
 
   function publicPlayer(p) {
     return { id: p.pid, name: p.name, look: p.look, x: round(p.x), z: round(p.z), ry: round(p.ry), anim: p.anim, role: p.role === 'admin' ? 'admin' : undefined,
-             fight: p.fight || null, fighting: !!p.fightId };
+             fight: p.fight || null, fighting: !!p.fightId, playing: !!p.matchId, titles: titles(p) };
+  }
+
+  function titles(p) {
+    const g = p.games?.games || {};
+    return Object.keys(g).filter((k) => g[k]?.champion).slice(0, 8);
   }
 
   function zonePlayers(zone) { return [...players.values()].filter((p) => p.zone === zone); }
@@ -190,6 +198,7 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
     const p = {
       pid: body.pid, uid: body.uid, name: clean(body.name, 20) || 'Doge', look: body.look || {}, role: body.role,
       emotes: new Set(Array.isArray(body.emotes) ? body.emotes : []), zone: body.zone, fight: body.fight || null, fightId: null,
+      games: body.games || null, gamesOpen: Array.isArray(body.games_open) ? body.games_open : null, matchId: null, tableId: null,
       x: sx + (Math.random() - 0.5) * 4, z: sz + (Math.random() - 0.5) * 4, ry: Math.PI, anim: 'idle',
       lastMoveAt: Date.now(), lastActive: Date.now(), moveWindow: { at: Date.now(), n: 0 },
       chat: new Bucket(LIMITS.chatBurst, LIMITS.chatRefillMs), emote: new Bucket(LIMITS.emoteBurst, LIMITS.emoteRefillMs),
@@ -197,8 +206,9 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
     };
     conn.player = p;
     players.set(p.pid, p); byUid.set(p.uid, p.pid);
-    conn.send({ t: 'welcome', you: publicPlayer(p), zone: { id: p.zone, name: cfg.name }, players: zonePlayers(p.zone).filter((q) => q !== p).map(publicPlayer), limits: { chatMax: LIMITS.chatMax, worldRadius: LIMITS.worldRadius }, octagon: OCTAGON });
+    conn.send({ t: 'welcome', you: publicPlayer(p), zone: { id: p.zone, name: cfg.name }, players: zonePlayers(p.zone).filter((q) => q !== p).map(publicPlayer), limits: { chatMax: LIMITS.chatMax, worldRadius: LIMITS.worldRadius }, octagon: OCTAGON, arcade: ARCADE });
     for (const m of club.snapshot(p.zone)) conn.send(m);
+    for (const m of arcade.current(p.zone)) conn.send(m);
     broadcast(p.zone, { t: 'join', p: publicPlayer(p) }, p.pid);
     log('join', { pid: p.pid, zone: p.zone });
   }
@@ -235,6 +245,7 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
         if (!body || body.uid !== p.uid || usedNonces.has(body.nonce)) return p.conn.send({ t: 'error', code: 'bad_ticket' });
         usedNonces.set(body.nonce, body.exp);
         p.look = body.look || {}; p.name = clean(body.name, 20) || p.name; p.emotes = new Set(body.emotes || []); p.fight = body.fight || p.fight;
+        p.games = body.games || p.games; if (Array.isArray(body.games_open)) p.gamesOpen = body.games_open;
         return broadcast(p.zone, { t: 'look', id: p.pid, name: p.name, look: p.look });
       }
       case 'report': {
@@ -254,7 +265,7 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
       case 'fight_decline': return club.decline(p, String(m.from || ''));
       case 'fight_act': return typeof m.move === 'string' && club.act(p, m.move);
       case 'fight_forfeit': return club.forfeit(p);
-      default: return;
+      default: if (m.t.startsWith('arcade_')) return arcade.handle(p, m); return;
     }
   }
 
@@ -314,6 +325,7 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
     const p = conn.player;
     if (!p || players.get(p.pid) !== p) return;
     club.leave(p);
+    arcade.leave(p);
     players.delete(p.pid);
     if (byUid.get(p.uid) === p.pid) byUid.delete(p.uid);
     broadcast(p.zone, { t: 'leave', id: p.pid });
@@ -331,15 +343,19 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
       byZone.get(p.zone).push([p.pid, round(p.x), round(p.z), round(p.ry), p.anim]);
     }
     for (const [zone, ps] of byZone) broadcast(zone, { t: 'state', ps });
-    for (const zone of new Set([...players.values()].map((q) => q.zone))) for (const m of club.snapshot(zone)) broadcast(zone, m);
+    for (const zone of new Set([...players.values()].map((q) => q.zone))) {
+      for (const m of club.snapshot(zone)) broadcast(zone, m);
+      for (const m of arcade.snapshot(zone)) broadcast(zone, m);
+    }
     for (const [k, at] of pendingHighfives) if (now - at > LIMITS.highfiveWindowMs) pendingHighfives.delete(k);
   }, LIMITS.tickMs);
   tick.unref();
-  const fightTick = setInterval(() => club.tick(), 50);   // hit timing and stamina at 20 Hz
+  const fightTick = setInterval(() => { club.tick(); arcade.tick(); }, 50);   // hit timing, clocks, bots at 20 Hz
   fightTick.unref();
 
   server.on('close', () => { clearInterval(tick); clearInterval(fightTick); });
   server.club = club;
+  server.arcade = arcade;
   server.players = players;
   return server;
 }
