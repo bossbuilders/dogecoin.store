@@ -37,6 +37,8 @@ def create_app(env=None, overrides=None):
 
     @app.before_request
     def _csrf():
+        if request.path.startswith("/dogeworld/internal/"):   # live server -> store, HMAC-signed instead (views/dogeworld.py)
+            return
         check_csrf()
 
     app.after_request(security_headers)

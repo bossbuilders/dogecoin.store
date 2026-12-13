@@ -18,12 +18,19 @@ BLOCK = """location = /dogeworld/ws {
     """
 
 
+INTERNAL = """location ^~ /dogeworld/internal/ { return 404; }   # live server -> store only, never from outside
+    """
+
+
 def add(text):
-    if "/dogeworld/ws" in text:
-        return text, False
-    new, n = re.subn(r"(?m)^(\s*)location / \{(?=[^}]*proxy_pass http://127\.0\.0\.1:5080)",
-                     lambda m: m.group(1) + BLOCK + "location / {", text)
-    return new, n > 0
+    changed = False
+    for marker, block in (("/dogeworld/ws", BLOCK), ("/dogeworld/internal/", INTERNAL)):
+        if marker in text:
+            continue
+        text, n = re.subn(r"(?m)^(\s*)location / \{(?=[^}]*proxy_pass http://127\.0\.0\.1:5080)",
+                          lambda m, b=block: m.group(1) + b + "location / {", text)
+        changed = changed or n > 0
+    return text, changed
 
 
 if __name__ == "__main__":

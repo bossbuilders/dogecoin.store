@@ -115,6 +115,8 @@ def checkout():
         if q:
             from .. import dogeworld
             errors += dogeworld.cart_problems(q.lines, me)
+            from .. import fightclub
+            errors += fightclub.cart_problems(q.lines, me)
         if not errors and q:
             try:
                 o = orders.create(q, email, me["id"] if me else None, ship if q.requires_shipping else None,

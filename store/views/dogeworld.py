@@ -93,3 +93,75 @@ def api_ticket():
         return jsonify({"ok": False, "error": str(e)}), 400
     return jsonify({"ok": True, "ticket": ticket, "expires_at": body["exp"], "player_id": body["pid"],
                     "url": current_app.config.get("DOGEWORLD_REALTIME_URL")})
+
+
+# ---------------- Doge Fight Club ----------------
+@bp.get("/api/fightclub")
+def api_fightclub():
+    from .. import fightclub
+    from ..db import query as q
+    u = _player()
+    p = q("SELECT slug FROM products WHERE fight_credits IS NOT NULL AND status='active' ORDER BY fight_credits LIMIT 1", one=True)
+    return jsonify({
+        "leaderboard": fightclub.leaderboard(10),
+        "me": ({"credits": fightclub.credits(u["id"]), **fightclub.fighter(u["id"])} if u else None),
+        "pass_url": url_for("shop.product", slug=p["slug"]) if p else None,
+    })
+
+
+def _internal_body():
+    """Live server -> store. Only from this machine, signed with the shared ticket secret, fresh timestamp."""
+    import hashlib
+    import hmac as _hmac
+    import json as _json
+    if request.remote_addr not in ("127.0.0.1", "::1"):
+        abort(404)
+    secret = current_app.config.get("DOGEWORLD_TICKET_SECRET")
+    raw = request.get_data(cache=False) or b""
+    sig = request.headers.get("X-DogeWorld-Signature", "")
+    if not secret or not _hmac.compare_digest(sig, _hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()):
+        abort(403)
+    try:
+        body = _json.loads(raw)
+    except ValueError:
+        abort(400)
+    if abs(int(body.get("ts", 0)) - int(time.time())) > 60:
+        abort(403)
+    return body
+
+
+@bp.post("/internal/fight/start")
+def internal_fight_start():
+    from .. import fightclub
+    from ..db import get_db, transaction
+    b = _internal_body()
+    con = get_db()
+    try:
+        with transaction(con):
+            fid = fightclub.start_fight(con, str(b.get("fight_id", ""))[:40], b.get("a_uid"), b.get("b_uid"), bool(b.get("ranked")))
+    except fightclub.FightError as e:
+        return jsonify({"ok": False, "code": e.code, "error": str(e)}), 409
+    out = {"ok": True, "id": fid}
+    if b.get("ranked"):
+        out["credits"] = {str(b["a_uid"]): fightclub.credits(b["a_uid"]), str(b["b_uid"]): fightclub.credits(b["b_uid"])}
+    return jsonify(out)
+
+
+@bp.post("/internal/fight/result")
+def internal_fight_result():
+    from .. import fightclub
+    from ..db import get_db, transaction
+    b = _internal_body()
+    con = get_db()
+    try:
+        with transaction(con):
+            f = fightclub.finish_fight(con, str(b.get("fight_id", ""))[:40], b.get("winner_uid"), b.get("method", ""),
+                                       b.get("rounds", 0), b.get("detail"))
+    except fightclub.FightError as e:
+        return jsonify({"ok": False, "code": e.code, "error": str(e)}), 409
+    cards = {}
+    for uid in (f.get("a_user_id"), f.get("b_user_id")):
+        if uid:
+            fi = fightclub.fighter(uid)
+            cards[str(uid)] = {"rating": fi["rating"], "wins": fi["wins"], "losses": fi["losses"], "champion": fi["champion"]}
+    return jsonify({"ok": True, "status": f["status"], "cards": cards})

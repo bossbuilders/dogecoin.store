@@ -112,6 +112,8 @@ def product_edit(pid=None):
                 flash("Unknown DogeWorld item.", "err")
                 return redirect(request.url)
             fields["dogeworld_item_key"] = key
+            fc = (f.get("fight_credits") or "").strip()
+            fields["fight_credits"] = int(fc) if fc.isdigit() and 1 <= int(fc) <= 1000 else None
         if sc:  # merchants: own seller only, no featuring, and going live needs an admin's approval
             current = p["status"] if p else "draft"
             fields.update(seller_id=sc["id"], is_featured=p["is_featured"] if p else 0)
