@@ -108,15 +108,19 @@ export function buildGenesisPlaza(scene, { low = false } = {}) {
     storefront(g, { x: 38, z: -14, ry: -Math.PI * 0.4, title: 'Tip Jar', sub: 'Tip the builders in Ð', href: '/tip/', label: 'Open the tip jar' }),
     storefront(g, { x: -30, z: 28, ry: Math.PI * 0.8, title: 'Sellers', sub: 'Dogecoin businesses', href: '/sellers', label: 'Meet the sellers' }),
     storefront(g, { x: 30, z: 28, ry: -Math.PI * 0.8, title: 'Studio', sub: 'Design your own', href: '/design-your-own', label: 'Open the design studio' }),
+    storefront(g, { x: 0, z: 54, ry: Math.PI, w: 18, h: 12, title: 'Doge Fight Club', sub: 'Spar free · Ranked with a Fight Pass', href: '#fightclub', label: 'Enter the Doge Fight Club' }),
   ];
+  const octagon = buildOctagon(g);
   // Colliders: circles around the monument and each building (doors stay reachable).
   const colliders = [{ x: 0, z: 0, r: 8 }];
-  for (const s of spots) colliders.push({ x: s.center.x, z: s.center.z, r: 4.6 });
+  for (const s of spots) colliders.push({ x: s.center.x, z: s.center.z, r: s.center.z > 50 ? 6 : 4.6 });
+  colliders.push({ x: OCTAGON.x, z: OCTAGON.z, r: OCTAGON.r + 0.8, cage: true });   // fighters are let inside
   return {
-    group: g, spawn: new THREE.Vector3(0, 0, 18), radius: 88, spots, colliders,
+    group: g, spawn: new THREE.Vector3(0, 0, 18), radius: 88, spots, colliders, octagon,
     update(t, reduced) {
       if (!reduced) { mon.D.rotation.y = t * 0.4; mon.halo.rotation.z = t * 0.2; }
       for (const s of spots) s.pad.material.opacity = 0.55 + Math.sin(t * 2.5) * (reduced ? 0 : 0.25);
+      octagon.update(t, reduced);
     },
   };
 }
@@ -136,6 +140,65 @@ export const ZONES = {
   'business-district': (scene) => buildSimpleZone(scene, 'Business District'),
   marketplace: (scene) => buildSimpleZone(scene, 'Marketplace'),
 };
+
+// ---------------- Doge Fight Club octagon ----------------
+export const OCTAGON = { x: 0, z: 40, r: 5.4 };   // must match dogeworld/realtime/fight.mjs
+
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+
+function buildOctagon(parent) {
+  const g = new THREE.Group(); g.position.set(OCTAGON.x, 0, OCTAGON.z); parent.add(g);
+  const R = OCTAGON.r + 0.6;
+  // canvas floor with the gold Ð and Fight Club lettering
+  const floorTex = canvasTex(1024, 1024, (c, w, h) => {
+    c.fillStyle = '#1c1a17'; c.fillRect(0, 0, w, h);
+    c.strokeStyle = '#3a342a'; c.lineWidth = 3; c.beginPath(); c.arc(w / 2, h / 2, 380, 0, Math.PI * 2); c.stroke();
+    c.fillStyle = '#F5C242'; c.font = '400 360px Georgia, serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('Ð', w / 2, h / 2 + 20);
+    c.font = '700 56px "DM Sans", system-ui, sans-serif'; c.fillText('DOGE FIGHT CLUB', w / 2, h / 2 + 300);
+  });
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(R, R + 0.15, 0.14, 8), [
+    new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.6 }),
+    new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.85 }),
+    new THREE.MeshStandardMaterial({ color: 0x111111 })]);
+  floor.position.y = 0.07; floor.rotation.y = Math.PI / 8; floor.receiveShadow = true; g.add(floor);
+  // posts, padded tops, chain-link cage, gold top rail
+  const post = new THREE.MeshStandardMaterial({ color: 0x0d0d0d, roughness: 0.4, metalness: 0.6 });
+  const pad = new THREE.MeshStandardMaterial({ color: 0xF5C242, roughness: 0.5 });
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const x = Math.sin(a) * R, z = Math.cos(a) * R;
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.2, 10), post); p.position.set(x, 1.15, z); p.castShadow = true; g.add(p);
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.35, 12), pad); t.position.set(x, 2.3, z); g.add(t);
+  }
+  const mesh = canvasTex(256, 256, (c, w, h) => {
+    c.clearRect(0, 0, w, h); c.strokeStyle = 'rgba(200,200,200,0.9)'; c.lineWidth = 2;
+    for (let i = -h; i < w + h; i += 22) { c.beginPath(); c.moveTo(i, 0); c.lineTo(i + h, h); c.stroke(); c.beginPath(); c.moveTo(i, h); c.lineTo(i + h, 0); c.stroke(); }
+  });
+  mesh.wrapS = mesh.wrapT = THREE.RepeatWrapping; mesh.repeat.set(14, 2);
+  const cage = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 1.9, 8, 1, true),
+    new THREE.MeshBasicMaterial({ map: mesh, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+  cage.position.y = 1.15; cage.rotation.y = Math.PI / 8; g.add(cage);
+  const rail = new THREE.Mesh(new THREE.TorusGeometry(R, 0.05, 6, 8), new THREE.MeshStandardMaterial({ color: 0xF5C242, metalness: 1, roughness: 0.3 }));
+  rail.rotation.set(Math.PI / 2, 0, Math.PI / 8); rail.position.y = 2.1; g.add(rail);
+  // arena lights over the cage
+  const spot = new THREE.SpotLight(0xfff1d6, 90, 20, Math.PI / 5, 0.5, 1.5); spot.position.set(0, 9, 0); spot.target = floor; g.add(spot);
+  for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4; glow(g, Math.sin(a) * (R + 0.8), 3.2, Math.cos(a) * (R + 0.8), 2.4); }
+  // simple stepped seating on three sides
+  const seat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.8 });
+  for (let row = 0; row < 3; row++) {
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(R + 3 + row * 1.2, R + 3 + row * 1.2, 0.4 + row * 0.4, 32, 1, true, Math.PI * 0.6, Math.PI * 0.8), seat);
+    ring.position.y = 0.2 + row * 0.2; g.add(ring);
+  }
+  const banner = new THREE.Mesh(new THREE.PlaneGeometry(4, 1), new THREE.MeshBasicMaterial({ map: canvasTex(512, 128, (c, w, h) => {
+    c.fillStyle = '#0b0b0b'; c.fillRect(0, 0, w, h); c.fillStyle = '#F5C242'; c.font = '700 54px "DM Sans", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('FIGHT NIGHT', w / 2, h / 2);
+  }), side: THREE.DoubleSide }));
+  banner.position.set(0, 4.2, 0); g.add(banner);
+  return { group: g, banner, update(t, reduced) { if (!reduced) banner.rotation.y = t * 0.5; } };
+}
 
 export function setupSky(scene, renderer, { low = false } = {}) {
   // Golden-hour look: filmic tone mapping, a warm dusk sky dome, soft reflections for gold and leather.

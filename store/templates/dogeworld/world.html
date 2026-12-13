@@ -24,6 +24,7 @@
     <button type="button" data-panel="wardrobe">Wardrobe</button>
     <button type="button" data-panel="players">Players <span id="player-count">0</span></button>
     <button type="button" id="btn-dogeai" class="dw-gold">DogeAI</button>
+    <button type="button" id="btn-fightclub">Fight Club</button>
     <a href="{{ url_for('shop.category', slug='dogeworld') }}">Shop</a>
     <a href="{{ url_for('account.home') }}">Wallet</a>
   </nav>
@@ -52,6 +53,17 @@
     <div class="dw-ai-actions"><button type="button" class="dw-btn" id="ai-find">Walk to DogeAI</button><button type="button" class="dw-btn hidden" id="ai-summon">Summon DogeAI</button></div>
   </section>
 
+  <section class="dw-panel hidden" id="panel-fightclub" role="dialog" aria-label="Doge Fight Club">
+    <div class="dw-panel-head"><h2>Doge Fight Club</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
+    <p class="fc-record" id="fc-record"></p>
+    <p class="dw-note" id="fc-credits"></p>
+    <div class="dw-ai-actions"><button type="button" class="dw-btn" id="fc-spar">Spar with DogeAI (free)</button><a class="dw-btn hidden" id="fc-pass" href="#">Get a Fight Pass</a></div>
+    <p class="dw-note">Tap a player and choose <b>Spar</b> (free) or <b>Ranked fight</b> (uses 1 fight from each fighter's pass). Wins earn rating and the champion title, not money.</p>
+    <p class="dw-note">Controls: J jab · K cross · L kick · O takedown · Space dodge · hold I to block.</p>
+    <h3>Leaderboard</h3>
+    <ol class="fc-board" id="fc-board"></ol>
+  </section>
+
   <section class="dw-panel hidden" id="panel-settings" role="dialog" aria-label="Settings">
     <div class="dw-panel-head"><h2>Settings</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
     <label class="dw-check"><input type="checkbox" id="opt-reduced-motion"> Reduce motion</label>
@@ -66,7 +78,22 @@
       <button type="button" data-interact="highfive">High five</button>
       <button type="button" data-interact="follow">Follow</button>
     </div>
+    <div class="dw-target-actions dw-fight-actions">
+      <button type="button" data-fight="spar">Spar</button>
+      <button type="button" data-fight="ranked">Ranked fight</button>
+    </div>
   </div>
+
+  <div class="fight-hud hidden" id="fight-hud" aria-live="polite">
+    <div class="fh-side"><b id="fh-a-name"></b><div class="fh-bar"><i id="fh-a-hp"></i></div><div class="fh-bar st"><i id="fh-a-st"></i></div></div>
+    <div class="fh-mid"><span id="fh-round"></span><b id="fh-time"></b></div>
+    <div class="fh-side r"><b id="fh-b-name"></b><div class="fh-bar"><i id="fh-b-hp"></i></div><div class="fh-bar st"><i id="fh-b-st"></i></div></div>
+  </div>
+  <div class="fight-controls hidden" id="fight-controls" aria-label="Fight moves"></div>
+  <div class="fight-invite hidden" id="fight-invite" role="alertdialog" aria-label="Fight challenge">
+    <p id="fi-text"></p><div><button type="button" class="dw-btn dw-gold" data-inv="accept">Accept</button><button type="button" class="dw-btn" data-inv="decline">Decline</button></div>
+  </div>
+  <div class="fight-banner hidden" id="fight-banner" aria-live="assertive"><b id="fb-big"></b><span id="fb-small"></span></div>
 
   <div class="dw-toast hidden" id="toast" role="status" aria-live="polite"></div>
 

@@ -62,7 +62,7 @@ function torsoProfile(b, k) {
   const at = (y) => { for (let i = 1; i < key.length; i++) if (y <= key[i][0]) { const [y0, r0] = key[i - 1], [y1, r1] = key[i]; return r0 + (r1 - r0) * (y - y0) / (y1 - y0); } return 0; };
   const pts = [];
   for (let i = 0; i < TORSO_N; i++) { const y = TORSO_Y0 + (TORSO_Y1 - TORSO_Y0) * i / (TORSO_N - 1); pts.push([Math.max(at(y) * b, i === 0 || i === TORSO_N - 1 ? 0 : 0.02), y]); }
-  return { geo: lathe(pts, 40), shoulder: 0.38 * k * b };
+  return { geo: lathe(pts, 40), shoulder: (k > 1 ? 0.37 * k : 0.39) * b };   // arms hang just outside the chest
 }
 const ty = (y) => (1 - (y - TORSO_Y0) / (TORSO_Y1 - TORSO_Y0)) * 512;   // body height -> texture row
 const textures = new Map();
@@ -209,7 +209,7 @@ export class Avatar {
     const sx = torso.shoulder;
     // shoulders, arms (upper + forearm), cuffs, paws. Pivot at the shoulder for animation.
     for (const side of [-1, 1]) {
-      mesh(ball(0.15 * b * (ex ? 1.2 : 1), 24), top ? cloth(suitC) : furM, sx * side, 1.74, 0, this.body).scale.set(1.15, 0.8, 0.95);
+      mesh(ball(0.13 * b * (ex ? 1.18 : 1), 24), top ? cloth(suitC) : furM, sx * side * 0.95, 1.73, 0, this.body).scale.set(0.85, 0.75, 0.9);   // deltoid, not a pad
       const arm = new THREE.Group(); arm.position.set(sx * side, 1.74, 0); this.body.add(arm);
       const sleeve = top ? cloth(suitC) : furM;
       mesh(cap(0.105 * b * (ex ? 1.25 : 1), 0.24, 16), sleeve, 0, -0.18, 0, arm);                 // upper arm (biceps)
@@ -229,15 +229,15 @@ export class Avatar {
     // Shiba brow dots, flat triangular ears with cream insides. Scaled so the body reads heroic, not chibi.
     const h = new THREE.Group(); h.position.set(0, 2.2, 0.03); h.scale.setScalar(0.86); this.body.add(h); p.head = h;
     mesh(ball(0.36, 36), furM, 0, 0, 0, h).scale.set(1.0, 0.9, 0.96);
-    mesh(ball(0.17, 32), furM, 0, -0.04, 0.3, h).scale.set(0.82, 0.62, 1.35);                       // muzzle bridge
-    mesh(ball(0.17, 32), creamM, 0, -0.11, 0.29, h).scale.set(0.92, 0.6, 1.32);                     // muzzle underside
-    for (const s of [-1, 1]) mesh(ball(0.13, 28), creamM, 0.16 * s, -0.13, 0.17, h).scale.set(0.95, 0.72, 0.75);  // cheeks
+    mesh(ball(0.17, 32), furM, 0, -0.05, 0.27, h).scale.set(0.9, 0.62, 1.12);                       // muzzle bridge
+    mesh(ball(0.17, 32), creamM, 0, -0.11, 0.27, h).scale.set(1.0, 0.62, 1.1);                      // muzzle underside
+    for (const s of [-1, 1]) mesh(ball(0.15, 28), creamM, 0.17 * s, -0.12, 0.15, h).scale.set(1.0, 0.8, 0.8);    // cheeks
     mesh(ball(0.12, 24), creamM, 0, -0.22, 0.12, h).scale.set(1.1, 0.6, 1);                       // chin
-    mesh(ball(0.055, 18), mat(0x0d0d0d, { rough: 0.25, clear: 1 }), 0, -0.03, 0.52, h).scale.set(1.3, 0.85, 0.9);  // nose
-    mesh(new THREE.TorusGeometry(0.035, 0.009, 6, 14, Math.PI), mat(0x1a0d06), 0, -0.13, 0.48, h).rotation.z = Math.PI;  // smile
+    mesh(ball(0.058, 18), mat(0x0d0d0d, { rough: 0.25, clear: 1 }), 0, -0.04, 0.46, h).scale.set(1.3, 0.85, 0.9);  // nose
+    mesh(new THREE.TorusGeometry(0.035, 0.009, 6, 14, Math.PI), mat(0x1a0d06), 0, -0.13, 0.43, h).rotation.z = Math.PI;  // smile
     const eyeM = mat(0x24130a, { rough: 0.15, clear: 1 });
     for (const s of [-1, 1]) {
-      const eye = mesh(ball(0.048, 20), eyeM, 0.125 * s, 0.05, 0.3, h); eye.scale.set(1.35, 0.85, 0.6); eye.rotation.z = 0.2 * s;  // almond
+      const eye = mesh(ball(0.054, 20), eyeM, 0.125 * s, 0.05, 0.3, h); eye.scale.set(1.3, 0.9, 0.6); eye.rotation.z = 0.18 * s;  // almond
       mesh(ball(0.013, 8), mat(0xffffff, { rough: 0.05 }), 0.125 * s + 0.02, 0.07, 0.33, h);
       mesh(ball(0.04, 14), creamM, 0.12 * s, 0.14, 0.29, h).scale.set(1.4, 0.7, 0.5);              // brow dots
       const ear = new THREE.Group(); ear.position.set(0.19 * s, 0.25, -0.01); ear.rotation.set(-0.12, 0, -0.3 * s); h.add(ear);
@@ -334,6 +334,11 @@ export class Avatar {
 
   playEmote(key, ms = 2200) { this.emote = key; this.emoteUntil = performance.now() + ms; }
 
+  // ---- Fight Club ----
+  setFighting(on) { this.fighting = on; if (!on) { this.fightMove = null; this.knockedOut = false; } }
+  fightAct(move, ms = 450) { this.fightMove = move; this.fightUntil = performance.now() + ms; this.fightStart = performance.now(); }
+  knockout() { this.knockedOut = true; this.koAt = performance.now(); }
+
   update(dt, reducedMotion) {
     this.t += dt;
     const now = performance.now();
@@ -341,6 +346,9 @@ export class Avatar {
     if (this.emote && now > this.emoteUntil) this.emote = null;
     if (this.highlight) this.highlight.rotation.z += dt;
     if (this.mixer) {                    // GLB: named animation clips (see models.js)
+      if (this.fightMove && now > this.fightUntil) this.fightMove = null;
+      if (this.knockedOut && this.actions.ko) { this._play('ko'); this.mixer.update(dt); return; }
+      if (this.fightMove && this.actions[this.fightMove]) { this._play(this.fightMove); this.mixer.update(dt); return; }
       const emoteClip = { 'emote-wave': 'wave', 'emote-highfive': 'highfive', 'emote-dance': 'dance', 'emote-sit': 'sit', 'emote-moon': 'cheer' }[this.emote];
       this._play(emoteClip && this.actions[emoteClip] ? emoteClip : this.anim);
       this.mixer.update(reducedMotion ? dt * 0.6 : dt);
@@ -352,7 +360,8 @@ export class Avatar {
     const k = reducedMotion ? 0.3 : 1;
     p.legL.rotation.x = swing * k; p.legR.rotation.x = -swing * k;
     p.armL.rotation.set(-swing * 0.7 * k, 0, 0.06); p.armR.rotation.set(swing * 0.7 * k, 0, -0.06);
-    this.body.position.y = 0; this.body.rotation.set(0, 0, 0);
+    this.body.position.set(0, 0, 0); this.body.rotation.set(0, 0, 0);
+    if (p.foreL) p.foreL.rotation.x = -0.12; if (p.foreR) p.foreR.rotation.x = -0.12;
     p.head.rotation.set(0, Math.sin(this.t * 0.7) * 0.08 * k, 0);
     p.tail.rotation.z = Math.sin(this.t * 6) * 0.3 * k;
     if (this.anim === 'walk' || this.anim === 'run') this.body.position.y = Math.abs(Math.sin(this.t * speed)) * 0.04 * k;
@@ -374,6 +383,38 @@ export class Avatar {
         p.head.rotation.x = -0.4;
         break;
       }
+      default: break;
+    }
+    if (this.fighting) this._fightPose(now, k);
+  }
+
+  _fightPose(now, k) {
+    const p = this.parts;
+    if (this.fightMove && now > this.fightUntil) this.fightMove = null;
+    if (this.knockedOut) {                         // fall back onto the canvas
+      const a = Math.min(1, (now - this.koAt) / 500);
+      this.body.rotation.x = -1.45 * a; this.body.position.y = 0.25 * a;
+      p.armL.rotation.set(-0.3, 0, 1.2 * a); p.armR.rotation.set(-0.3, 0, -1.2 * a);
+      return;
+    }
+    const fL = p.foreL, fR = p.foreR;
+    // guard: fists up by the chin, slight crouch
+    p.armL.rotation.set(-0.9, 0, 0.35); p.armR.rotation.set(-0.75, 0, -0.35);
+    if (fL) fL.rotation.x = -1.7; if (fR) fR.rotation.x = -1.8;
+    this.body.position.y += -0.05;
+    p.legL.rotation.x = Math.max(p.legL.rotation.x, -0.2) + 0.15; p.legR.rotation.x = Math.min(p.legR.rotation.x, 0.2) - 0.25;
+    const m = this.fightMove;
+    if (!m) return;
+    const t = Math.min(1, (now - this.fightStart) / Math.max(1, (this.fightUntil - this.fightStart) * 0.45));
+    const ext = Math.sin(Math.min(1, t) * Math.PI / 2) * k + (1 - k);
+    switch (m) {
+      case 'jab': p.armL.rotation.set(-1.55 * ext - 0.9 * (1 - ext), 0, 0.1); if (fL) fL.rotation.x = -1.7 * (1 - ext); this.body.rotation.y = 0.15 * ext; break;
+      case 'cross': p.armR.rotation.set(-1.55 * ext - 0.75 * (1 - ext), 0, -0.1); if (fR) fR.rotation.x = -1.8 * (1 - ext); this.body.rotation.y = -0.4 * ext; break;
+      case 'kick': p.legR.rotation.x = -1.35 * ext; this.body.rotation.x = 0.2 * ext; this.body.rotation.y = -0.3 * ext; break;
+      case 'block': p.armL.rotation.set(-1.5, 0, 0.25); p.armR.rotation.set(-1.5, 0, -0.25); if (fL) fL.rotation.x = -2.1; if (fR) fR.rotation.x = -2.1; break;
+      case 'dodge': this.body.rotation.z = 0.35 * ext; this.body.position.x = -0.25 * ext; this.body.position.y -= 0.12 * ext; break;
+      case 'takedown': this.body.rotation.x = 0.65 * ext; this.body.position.y -= 0.25 * ext; p.armL.rotation.set(-1.4, 0, 0.3); p.armR.rotation.set(-1.4, 0, -0.3); break;
+      case 'stun': p.head.rotation.x = 0.35; this.body.rotation.x = -0.18; break;
       default: break;
     }
   }

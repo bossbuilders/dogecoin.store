@@ -6,12 +6,14 @@ import { ZONES, setupSky } from './world.js';
 import { Live, Interp, api } from './net.js';
 import { DogeAINPC } from './npc.js';
 import { loadModels } from './models.js';
+import { createFightUI } from './fight-ui.js';
+import { glow } from './world.js';
 
 const $ = (s) => document.querySelector(s);
 const prefs = loadPrefs();
 const EMOTE_LABEL = { 'emote-wave': '👋', 'emote-highfive': '✋', 'emote-sit': '🪑', 'emote-dance': '💃', 'emote-moon': '🚀' };
 
-let me, zone, local, live, npc, selected = null, follow = null, nearSpot = null;
+let me, zone, local, live, npc, fightUI, selected = null, follow = null, nearSpot = null, shakeT = 0;
 const remotes = new Map();   // id -> { avatar, interp, name }
 
 // ---------- renderer ----------
@@ -38,12 +40,13 @@ const keys = new Set();
 const typing = () => document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
 addEventListener('keydown', (e) => {
   if (typing()) { if (e.key === 'Escape') document.activeElement.blur(); return; }
+  if (fightUI?.keydown(e)) return;
   if (e.key === 'Enter') { e.preventDefault(); $('#chat-input').focus(); return; }
   if (e.key === 'Escape') { closePanels(); select(null); return; }
-  if (e.key.toLowerCase() === 'e' && nearSpot) { location.href = nearSpot.href; return; }
+  if (e.key.toLowerCase() === 'e' && nearSpot) { goSpot(nearSpot); return; }
   keys.add(e.key.toLowerCase());
 });
-addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+addEventListener('keyup', (e) => { keys.delete(e.key.toLowerCase()); fightUI?.keyup(e); });
 addEventListener('blur', () => keys.clear());
 
 const stick = { x: 0, y: 0, id: null };
@@ -97,6 +100,10 @@ async function boot() {
   buildEmoteBar(); buildWardrobe();
   npc = new DogeAINPC(scene, { serverOffsetMs: (me.server_time_ms || Date.now()) - Date.now() });
   setupDogeAI();
+  fightUI = createFightUI({ $, api, toast, getLive: () => live, getNpc: () => npc, local, remotes, me, closePanels, openPanel,
+    setFollow: (v) => { follow = v; }, spark: (av) => { if (!av) return; const p = av.root.position; const s = glow(scene, p.x, 2.4, p.z, 1.4, 0xffffff, 0.95); setTimeout(() => scene.remove(s), 140); },
+    shake: (a) => { shakeT = Math.max(shakeT, a); } });
+  $('#btn-fightclub').addEventListener('click', () => fightUI.open());
   if (me.live.enabled) {
     live = new Live({ url: me.live.url, zone: 'genesis-plaza', onEvent, onStatus });
     live.connect();
@@ -127,6 +134,7 @@ function onStatus(s, welcome) {
 }
 
 function onEvent(m) {
+  if (fightUI?.onEvent(m)) return;
   switch (m.t) {
     case 'join': addRemote(m.p); toast(`${m.p.name} joined`); break;
     case 'leave': removeRemote(m.id); break;
@@ -199,8 +207,9 @@ function stepLocal(dt) {
     v.set(Math.sin(a), 0, Math.cos(a)).multiplyScalar(speed * dt);
     const p = local.root.position;
     let nx = p.x + v.x, nz = p.z + v.z;
-    for (const c of zone.colliders) {          // push out of circles
+    for (const c of zone.colliders) {          // push out of circles (the cage: fighters stay in, others out)
       const dx = nx - c.x, dz = nz - c.z, d = Math.hypot(dx, dz);
+      if (c.cage && fightUI?.cageRule() === 'inside') { const R = c.r - 1.3; if (d > R) { nx = c.x + dx / d * R; nz = c.z + dz / d * R; } continue; }
       if (d < c.r) { nx = c.x + (dx / (d || 1)) * c.r; nz = c.z + (dz / (d || 1)) * c.r; }
     }
     const r = Math.hypot(nx, nz);
@@ -219,7 +228,7 @@ function stepLocal(dt) {
   const spot = zone.spots.find((s) => Math.hypot(s.pos.x - p.x, s.pos.z - p.z) < s.radius) || null;
   if (spot !== nearSpot) {
     nearSpot = spot;
-    if (spot) toastAction(spot.label, spot.href); else hideToast();
+    if (spot) toastAction(spot.label, spot.href, spot); else hideToast();
   }
 }
 
@@ -227,6 +236,7 @@ function stepCamera(dt) {
   const p = local.root.position;
   const want = new THREE.Vector3(p.x + Math.sin(cam.yaw) * Math.cos(cam.pitch) * cam.dist, 2.0 + Math.sin(cam.pitch) * cam.dist, p.z + Math.cos(cam.yaw) * Math.cos(cam.pitch) * cam.dist);
   camera.position.lerp(want, prefs.reducedMotion ? 1 : Math.min(1, dt * 8));
+  if (shakeT > 0 && !prefs.reducedMotion) { camera.position.x += (Math.random() - 0.5) * shakeT; camera.position.y += (Math.random() - 0.5) * shakeT; shakeT = Math.max(0, shakeT - dt * 1.5); }
   camera.lookAt(p.x + Math.cos(cam.yaw) * 0.45, 1.95, p.z - Math.sin(cam.yaw) * 0.45);
 }
 
@@ -298,6 +308,7 @@ function placeTargetCard() {
   card.style.top = `${Math.max(70, (1 - tmp.y) / 2 * innerHeight - 20)}px`;
 }
 $('#target-card').addEventListener('click', (e) => {
+  if (e.target.dataset.fight && selected) { fightUI.challenge(selected, e.target.dataset.fight === 'ranked'); select(null); return; }
   const kind = e.target.dataset.interact; if (!kind || !selected) return;
   if (kind === 'follow') { follow = follow === selected ? null : selected; select(selected); if (follow) live?.send({ t: 'interact', to: selected, kind }); return; }
   if (kind === 'highfive') local.playEmote('emote-highfive', 1200);
@@ -371,9 +382,11 @@ function toast(text, ms = 3500) {
   const el = $('#toast'); el.textContent = text; el.classList.remove('hidden');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => { if (!nearSpot) el.classList.add('hidden'); }, ms);
 }
-function toastAction(label, href) {
+function goSpot(spot) { if (spot.href.startsWith('#')) { if (spot.href === '#fightclub') fightUI?.open(); } else location.href = spot.href; }
+function toastAction(label, href, spot) {
   const el = $('#toast'); el.textContent = '';
   const a = document.createElement('a'); a.href = href; a.className = 'dw-door'; a.textContent = `${label} →`;
+  if (href.startsWith('#')) a.addEventListener('click', (e) => { e.preventDefault(); goSpot(spot); });
   const hint = document.createElement('span'); hint.className = 'dw-hint'; hint.textContent = ' (E)';
   el.append(a, hint); el.classList.remove('hidden'); clearTimeout(toastTimer);
 }

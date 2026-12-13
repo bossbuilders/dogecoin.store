@@ -90,3 +90,13 @@ Characters are sculpted from shapes by default (`store/static/dogeworld/avatar.j
 5. `scripts/vendor_three.sh` installs the glTF loader next to three.js (the server does this at boot).
 
 If a model is missing or fails to load, that character falls back to the sculpted Shiba.
+
+## Doge Fight Club (MMA)
+
+An octagon sits at the north end of Genesis Plaza (x 0, z 40). Players fight there one match at a time; everyone else watches from the stands.
+
+- **Spar** — free, no rating change. Anyone can spar DogeAI from the Fight Club panel, or tap a player → Spar.
+- **Ranked fight** — uses 1 fight from each fighter's **Fight Pass**. Wins change Elo rating (K=32), streaks and KOs; the top-rated fighter with at least 3 wins is the champion.
+- **Rules** — 3 rounds × 45 s; moves jab, cross, kick, takedown (unblockable, stuns), dodge, block (takes 20 % damage). KO at 0 HP; otherwise decision on damage dealt. The realtime server runs the whole fight (hit timing, range, stamina); clients only send move names.
+- **Fight Pass** — product `fight-pass-10` (draft, created by migration 0009). Set a DOGE price in Admin → Products and publish it. Paying an order grants the credits (`fight_credit_ledger`), refunding or cancelling takes back the unused part. Credits are game credits with no cash value and can't be transferred. **There are no wagers, pots or cash prizes between players**: the store sells fights, not bets.
+- **Store ↔ realtime** — the realtime server calls `POST /dogeworld/internal/fight/start` and `/result` on 127.0.0.1, signed with HMAC-SHA256 of the body using `DOGEWORLD_TICKET_SECRET`. nginx returns 404 for `/dogeworld/internal/` from outside. A void fight (a fighter leaves before the bell) returns both credits.

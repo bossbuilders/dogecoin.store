@@ -38,10 +38,19 @@ export class DogeAINPC {
 
   get position() { return this.avatar.root.position; }
 
+  fightAt(x, z, ry) {                                 // the Fight Club places DogeAI while sparring
+    if (x === null || x === undefined) { this.override = null; this.avatar.setFighting(false); return; }
+    this.override = { x, z, ry: ry ?? this.avatar.root.rotation.y }; this.avatar.setFighting(true);
+  }
+
   summon(target, ms = 120000) { this.summonTarget = target; this.summonUntil = performance.now() + ms; }
 
   update(dt, player, reducedMotion) {
     const a = this.avatar, pos = a.root.position;
+    if (this.override) {
+      pos.x += (this.override.x - pos.x) * Math.min(1, dt * 10); pos.z += (this.override.z - pos.z) * Math.min(1, dt * 10);
+      turnTo(a.root, this.override.ry, dt * 10); a.anim = 'idle'; a.update(dt, reducedMotion); this.engaged = false; return;
+    }
     const dPlayer = Math.hypot(player.x - pos.x, player.z - pos.z);
     const summoned = this.summonTarget && performance.now() < this.summonUntil;
     this.engaged = dPlayer < 4.5;
