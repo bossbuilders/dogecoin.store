@@ -127,3 +127,87 @@ body.dw-fighting .fight-hud{top:calc(3.3rem + env(safe-area-inset-top,0px))}
 .dw-field input,.dw-chat input,.dw-ai-form input{font-size:16px}
 /* Fast taps on buttons count as taps, not double-tap zoom. Pinch zoom still works. */
 button,.dw-btn,.dw-emote,.dw-modes>*{touch-action:manipulation}
+/* Doge Arcade: games hub */
+.gm-card{background:#121212;border:1px solid #2a2a2a;border-radius:12px;padding:.7rem .8rem;margin:.6rem 0}
+.gm-card .dw-note{margin:.2rem 0}
+.gm-head{display:flex;align-items:center;gap:.5rem;justify-content:space-between}
+.gm-head b{color:var(--gold);font-size:1.05rem}
+.gm-champ{font-size:.7rem;background:var(--gold);color:#0b0b0b;border-radius:99px;padding:.05rem .45rem}
+.gm-rec{margin:.1rem 0 .4rem;font-size:.85rem}
+.gm-actions{display:flex;flex-wrap:wrap;gap:.4rem;margin:.3rem 0}
+.gm-card details{margin-top:.3rem;font-size:.85rem}
+.gm-row{display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:.35rem 0;border-bottom:1px solid #222;font-size:.9rem}
+.gm-row span:last-child{display:flex;gap:.3rem;flex:none}
+.gm-mine{border-color:var(--gold)}
+.gm-pick{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:30;width:min(92vw,380px);max-height:70vh;overflow:auto;
+  background:var(--panel);border:1px solid var(--gold);border-radius:16px;padding:1rem;backdrop-filter:blur(10px)}
+/* full-screen game view */
+.game-view{position:fixed;inset:0;z-index:25;background:#0b0b0bf2;display:flex;flex-direction:column;
+  padding:calc(.6rem + env(safe-area-inset-top,0px)) .7rem calc(.6rem + env(safe-area-inset-bottom,0px));overflow:auto;touch-action:manipulation}
+.gv-head{display:flex;align-items:center;gap:.6rem}
+.gv-head>div{display:flex;flex-direction:column;min-width:0}
+.gv-head b{color:var(--gold)}
+.gv-head span#gv-sub{font-size:.8rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#gv-status{margin-left:auto;font-size:.85rem;color:var(--fg);text-align:right}
+.gv-body{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.5rem;padding:.5rem 0}
+.gv-result{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);z-index:26;display:flex;flex-direction:column;align-items:center;gap:.5rem;
+  background:var(--panel);border:1px solid var(--gold);border-radius:18px;padding:1.2rem 1.4rem;text-align:center;min-width:240px}
+.gv-result b{font:400 2rem/1 Cardo,Georgia,serif;color:var(--gold)}
+.gv-result span{color:var(--muted);font-size:.9rem}
+body.dw-gaming .dw-bottom,body.dw-gaming .dw-modes,body.dw-gaming .dw-target,body.dw-gaming .dw-top{display:none}
+/* chess */
+.cv-board{display:grid;grid-template-columns:repeat(8,1fr);width:min(94vw,62vh,520px);aspect-ratio:1;border:2px solid var(--gold);border-radius:6px;overflow:hidden}
+.cv-sq{border:0;padding:0;display:flex;align-items:center;justify-content:center;position:relative;aspect-ratio:1;touch-action:manipulation}
+.cv-sq.light{background:#d9c38a}.cv-sq.dark{background:#6b5426}
+.cv-sq.last{box-shadow:inset 0 0 0 100px rgba(245,197,66,.28)}
+.cv-sq.pick{box-shadow:inset 0 0 0 3px #fff}
+.cv-sq.check{box-shadow:inset 0 0 0 100px rgba(220,40,40,.55)}
+.cv-sq.target::after{content:'';position:absolute;width:30%;height:30%;border-radius:50%;background:rgba(11,11,11,.45)}
+.cv-piece{font-size:min(9vw,6.2vh,54px);line-height:1}
+.cv-piece.w{color:#fff3c4;text-shadow:0 0 1px #000,0 1px 2px #000}
+.cv-piece.b{color:#111;text-shadow:0 0 1px #f5c542}
+.cv-clock{display:flex;justify-content:space-between;width:min(94vw,62vh,520px);font-size:.9rem;color:var(--muted)}
+.cv-clock b{font:600 1.1rem/1 ui-monospace,monospace;color:var(--fg);padding:.15rem .45rem;border-radius:6px;background:#1a1a1a}
+.cv-clock.on b{background:var(--gold);color:#0b0b0b}
+.cv-promo{display:flex;gap:.4rem;background:var(--panel);border:1px solid var(--gold);border-radius:12px;padding:.5rem}
+.cv-promo button{background:#d9c38a;border:0;border-radius:8px;width:3rem;height:3rem}
+.cv-log{font-size:.8rem;color:var(--muted);max-width:min(94vw,520px);text-align:center;margin:0}
+/* blocks */
+.bv-wrap{display:flex;gap:.6rem;align-items:flex-start}
+.bv-board{height:min(58vh,480px);aspect-ratio:1/2;border:2px solid var(--gold);border-radius:6px;image-rendering:pixelated;background:#0b0b0b}
+.bv-side{display:flex;flex-direction:column;gap:.5rem;min-width:4.5rem}
+.bv-stat{display:flex;flex-direction:column;font-size:.75rem;color:var(--muted)}
+.bv-stat b{font-size:1.1rem;color:var(--fg)}
+.bv-rival{display:flex;flex-direction:column;gap:.2rem;font-size:.75rem;color:var(--muted)}
+.bv-opp{border:1px solid #333}
+.bv-pad{display:grid;grid-template-columns:repeat(5,1fr);gap:.4rem;width:min(94vw,420px)}
+.bv-pad button{height:3.6rem;border-radius:14px;background:var(--panel);border:1px solid var(--gold);color:var(--gold);font-size:1.4rem;touch-action:none;-webkit-user-select:none;user-select:none}
+/* poker */
+.pv-table{position:relative;width:min(96vw,560px);aspect-ratio:1.5;background:radial-gradient(ellipse at center,#14633f,#0b3d26 70%);border:6px solid #6b5426;border-radius:50%/60%;box-shadow:0 0 0 2px var(--gold)}
+.pv-seat{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;font-size:.72rem;background:#0b0b0bd9;border:1px solid #333;border-radius:10px;padding:.2rem .4rem;min-width:4.6rem}
+.pv-seat b{font-size:.75rem;white-space:nowrap;max-width:6.5rem;overflow:hidden;text-overflow:ellipsis}
+.pv-seat.on{border-color:var(--gold);box-shadow:0 0 10px rgba(245,197,66,.6)}
+.pv-seat.folded{opacity:.5}.pv-seat.out{opacity:.3}
+.pv-seat em{font-style:normal;color:var(--gold)}
+.pv-btn{background:#fff;color:#000;border-radius:50%;padding:0 .25rem;font-size:.6rem}
+.pv-cards{display:flex;gap:2px}
+.pv-mid{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:.25rem;text-align:center}
+.pv-board{display:flex;gap:3px}
+.pv-pot{color:var(--gold);font-weight:600;font-size:.9rem}
+.pv-last{font-size:.75rem;color:#e8e8e8;max-width:15rem}
+.pc{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;width:1.6rem;height:2.2rem;border-radius:4px;background:#fff;color:#111;font:700 .8rem/1 system-ui,sans-serif}
+.pc i{font-style:normal;font-size:.8rem}
+.pc.red{color:#c0392b}
+.pc.back{background:repeating-linear-gradient(45deg,#6b5426 0 4px,#d4af37 4px 8px);color:#0b0b0b}
+.pc.big{width:2.8rem;height:3.9rem;font-size:1.2rem}.pc.big i{font-size:1.2rem}
+.pv-me{display:flex;align-items:center;gap:.8rem}
+.pv-hand{display:flex;gap:.3rem}
+.pv-timer{width:min(94vw,420px);height:4px;background:#222;border-radius:2px}
+.pv-timer i{display:block;height:100%;background:#555;border-radius:2px;transition:width .2s linear}
+.pv-timer.mine i{background:var(--gold)}
+.pv-actions{display:flex;flex-wrap:wrap;gap:.4rem;justify-content:center;width:min(96vw,520px)}
+.pv-actions button{min-height:3rem;min-width:5rem;border-radius:12px;background:var(--panel);border:1px solid var(--gold);color:var(--gold);font-weight:600}
+.pv-raise{display:flex;gap:.4rem;align-items:center;flex:1 1 100%}
+.pv-raise input{flex:1}
+.pv-note{font-size:.75rem;text-align:center}
+.hidden{display:none!important}

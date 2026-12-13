@@ -9,7 +9,7 @@ import { PokerGame } from './games/poker.mjs';
 import { signedPost } from './fight.mjs';
 
 export const GAMES = { chess: ChessGame, blocks: BlocksGame, poker: PokerGame };
-export const ARCADE = { zone: 'genesis-plaza', x: -34, z: 22 };     // the Doge Arcade building
+export const ARCADE = { zone: 'genesis-plaza', x: -54, z: 6 };     // the Doge Arcade building
 const INVITE_MS = 20000, KEEP_ENDED_MS = 30000, MAX_LOBBIES = 8;
 const DOGEAI = 'DogeAI';
 
@@ -206,8 +206,8 @@ export class Arcade {
     const match = this.matches.get(p.matchId);
     if (!match) { p.matchId = null; return; }
     const seat = match.seats.findIndex((s) => s.pid === p.pid);
-    if (!match.ended && seat >= 0) match.game.leave(seat);
-    p.matchId = null;
+    if (!match.ended && seat >= 0) match.game.leave(seat);       // may end the match: they get the result
+    if (p.matchId === match.id) { p.matchId = null; if (this.players.get(p.pid) === p) this.send(p, { t: 'arcade_left', id: match.id }); }
   }
 
   watch(p, id, on) {

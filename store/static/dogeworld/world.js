@@ -108,12 +108,15 @@ export function buildGenesisPlaza(scene, { low = false } = {}) {
     storefront(g, { x: 38, z: -14, ry: -Math.PI * 0.4, title: 'Tip Jar', sub: 'Tip the builders in Ð', href: '/tip/', label: 'Open the tip jar' }),
     storefront(g, { x: -30, z: 28, ry: Math.PI * 0.8, title: 'Sellers', sub: 'Dogecoin businesses', href: '/sellers', label: 'Meet the sellers' }),
     storefront(g, { x: 30, z: 28, ry: -Math.PI * 0.8, title: 'Studio', sub: 'Design your own', href: '/design-your-own', label: 'Open the design studio' }),
-    storefront(g, { x: 0, z: 54, ry: Math.PI, w: 18, h: 12, title: 'Doge Fight Club', sub: 'Spar free · Ranked with a Fight Pass', href: '#fightclub', label: 'Enter the Doge Fight Club' }),
+    storefront(g, { x: ARCADE.x, z: ARCADE.z, ry: Math.atan2(-ARCADE.x, -ARCADE.z), w: 16, h: 11, title: 'Doge Arcade', sub: 'Chess · Blocks · Poker', href: '#arcade', label: 'Enter the Doge Arcade' }),
+    storefront(g, { x: 0, z: 54, ry: Math.PI, w: 18, h: 12, title: 'Doge Fight Club', sub: 'Spar free · Ranked with a Game Pass', href: '#fightclub', label: 'Enter the Doge Fight Club' }),
   ];
   const octagon = buildOctagon(g);
+  const arcade = buildArcadeProps(g);
   // Colliders: circles around the monument and each building (doors stay reachable).
   const colliders = [{ x: 0, z: 0, r: 8 }];
-  for (const s of spots) colliders.push({ x: s.center.x, z: s.center.z, r: s.center.z > 50 ? 6 : 4.6 });
+  for (const s of spots) colliders.push({ x: s.center.x, z: s.center.z, r: s.center.z > 50 || s.href === '#arcade' ? 6 : 4.6 });
+  for (const c of arcade.colliders) colliders.push(c);
   colliders.push({ x: OCTAGON.x, z: OCTAGON.z, r: OCTAGON.r + 0.8, cage: true });   // fighters are let inside
   return {
     group: g, spawn: new THREE.Vector3(0, 0, 18), radius: 88, spots, colliders, octagon,
@@ -121,6 +124,7 @@ export function buildGenesisPlaza(scene, { low = false } = {}) {
       if (!reduced) { mon.D.rotation.y = t * 0.4; mon.halo.rotation.z = t * 0.2; }
       for (const s of spots) s.pad.material.opacity = 0.55 + Math.sin(t * 2.5) * (reduced ? 0 : 0.25);
       octagon.update(t, reduced);
+      arcade.update(t, reduced);
     },
   };
 }
@@ -142,6 +146,7 @@ export const ZONES = {
 };
 
 // ---------------- Doge Fight Club octagon ----------------
+export const ARCADE = { x: -54, z: 6 };          // Doge Arcade (chess, blocks, poker)
 export const OCTAGON = { x: 0, z: 40, r: 5.4 };   // must match dogeworld/realtime/fight.mjs
 
 function canvasTex(w, h, draw) {
@@ -265,4 +270,45 @@ export function glow(parent, x, y, z, size = 2.2, color = 0xffc85a, opacity = 0.
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false }));
   s.position.set(x, y, z); s.scale.set(size, size, 1); parent.add(s);
   return s;
+}
+
+// ---------- Doge Arcade: game tables in front of the arcade ----------
+function buildArcadeProps(g) {
+  const props = new THREE.Group(); g.add(props);
+  const gold = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.8, roughness: 0.3 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.6 });
+  const colliders = [];
+  const board = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+    for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { x.fillStyle = (i + j) % 2 ? '#1b1b1b' : '#d4af37'; x.fillRect(i * 16, j * 16, 16, 16); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  })();
+  const felt = new THREE.MeshStandardMaterial({ color: 0x0f5132, roughness: 0.9 });
+  // positions in front of the arcade door, toward the plaza
+  const len = Math.hypot(ARCADE.x, ARCADE.z), dir = { x: -ARCADE.x / len, y: -ARCADE.z / len }, side = { x: -dir.y, y: dir.x };
+  const at = (fwd, lat) => [ARCADE.x + dir.x * fwd + side.x * lat, ARCADE.z + dir.y * fwd + side.y * lat];
+  for (const lat of [-5, 5]) {                                   // chess tables
+    const [x, z] = at(10, lat);
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.3, 0.8, 12), gold); t.position.set(x, 0.4, z); props.add(t);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.08, 1.3), [dark, dark, new THREE.MeshStandardMaterial({ map: board }), dark, dark, dark]);
+    top.position.set(x, 0.84, z); props.add(top);
+    for (const s of [-1, 1]) { const st = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.5, 14), dark); st.position.set(x + side.x * s * 1.1, 0.25, z + side.y * s * 1.1); props.add(st); }
+    colliders.push({ x, z, r: 1.2 });
+  }
+  {                                                              // poker table
+    const [x, z] = at(15, 0);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 0.12, 40), felt); top.position.set(x, 0.86, z); top.scale.z = 0.65; props.add(top);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.09, 8, 48), gold); rim.rotation.x = Math.PI / 2; rim.position.set(x, 0.92, z); rim.scale.y = 0.65; props.add(rim);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.6, 0.8, 16), dark); leg.position.set(x, 0.4, z); props.add(leg);
+    colliders.push({ x, z, r: 2.3 });
+  }
+  const screens = [];
+  for (const lat of [-9, 9]) {                                   // Doge Blocks cabinets
+    const [x, z] = at(5, lat);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 0.8), dark); cab.position.set(x, 1, z); cab.rotation.y = Math.atan2(dir.x, dir.y); props.add(cab);
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.6), new THREE.MeshBasicMaterial({ color: 0xd4af37 }));
+    scr.position.set(x + dir.x * 0.41, 1.4, z + dir.y * 0.41); scr.rotation.y = Math.atan2(dir.x, dir.y); props.add(scr); screens.push(scr);
+    colliders.push({ x, z, r: 0.9 });
+  }
+  return { colliders, update(t, reduced) { if (!reduced) screens.forEach((s, i) => s.material.color.setHSL(0.12, 0.7, 0.35 + 0.15 * Math.sin(t * 3 + i))); } };
 }

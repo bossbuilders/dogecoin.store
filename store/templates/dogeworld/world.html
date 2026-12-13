@@ -24,6 +24,7 @@
     <button type="button" data-panel="wardrobe">Wardrobe</button>
     <button type="button" data-panel="players">Players <span id="player-count">0</span></button>
     <button type="button" id="btn-dogeai" class="dw-gold">DogeAI</button>
+    <button type="button" id="btn-games">Games</button>
     <button type="button" id="btn-fightclub">Fight Club</button>
     <a href="{{ url_for('shop.category', slug='dogeworld') }}">Shop</a>
     <a href="{{ url_for('account.home') }}">Wallet</a>
@@ -57,11 +58,20 @@
     <div class="dw-panel-head"><h2>Doge Fight Club</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
     <p class="fc-record" id="fc-record"></p>
     <p class="dw-note" id="fc-credits"></p>
-    <div class="dw-ai-actions"><button type="button" class="dw-btn" id="fc-spar">Spar with DogeAI (free)</button><a class="dw-btn hidden" id="fc-pass" href="#">Get a Fight Pass</a></div>
+    <div class="dw-ai-actions"><button type="button" class="dw-btn" id="fc-spar">Spar with DogeAI (free)</button><a class="dw-btn hidden" id="fc-pass" href="#">Get a Game Pass</a></div>
     <p class="dw-note">Tap a player and choose <b>Spar</b> (free) or <b>Ranked fight</b> (uses 1 fight from each fighter's pass). Wins earn rating and the champion title, not money.</p>
     <p class="dw-note">Controls: J jab · K cross · L kick · O takedown · Space dodge · hold I to block.</p>
     <h3>Leaderboard</h3>
     <ol class="fc-board" id="fc-board"></ol>
+  </section>
+
+  <section class="dw-panel hidden" id="panel-games" role="dialog" aria-label="Doge Arcade">
+    <div class="dw-panel-head"><h2>Doge Arcade</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
+    <p class="fc-record" id="gm-entries"></p>
+    <div class="dw-ai-actions"><a class="dw-btn hidden" id="gm-pass" href="#">Get a Game Pass</a></div>
+    <p class="dw-note">Casual games are free. A ranked match uses 1 Game Pass entry from each player, in any game. Wins earn rating and titles, never money.</p>
+    <div id="gm-tables"></div>
+    <div id="gm-list"></div>
   </section>
 
   <section class="dw-panel hidden" id="panel-settings" role="dialog" aria-label="Settings">
@@ -81,6 +91,7 @@
     <div class="dw-target-actions dw-fight-actions">
       <button type="button" data-fight="spar">Spar</button>
       <button type="button" data-fight="ranked">Ranked fight</button>
+      <button type="button" data-game="pick">Play a game</button>
     </div>
   </div>
 
@@ -93,6 +104,15 @@
   <div class="fight-invite hidden" id="fight-invite" role="alertdialog" aria-label="Fight challenge">
     <p id="fi-text"></p><div><button type="button" class="dw-btn dw-gold" data-inv="accept">Accept</button><button type="button" class="dw-btn" data-inv="decline">Decline</button></div>
   </div>
+  <div class="gm-pick hidden" id="gm-pick" role="dialog" aria-label="Choose"></div>
+  <div class="fight-invite hidden" id="game-invite" role="alertdialog" aria-label="Game challenge">
+    <p id="gi-text"></p><div><button type="button" class="dw-btn dw-gold" data-inv="accept">Accept</button><button type="button" class="dw-btn" data-inv="decline">Decline</button></div>
+  </div>
+  <section class="game-view hidden" id="game-view" role="dialog" aria-label="Game">
+    <header class="gv-head"><div><b id="gv-title"></b><span id="gv-sub"></span></div><span id="gv-status" aria-live="polite"></span><button type="button" class="dw-btn" id="gv-leave">Leave</button></header>
+    <div class="gv-body" id="gv-body"></div>
+    <div class="gv-result hidden" id="gv-result"><b id="gv-result-big"></b><span id="gv-result-small"></span><button type="button" class="dw-btn dw-gold" id="gv-close">Back to DogeWorld</button></div>
+  </section>
   <div class="fight-banner hidden" id="fight-banner" aria-live="assertive"><b id="fb-big"></b><span id="fb-small"></span></div>
 
   <div class="dw-toast hidden" id="toast" role="status" aria-live="polite"></div>

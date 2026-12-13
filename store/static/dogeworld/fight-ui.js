@@ -23,7 +23,7 @@ export function createFightUI(ctx) {
     try { club = await api('/dogeworld/api/fightclub'); } catch { return; }
     const m = club.me || {};
     $('#fc-record').textContent = `${m.wins || 0}W · ${m.losses || 0}L · rating ${m.rating || 1000}${m.champion ? ' · 🏆 Champion' : ''}`;
-    $('#fc-credits').textContent = `${m.credits || 0} ranked fight${m.credits === 1 ? '' : 's'} left`;
+    $('#fc-credits').textContent = `${m.credits || 0} Game Pass entr${m.credits === 1 ? 'y' : 'ies'} left (1 per ranked match, any game)`;
     const pass = $('#fc-pass');
     if (club.pass_url) { pass.href = club.pass_url; pass.classList.remove('hidden'); } else pass.classList.add('hidden');
     const ol = $('#fc-board'); ol.textContent = '';
@@ -39,7 +39,7 @@ export function createFightUI(ctx) {
 
   // ---------- challenges ----------
   function challenge(pid, ranked) {
-    if (ranked && club?.me && club.me.credits < 1) { toast('Ranked fights need a Fight Pass. Sparring is free.'); return; }
+    if (ranked && club?.me && club.me.credits < 1) { toast('Ranked fights use a Game Pass entry. Sparring is free.'); return; }
     if (!send({ t: 'fight_challenge', to: pid, ranked })) toast('Live play is offline right now.');
   }
   const inv = $('#fight-invite');
@@ -89,7 +89,7 @@ export function createFightUI(ctx) {
     switch (m.t) {
       case 'fight_invite':
         invFrom = m.from;
-        $('#fi-text').textContent = `${m.name} challenges you to a ${m.ranked ? 'ranked fight (uses 1 Fight Pass fight)' : 'sparring match'}!`;
+        $('#fi-text').textContent = `${m.name} challenges you to a ${m.ranked ? 'ranked fight (uses 1 Game Pass entry)' : 'sparring match'}!`;
         inv.classList.remove('hidden');
         setTimeout(() => { if (invFrom === m.from) { inv.classList.add('hidden'); invFrom = null; } }, 20000);
         return true;

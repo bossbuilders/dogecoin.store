@@ -19,7 +19,7 @@ CREATE TABLE games (
 );
 INSERT INTO games(key, name, tagline, board, min_players, max_players, sort_order, updated_at) VALUES
  ('fight',  'Doge Fight Club', 'MMA in the octagon. Jab, cross, kick, takedown.', 'rating', 2, 2, 10, CAST(strftime('%s','now') AS INTEGER)),
- ('chess',  'Doge Chess',      'Classic chess with Shiba pieces. 10-minute clocks.', 'rating', 2, 2, 20, CAST(strftime('%s','now') AS INTEGER)),
+ ('chess',  'Doge Chess',      'Classic chess in gold and black. 10-minute clocks.', 'rating', 2, 2, 20, CAST(strftime('%s','now') AS INTEGER)),
  ('blocks', 'Doge Blocks',     'Stack falling Ð blocks. Clear lines to bury your rival.', 'score', 1, 2, 30, CAST(strftime('%s','now') AS INTEGER)),
  ('poker',  'Doge Poker',      'Texas Hold''em with free table chips. No cash value.', 'rating', 2, 6, 40, CAST(strftime('%s','now') AS INTEGER));
 
