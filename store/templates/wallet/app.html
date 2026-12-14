@@ -74,6 +74,9 @@
       <div class="dsw-addr"><code id="v-addr"></code><button class="btn sm ghost" type="button" data-copy="v-addr">Copy</button></div>
       <p class="small muted" id="v-ins"></p>
     </div>
+    <div class="dsw-card"><div class="dsw-row"><b>Inscribe</b><button class="btn sm" id="h-inscribe" type="button">New Doginal</button></div>
+      <span class="small muted">Put an image or text on Dogecoin. It lands in your vault.</span>
+      <p class="small hidden" id="h-ins-pending"><button class="btn sm ghost" id="h-ins-resume" type="button">Finish the last inscription</button></p></div>
     <div class="dsw-card hidden" id="h-trades"><b>Your trades</b><ul class="dsw-list" id="h-trade-list"></ul></div>
     <div class="dsw-card">
       <div class="dsw-row"><b>Doginals</b><span class="muted small" id="dg-status"></span></div>
@@ -132,6 +135,22 @@
       <button class="btn ghost" id="dd-trade" type="button">Start a trade</button></div>
     <a class="btn ghost block hidden" id="dd-world" target="_blank" rel="noopener">Wear it in DogeWorld</a>
     <button class="btn ghost block" id="dd-back" type="button">Back</button>
+  </section>
+
+  <section id="v-inscribe" class="hidden">
+    <h1>Inscribe</h1>
+    <p class="small muted">Everything you inscribe is public and permanent on Dogecoin. Smaller files cost less: about 0.01 DOGE per KB in network fees, plus 0.001 DOGE that stays with the Doginal.</p>
+    <div class="field"><label for="in-files">Files (images up to 30 KB each)</label>
+      <input id="in-files" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,text/plain,application/json,model/gltf-binary,.glb"></div>
+    <details><summary class="small">Or write text / JSON</summary>
+      <div class="field"><label for="in-type">Type</label><select id="in-type"><option value="text/plain;charset=utf-8">Text</option><option value="application/json">JSON</option></select></div>
+      <div class="field"><label for="in-text">Content</label><textarea id="in-text" rows="5" spellcheck="false"></textarea></div>
+    </details>
+    <dl class="dsw-sum" id="in-sum"></dl>
+    <div class="dsw-dg" id="in-preview"></div>
+    <button class="btn block" id="in-go" type="button">Inscribe to my vault</button>
+    <ul class="dsw-list" id="in-done"></ul>
+    <button class="btn ghost block" id="in-back" type="button">Back</button>
   </section>
 
   <section id="v-bids" class="hidden">

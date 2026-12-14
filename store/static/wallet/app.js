@@ -4,7 +4,7 @@ import * as V from './vault.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe'];
 let keys = null, idle = 0, pending = null;
 
 function show(v) { for (const x of views) $('#v-' + x).classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
@@ -86,6 +86,7 @@ async function home() {
   if (!keys) return start();
   $('#h-addr').textContent = keys.spend.address;
   listTrades();
+  $('#h-ins-pending').classList.toggle('hidden', !V.notes().inscribing);
   $('#v-addr').textContent = keys.vault?.address || '—';
   $('#h-bal').textContent = $('#v-bal').textContent = '…'; $('#h-prot').textContent = $('#v-ins').textContent = '';
   const max = BigInt(main.dataset.max || 0), daily = BigInt(main.dataset.daily || 0);
@@ -526,5 +527,80 @@ $('#tr-close').addEventListener('click', (e) => busy(e.target, async () => {
   await refreshRoom(room.id);
 }));
 $('#tr-back').addEventListener('click', () => { clearInterval(roomTimer); $('#tr-pick').dataset.room = ''; history.replaceState(null, '', location.pathname); show('home'); home(); });
+
+// ---------- inscribing ----------
+const INS_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml', 'text/plain', 'application/json', 'model/gltf-binary'];
+let insJobs = [];
+$('#h-inscribe').addEventListener('click', () => { insJobs = []; $('#in-files').value = ''; $('#in-text').value = ''; $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = ''; $('#in-done').innerHTML = ''; show('inscribe'); });
+$('#in-back').addEventListener('click', () => { show('home'); home(); });
+function insSummary() {
+  $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = '';
+  const bytes = insJobs.reduce((a, j) => a + j.data.length, 0);
+  const est = insJobs.reduce((a, j) => a + W.feeFor(Math.ceil(j.data.length * 1.08) + 500 * (Math.ceil(j.data.length / 1400) + 1)) + W.INSCRIBE.coin, 0n);
+  for (const [k, v] of [['Doginals', String(insJobs.length)], ['Size', `${(bytes / 1000).toFixed(1)} KB`], ['Cost (about)', doge(est)], ['Goes to', keys.vault ? 'Your vault' : 'Your spending address']]) {
+    const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#in-sum').append(dt, dd);
+  }
+  for (const j of insJobs) {
+    const b = document.createElement('button'); b.type = 'button';
+    if (j.type.startsWith('image/') && j.type !== 'image/svg+xml') b.append(Object.assign(document.createElement('img'), { src: URL.createObjectURL(new Blob([j.data], { type: j.type })), alt: j.name }));
+    else b.append(Object.assign(document.createElement('span'), { textContent: j.name }));
+    $('#in-preview').appendChild(b);
+  }
+}
+$('#in-files').addEventListener('change', async (e) => {
+  insJobs = [];
+  for (const f of [...e.target.files].slice(0, 20)) {
+    const type = f.type || (f.name.endsWith('.glb') ? 'model/gltf-binary' : '');
+    if (!INS_TYPES.includes(type)) { msg(`${f.name}: that file type can't be inscribed here.`, true); continue; }
+    if (f.size > W.INSCRIBE.maxBytes) { msg(`${f.name} is over 30 KB. Make it smaller first.`, true); continue; }
+    insJobs.push({ name: f.name, type, data: new Uint8Array(await f.arrayBuffer()) });
+  }
+  insSummary();
+});
+$('#in-text').addEventListener('input', () => {
+  const t = $('#in-text').value;
+  insJobs = t.trim() ? [{ name: 'text', type: $('#in-type').value, data: new TextEncoder().encode(t) }] : [];
+  insSummary();
+});
+async function sendChain(job) {
+  try {
+    const r = await V.inscribe(job.hexes, myAddrs(), job.sent || 0);
+    V.note((n) => { delete n.inscribing; });
+    return r.id;
+  } catch (e) {
+    job.sent = e.sent ?? job.sent; V.note((n) => { n.inscribing = job; });   // "Finish the last inscription" resumes here
+    throw e;
+  }
+}
+$('#in-go').addEventListener('click', (e) => busy(e.target, async () => {
+  if (!insJobs.length) throw new Error('Pick a file or write some text first.');
+  if (insJobs.some((j) => j.type === 'application/json')) for (const j of insJobs.filter((x) => x.type === 'application/json')) JSON.parse(new TextDecoder().decode(j.data));
+  const c = await V.coins(keys.spend.address);
+  let coins = c.coins;
+  const built = [];
+  for (const j of insJobs) {                    // each Doginal is paid from different coins, so the chains don't stack up
+    const r = await W.buildInscription({ key: keys.spend, utxos: coins, to: keys.vault?.address || keys.spend.address, contentType: j.type, data: j.data });
+    const check = W.readInscription(r.hexes);
+    if (W.hex(check.data) !== W.hex(j.data)) throw new Error('Self-check failed. Nothing was sent.');
+    const used = new Set(r.hexes.map((h) => W.parseTx(h)).flatMap((t) => t.vin.map((v) => `${v.txid}:${v.vout}`)));
+    coins = coins.filter((u) => !used.has(`${u.txid}:${u.vout}`));
+    built.push({ ...j, ...r });
+  }
+  const total = built.reduce((a, b) => a + b.total, 0n);
+  if (!confirm(`Inscribe ${built.length} Doginal${built.length === 1 ? '' : 's'} for ${doge(total)} in total? This is permanent and public.`)) return;
+  for (const b of built) {
+    const job = { hexes: b.hexes, sent: 0, id: b.id, name: b.name };
+    V.note((n) => { n.inscribing = job; });
+    const id = await sendChain(job);
+    const li = document.createElement('li'); li.textContent = `${b.name}: ${id.slice(0, 12)}…`;
+    $('#in-done').appendChild(li);
+  }
+  msg('Done. Your new Doginals show in your vault once the indexer sees them (usually a minute or two).');
+}));
+$('#h-ins-resume').addEventListener('click', (e) => busy(e.target, async () => {
+  const job = V.notes().inscribing; if (!job) return;
+  const id = await sendChain(job);
+  msg(`Finished: ${id.slice(0, 12)}…`); home();
+}));
 
 start();
