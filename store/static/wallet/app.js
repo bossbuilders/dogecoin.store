@@ -4,7 +4,7 @@ import * as V from './vault.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade'];
 let keys = null, idle = 0, pending = null;
 
 function show(v) { for (const x of views) $('#v-' + x).classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
@@ -85,6 +85,7 @@ idle = Date.now();
 async function home() {
   if (!keys) return start();
   $('#h-addr').textContent = keys.spend.address;
+  listTrades();
   $('#v-addr').textContent = keys.vault?.address || '—';
   $('#h-bal').textContent = $('#v-bal').textContent = '…'; $('#h-prot').textContent = $('#v-ins').textContent = '';
   const max = BigInt(main.dataset.max || 0), daily = BigInt(main.dataset.daily || 0);
@@ -151,6 +152,8 @@ const art = (it) => (it.content_type || '').startsWith('image/')
 function afterUnlock() {
   const m = location.hash.match(/^#buy=([\w-]{6,40})$/);
   if (m) return openBuy(m[1]);
+  const t = location.hash.match(/^#trade=([\w-]{6,40})$/);
+  if (t) return openTrade(t[1] === 'new' ? null : t[1]);
   show('home'); home();
 }
 
@@ -185,6 +188,19 @@ function openDoginal(it) {
   $('#dd-sell-box').classList.toggle('hidden', !marketOpen);
   $('#dd-listed').textContent = it.listing ? 'Listed for sale.' : '';
   $('#dd-hide').classList.toggle('hidden', !it.listing);
+  $('#dd-bids').classList.add('hidden');
+  if (it.listing) V.listing(it.listing).then((r) => {
+    const l = r.listing; if (current !== it) return;
+    it.listingKind = l.kind;
+    if (l.kind === 'english') {
+      $('#dd-listed').textContent = `Auction: ${l.bids} bid${l.bids === 1 ? '' : 's'}${l.top_bid_koinu ? `, top ${doge(BigInt(l.top_bid_koinu))}` : ''}. ${l.ended ? 'Bidding has ended.' : `Ends ${new Date(l.ends_at * 1000).toLocaleString()}.`}`;
+      $('#dd-bids').classList.remove('hidden');
+    } else if (l.kind === 'dutch') {
+      $('#dd-listed').textContent = `Falling price: now ${doge(BigInt(l.price_koinu))}${l.next ? `, ${doge(BigInt(l.next.price_koinu))} at ${new Date(l.next.at * 1000).toLocaleTimeString()}` : ' (lowest)'}.`;
+    }
+  }).catch(() => {});
+  const world = $('#dd-world');
+  world.classList.toggle('hidden', !storeOrigin); if (storeOrigin) world.href = storeOrigin + '/dogeworld/';
 }
 $('#dd-back').addEventListener('click', () => { show('home'); home(); });
 
@@ -201,7 +217,19 @@ $('#dd-send').addEventListener('click', (e) => busy(e.target, async () => {
   if (!(await W.isAddress(to))) throw new Error('That isn’t a Dogecoin address.');
   await sendDoginal(to);
 }));
+const sellKind = () => document.querySelector('input[name=dd-kind]:checked').value;
+for (const r of document.querySelectorAll('input[name=dd-kind]')) r.addEventListener('change', () => {
+  const k = sellKind();
+  $('#dd-price-l').textContent = { fixed: 'Price (DOGE): you receive exactly this', dutch: 'Starting price (DOGE)', english: 'Lowest bid you’ll take (DOGE)' }[k];
+  $('#dd-floor-f').classList.toggle('hidden', k !== 'dutch');
+  $('#dd-steps-f').classList.toggle('hidden', k !== 'dutch');
+  $('#dd-hours-f').classList.toggle('hidden', k === 'fixed');
+  $('#dd-hours-l').textContent = k === 'dutch' ? 'Falls over (hours)' : 'Bidding ends in (hours)';
+  $('#dd-sell').textContent = k === 'english' ? 'Start the auction' : 'List for sale';
+});
 $('#dd-sell').addEventListener('click', (e) => busy(e.target, async () => {
+  const kind = sellKind();
+  if (kind !== 'fixed') return listAuction(kind);
   const price = W.toKoinu($('#dd-price').value);
   const outpoint = `${current.txid}:${current.vout}`, ts = Math.floor(Date.now() / 1000);
   const script_sig = await W.signListing({ key: current.key, ins: current, price });
@@ -211,6 +239,27 @@ $('#dd-sell').addEventListener('click', (e) => busy(e.target, async () => {
     value_koinu: Number(current.koinu), script_sig, message_sig });
   current.listing = r.id; openDoginal(current); msg(`Listed for ${doge(price)}.`);
 }));
+async function listAuction(kind) {
+  const price = W.toKoinu($('#dd-price').value), hours = Number($('#dd-hours').value);
+  if (!(hours > 0 && hours <= 336)) throw new Error('Pick up to 336 hours (14 days).');
+  const outpoint = `${current.txid}:${current.vout}`, ts = Math.floor(Date.now() / 1000);
+  const body = { kind, inscription: current.id, outpoint, price_koinu: Number(price), seller: current.key.address, ts, value_koinu: Number(current.koinu) };
+  const msgObj = { action: 'market.doginal.list', inscription: current.id, outpoint, price_koinu: Number(price), seller: current.key.address, ts, kind };
+  let say;
+  if (kind === 'dutch') {
+    const floor = W.toKoinu($('#dd-floor').value), count = Math.round(Number($('#dd-steps').value));
+    body.steps = await W.signSteps({ key: current.key, ins: current, start: price, floor, hours, count });
+    msgObj.steps = body.steps.map((s) => [s.price_koinu, s.starts_at]);
+    say = `Listed: from ${doge(price)} down to ${doge(floor)} over ${hours} h.`;
+  } else {
+    if (hours < 0.17) throw new Error('Bidding runs at least 10 minutes.');
+    body.ends_at = ts + Math.round(hours * 3600); msgObj.ends_at = body.ends_at;
+    say = `Auction started. Bids of ${doge(price)} or more; it ends in ${hours} h (late bids add 5 minutes).`;
+  }
+  body.message_sig = await W.signMessage(current.key, W.actionMessage(msgObj));
+  const r = await V.publishListing(body);
+  current.listing = r.id; current.listingKind = kind; openDoginal(current); msg(say);
+}
 $('#dd-hide').addEventListener('click', (e) => busy(e.target, async () => {
   const ts = Math.floor(Date.now() / 1000);
   const sig = await W.signMessage(current.key, V.action({ action: 'market.doginal.hide', listing: current.listing, ts }));
@@ -221,16 +270,36 @@ $('#dd-hide').addEventListener('click', (e) => busy(e.target, async () => {
 // ---------- buying ----------
 async function openBuy(id) {
   show('buy'); $('#by-sum').innerHTML = ''; $('#by-go').classList.add('hidden'); $('#by-prep').classList.add('hidden');
+  $('#by-bid-f').classList.add('hidden'); $('#by-withdraw').classList.add('hidden'); $('#by-go').textContent = 'Buy now';
   try {
     const l = (await V.listing(id)).listing;
     buying = l;
     $('#by-art').innerHTML = art(l);
     if (l.status !== 'active') { msg('This Doginal isn’t for sale any more.', true); return; }
     if (l.seller === keys.spend.address || l.seller === keys.vault?.address) { msg('That’s your own listing.', true); return; }
-    if (!(await W.verifyListing(l))) { msg('The seller’s signature doesn’t check out. Don’t buy this.', true); return; }
+    const rows = [];
+    if (l.kind === 'english') {
+      const mine = V.notes().bids[l.id];
+      $('#by-withdraw').classList.toggle('hidden', !mine);
+      if (l.ended) { msg('Bidding has ended. The seller picks a bid.', !mine); }
+      rows.push(['Lowest bid', doge(BigInt(l.reserve_koinu))], ['Top bid', l.top_bid_koinu ? doge(BigInt(l.top_bid_koinu)) : 'None yet'],
+        ['Bids', String(l.bids)], ['Ends', new Date(l.ends_at * 1000).toLocaleString()], ['Seller', l.seller]);
+      for (const [k, v] of rows) { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#by-sum').append(dt, dd); }
+      if (l.ended) return;
+      $('#by-bid-f').classList.remove('hidden'); $('#by-bid').value = W.fromKoinu(l.min_bid_koinu);
+      $('#by-go').textContent = 'Place bid';
+      $('#by-note').textContent = 'Your bid is a signed purchase the seller can complete until it ends. Keep the DOGE in your wallet: if you spend it, the bid fails. Marketplace fee is added on top.';
+    } else {
+      if (!(await W.verifyListing(l))) { msg('The seller’s signature doesn’t check out. Don’t buy this.', true); return; }
+      if (l.kind === 'dutch') {
+        rows.push(['Falling price', l.next ? `${doge(BigInt(l.next.price_koinu))} at ${new Date(l.next.at * 1000).toLocaleTimeString()}` : 'At its lowest']);
+      }
+    }
+    if (l.kind === 'english') { /* summary already shown */ } else {
     const total = BigInt(l.price_koinu) + BigInt(l.fee_koinu || 0);
-    for (const [k, v] of [['Price', doge(BigInt(l.price_koinu))], ['Marketplace fee', doge(BigInt(l.fee_koinu || 0))], ['Total (plus network fee)', doge(total)], ['Seller', l.seller]]) {
+    for (const [k, v] of [['Price now', doge(BigInt(l.price_koinu))], ...rows, ['Marketplace fee', doge(BigInt(l.fee_koinu || 0))], ['Total (plus network fee)', doge(total)], ['Seller', l.seller]]) {
       const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#by-sum').append(dt, dd);
+    }
     }
     const c = await V.coins(keys.spend.address);
     const prep = V.prepFind(c.coins);
@@ -254,6 +323,16 @@ $('#by-go').addEventListener('click', (e) => busy(e.target, async () => {
     if (!id) throw new Error('Do the one-time setup first.');
     const [txid, vout] = id.split(':'); prep = { txid, vout: Number(vout), koinu: String(W.PREP) };
   }
+  if (buying.kind === 'english') {
+    const amount = W.toKoinu($('#by-bid').value);
+    if (amount < BigInt(buying.min_bid_koinu)) throw new Error(`Bid at least ${doge(BigInt(buying.min_bid_koinu))}.`);
+    const b = await W.buildPurchase({ key: keys.spend, utxos: c.coins, listing: buying, prep, deliverTo: keys.vault?.address || keys.spend.address, amount, bid: true });
+    if (!confirm(`Bid ${doge(amount)}? If you win, ${doge(b.total)} plus ${doge(b.fee)} network fee leaves your wallet.`)) return;
+    const r = await V.placeBid(buying.id, b.hex);
+    V.note((n) => { n.bids[buying.id] = r.bid; });
+    msg(`Bid placed: ${doge(amount)}.`); return openBuy(buying.id);
+  }
+  if (buying.kind === 'dutch') buying = (await V.listing(buying.id)).listing;   // the price may have dropped since
   const p = await W.buildPurchase({ key: keys.spend, utxos: c.coins, listing: buying, prep, deliverTo: keys.vault?.address || keys.spend.address });
   if (!confirm(`Buy for ${doge(p.total)} plus ${doge(p.fee)} network fee?`)) return;
   const r = await V.send(p.hex, [keys.spend.address, keys.vault?.address].filter(Boolean));
@@ -261,6 +340,191 @@ $('#by-go').addEventListener('click', (e) => busy(e.target, async () => {
   history.replaceState(null, '', location.pathname);
   $('#d-txid').textContent = r.txid; $('#d-link').href = V.explorer(r.txid); show('done');
 }));
+$('#by-withdraw').addEventListener('click', (e) => busy(e.target, async () => {
+  const bid = V.notes().bids[buying.id]; if (!bid) return;
+  const ts = Math.floor(Date.now() / 1000);
+  const sig = await W.signMessage(keys.spend, W.actionMessage({ action: 'market.bid.withdraw', bid: Number(bid), ts }));
+  await V.withdrawBid(bid, { bidder: keys.spend.address, ts, sig });
+  V.note((n) => { delete n.bids[buying.id]; });
+  msg('Bid withdrawn. To be completely sure it can’t be used, spend those coins (for example, send DOGE to yourself).'); openBuy(buying.id);
+}));
 $('#by-back').addEventListener('click', () => { history.replaceState(null, '', location.pathname); show('home'); home(); });
+
+// ---------- bids on my auction ----------
+let bidsFor = null;
+$('#dd-bids').addEventListener('click', (e) => busy(e.target, () => openBids(current)));
+async function openBids(it) {
+  bidsFor = it; show('bids'); $('#bd-list').innerHTML = '';
+  const l = (await V.listing(it.listing)).listing;
+  const ts = Math.floor(Date.now() / 1000);
+  const sig = await W.signMessage(it.key, W.actionMessage({ action: 'market.auction.bids', listing: l.id, ts }));
+  const { bids } = await V.sellerBids(l.id, { seller: it.key.address, ts, sig });
+  $('#bd-info').textContent = `${bids.length ? `${bids.length} live bid${bids.length === 1 ? '' : 's'}` : 'No bids yet'}. ${l.ended ? 'Bidding has ended.' : `Bidding ends ${new Date(l.ends_at * 1000).toLocaleString()}.`}`;
+  for (const b of bids) {
+    const li = document.createElement('li');
+    const t = document.createElement('div'); t.innerHTML = `<b></b><br><code></code>`;
+    t.querySelector('b').textContent = doge(BigInt(b.amount_koinu)); t.querySelector('code').textContent = b.bidder;
+    const go = document.createElement('button'); go.type = 'button'; go.className = 'btn sm'; go.textContent = 'Accept';
+    go.addEventListener('click', (ev) => busy(ev.target, async () => {
+      if (!confirm(`Sell for ${doge(BigInt(b.amount_koinu))}? This completes the sale now and can't be undone.`)) return;
+      const a = await W.acceptBid({ key: it.key, bidHex: b.tx_hex, outpoint: l.outpoint, amount: b.amount_koinu });
+      const r = await V.send(a.hex, [keys.spend.address, keys.vault?.address].filter(Boolean));
+      $('#d-txid').textContent = r.txid; $('#d-link').href = V.explorer(r.txid); show('done');
+    }));
+    li.append(t, go); $('#bd-list').appendChild(li);
+  }
+}
+$('#bd-back').addEventListener('click', () => openDoginal(bidsFor));
+
+// ---------- trade rooms ----------
+// Each wallet rebuilds the swap from the two offers and checks it before signing; the store only passes messages.
+let room = null, picked = new Set(), roomTimer = null;
+const myAddrs = () => [keys.spend.address, keys.vault?.address].filter(Boolean);
+const signAct = (obj) => W.signAction(keys.spend, obj);
+$('#dd-trade').addEventListener('click', () => { picked = new Set([current.id]); openTrade(null); });
+
+function listTrades() {
+  const list = V.notes().trades.slice(-10).reverse();
+  $('#h-trades').classList.toggle('hidden', !list.length);
+  const ul = $('#h-trade-list'); ul.innerHTML = '';
+  for (const t of list) {
+    const li = document.createElement('li'); const c = document.createElement('code'); c.textContent = t.with;
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm ghost'; b.textContent = 'Open';
+    b.addEventListener('click', () => openTrade(t.id)); li.append(c, b); ul.appendChild(li);
+  }
+}
+
+async function openTrade(id) {
+  show('trade'); clearInterval(roomTimer); room = null;
+  $('#tr-new').classList.toggle('hidden', !!id); $('#tr-room').classList.toggle('hidden', !id);
+  if (!id) { history.replaceState(null, '', '#trade=new'); return; }
+  history.replaceState(null, '', '#trade=' + id);
+  if (!dgItems.length) await loadDoginals().catch(() => {});
+  await refreshRoom(id);
+  roomTimer = setInterval(() => { if (!$('#v-trade').classList.contains('hidden')) refreshRoom(id).catch(() => {}); else clearInterval(roomTimer); }, 5000);
+}
+$('#tr-open').addEventListener('click', (e) => busy(e.target, async () => {
+  const b = $('#tr-with').value.trim();
+  if (!(await W.isAddress(b)) || myAddrs().includes(b)) throw new Error('Enter the other person’s Dogecoin address.');
+  const { ts, sig } = await signAct({ action: 'trade.open', with: b });
+  const r = await V.tradeNew({ a: keys.spend.address, b, ts, sig });
+  V.note((n) => { n.trades = [...n.trades.filter((t) => t.id !== r.id), { id: r.id, with: b }].slice(-30); });
+  await openTrade(r.id);
+  msg('Room open. Send them the link, then pick what you give.');
+}));
+
+const sideOf = (r) => (r.a === keys.spend.address ? 'a' : r.b === keys.spend.address ? 'b' : null);
+function dgTiles(host, list, pickable) {
+  host.innerHTML = '';
+  for (const it of list) {
+    const b = document.createElement('button'); b.type = 'button'; b.innerHTML = art(it);
+    b.setAttribute('aria-label', `Doginal ${it.id.slice(0, 8)}`);
+    if (pickable) {
+      b.classList.toggle('picked', picked.has(it.id)); b.setAttribute('aria-pressed', String(picked.has(it.id)));
+      b.addEventListener('click', () => { picked.has(it.id) ? picked.delete(it.id) : picked.add(it.id); dgTiles(host, list, true); });
+    }
+    host.appendChild(b);
+  }
+}
+
+async function refreshRoom(id) {
+  const r = (await V.tradeGet(id)).room; room = r;
+  const me = sideOf(r);
+  if (!me) { msg('This trade room is for two other addresses.', true); $('#tr-room').classList.add('hidden'); return; }
+  const them = me === 'a' ? 'b' : 'a';
+  V.note((n) => { if (!n.trades.some((t) => t.id === id)) n.trades = [...n.trades, { id, with: r[them] }].slice(-30); });
+  $('#tr-link').textContent = location.origin + location.pathname + '#trade=' + id;
+  const mine = r[me + '_offer'], theirs = r[them + '_offer'];
+  // The store's copy of my offer must be exactly what I signed on this device.
+  const saved = V.notes().offers[id];
+  const mineOk = !mine || (saved && W.canon(saved) === W.canon(mine));
+  dgTiles($('#tr-their-dg'), theirs?.doginals || [], false);
+  $('#tr-their-doge').textContent = theirs ? (theirs.doge_koinu ? `+ ${doge(BigInt(theirs.doge_koinu))}` : (theirs.doginals.length ? '' : 'Nothing yet')) : 'No offer yet';
+  dgTiles($('#tr-my-dg'), mine?.doginals || [], false);
+  $('#tr-my-doge').textContent = mine ? (mine.doge_koinu ? `+ ${doge(BigInt(mine.doge_koinu))}` : '') : 'No offer yet';
+  const done = r.status !== 'open';
+  $('#tr-edit').classList.toggle('hidden', done || !!r[me + '_locked']);
+  if (!$('#tr-edit').classList.contains('hidden') && !$('#tr-pick').dataset.room) {
+    $('#tr-pick').dataset.room = id;
+    if (mine) picked = new Set(mine.doginals.map((d) => d.id));
+    dgTiles($('#tr-pick'), dgItems.filter((d) => !d.listing), true);
+    $('#tr-doge').value = mine?.doge_koinu ? W.fromKoinu(mine.doge_koinu) : '';
+  }
+  const both = r.a_locked && r.b_locked;
+  $('#tr-agree').classList.toggle('hidden', done || both || !!r[me + '_locked'] || !mine || !theirs);
+  $('#tr-sign').classList.toggle('hidden', done || !both || iSigned(r, me));
+  $('#tr-close').classList.toggle('hidden', done);
+  $('#tr-status').textContent = !mineOk ? 'Your offer on the store doesn’t match what you signed here. Don’t agree; save your offer again.'
+    : r.status === 'done' ? `Done. Transaction ${r.txid}` : r.status === 'closed' ? 'This room was closed.'
+    : both ? (r.tx_hex ? (iSigned(r, me) ? 'Waiting for them to sign and send.' : 'They signed. Check and sign to complete.') : 'Both agreed. Either of you can sign first.')
+    : r[me + '_locked'] ? 'You agreed. Waiting for them.' : r[them + '_locked'] ? 'They agreed. Look it over, then agree.' : 'Set your offer, then agree.';
+  if (!mineOk) $('#tr-agree').classList.add('hidden');
+}
+function iSigned(r, me) {
+  if (!r.tx_hex || !r[me + '_offer']) return false;
+  const t = W.parseTx(r.tx_hex), o = r[me + '_offer'];
+  const coins = new Set([...o.doginals, ...o.funding].map((c) => `${c.txid}:${c.vout}`));
+  return t.vin.some((v) => coins.has(`${v.txid}:${v.vout}`) && v.script.length);
+}
+
+$('#tr-offer').addEventListener('click', (e) => busy(e.target, async () => {
+  const give = dgItems.filter((d) => picked.has(d.id) && !d.listing);
+  const dogeK = $('#tr-doge').value.trim() ? W.toKoinu($('#tr-doge').value) : 0n;
+  if (dogeK && dogeK < W.DUST) throw new Error('Give at least 0.01 DOGE, or leave it empty.');
+  const c = await V.coins(keys.spend.address);
+  const avoid = new Set(give.map((d) => `${d.txid}:${d.vout}`));
+  const coins = c.coins.filter((u) => W.spendable(u) && !avoid.has(`${u.txid}:${u.vout}`)).sort((x, y) => (BigInt(y.koinu) > BigInt(x.koinu) ? 1 : -1));
+  const need = dogeK + W.KOINU / 10n;                                // what I give plus room for my half of the network fee
+  const funding = []; let have = 0n;
+  for (const u of coins) { if (have >= need || funding.length >= 20) break; funding.push({ txid: u.txid, vout: u.vout, koinu: Number(u.koinu), address: keys.spend.address }); have += BigInt(u.koinu); }
+  if (have < need) throw new Error(`You need about ${doge(need)} of spendable DOGE for this offer.`);
+  const offer = { doginals: give.map((d) => ({ id: d.id, txid: d.txid, vout: d.vout, koinu: Number(d.koinu), address: d.key.address, content_type: d.content_type || '' })),
+    funding, doge_koinu: Number(dogeK), vault: keys.vault?.address || keys.spend.address, change: keys.spend.address };
+  const { ts, sig } = await signAct({ action: 'trade.offer', room: room.id, offer: await W.offerHash(offer) });
+  V.note((n) => { n.offers[room.id] = offer; });
+  await V.tradeDo(room.id, 'offer', { address: keys.spend.address, offer, ts, sig });
+  $('#tr-pick').dataset.room = ''; await refreshRoom(room.id); msg('Offer saved.');
+}));
+
+$('#tr-agree').addEventListener('click', (e) => busy(e.target, async () => {
+  const r = room, me = sideOf(r), them = me === 'a' ? 'b' : 'a';
+  const ah = await W.offerHash(r.a_offer), bh = await W.offerHash(r.b_offer);
+  if (ah !== r.a_hash || bh !== r.b_hash) throw new Error('The offers don’t match their fingerprints. Refresh and look again.');
+  await W.buildTrade(r.a_offer, r.b_offer);                          // throws if either side can't cover it
+  const t = r[them + '_offer'];
+  const what = [`${t.doginals.length} Doginal${t.doginals.length === 1 ? '' : 's'}`, t.doge_koinu ? doge(BigInt(t.doge_koinu)) : ''].filter(Boolean).join(' + ');
+  if (!confirm(`Agree? You receive ${what}.`)) return;
+  const { ts, sig } = await signAct({ action: 'trade.agree', room: r.id, a: ah, b: bh });
+  await V.tradeDo(r.id, 'agree', { address: keys.spend.address, a_hash: ah, b_hash: bh, ts, sig });
+  await refreshRoom(r.id);
+}));
+
+$('#tr-sign').addEventListener('click', (e) => busy(e.target, async () => {
+  const r = (await V.tradeGet(room.id)).room; room = r;
+  const me = sideOf(r), keyList = [keys.spend, keys.vault].filter(Boolean);
+  const mine = r[me + '_offer'], saved = V.notes().offers[r.id];
+  if (!saved || W.canon(saved) !== W.canon(mine)) throw new Error('Your offer changed on the store. Don’t sign.');
+  const tx = await W.buildTrade(r.a_offer, r.b_offer);               // my own copy of what we agreed
+  if (r.tx_hex) {
+    if (W.stripScripts(r.tx_hex) !== W.hex(W.serialize(tx))) throw new Error('Their signed transaction isn’t the agreed trade. Don’t sign.');
+    const t = W.parseTx(r.tx_hex); t.vin.forEach((v, i) => { v.address = tx.vin[i].address; });
+    const full = await W.signTrade(t, keyList);
+    if (!confirm('Sign and send the trade? This can’t be undone.')) return;
+    const s = await V.send(full, myAddrs());
+    $('#d-txid').textContent = s.txid; $('#d-link').href = V.explorer(s.txid); show('done'); return;
+  }
+  const half = await W.signTrade(tx, keyList);
+  const { ts, sig } = await signAct({ action: 'trade.sign', room: r.id, tx: await W.sha256hex(W.unhex(half)) });
+  await V.tradeDo(r.id, 'signed', { address: keys.spend.address, tx_hex: half, ts, sig });
+  await refreshRoom(r.id); msg('Signed. When they sign, the trade is sent.');
+}));
+
+$('#tr-close').addEventListener('click', (e) => busy(e.target, async () => {
+  if (!confirm('Close this trade room?')) return;
+  const { ts, sig } = await signAct({ action: 'trade.close', room: room.id });
+  await V.tradeDo(room.id, 'close', { address: keys.spend.address, ts, sig });
+  await refreshRoom(room.id);
+}));
+$('#tr-back').addEventListener('click', () => { clearInterval(roomTimer); $('#tr-pick').dataset.room = ''; history.replaceState(null, '', location.pathname); show('home'); home(); });
 
 start();

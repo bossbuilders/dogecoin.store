@@ -249,7 +249,7 @@ def public(row):
     out = {"id": row["public_id"], "kind": row["kind"], "inscription": row["inscription_id"], "outpoint": row["outpoint"],
            "seller": row["seller_address"], "price_koinu": row["price_koinu"], "value_koinu": row["value_koinu"],
            "content_type": row["content_type"], "script_sig": row["script_sig"], "status": row["status"],
-           "fee_koinu": fee_for(row["price_koinu"]), "fee_address": fee_address(), "created_at": row["created_at"],
+           "fee_koinu": fee_for(row["price_koinu"]), "fee_address": fee_address(), "fee_bps": fee_bps(), "created_at": row["created_at"],
            "expires_at": row["expires_at"], "ends_at": row["ends_at"], "txid": row["sold_txid"]}
     if row["kind"] == "dutch":
         cur, nxt = current_step(row)

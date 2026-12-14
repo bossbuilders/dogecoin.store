@@ -32,3 +32,12 @@
 .dsw-dg img,.dsw-dg-big img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
 .dsw-dg .tag{position:absolute;left:4px;bottom:4px;background:var(--gold);color:#0b0b0b;border-radius:6px;padding:0 .3rem;font-size:.65rem}
 .dsw-dg-big{width:100%;aspect-ratio:1;max-height:60vh;border:1px solid var(--line);border-radius:14px;background:#0b0b0b;display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--muted)}
+.dsw-seg{display:flex;gap:.3rem;flex-wrap:wrap;margin:.4rem 0}
+.dsw-seg label{flex:1;min-width:6.5rem;text-align:center;border:1px solid var(--line,#333);border-radius:10px;padding:.45rem .3rem;font-size:.9rem;cursor:pointer}
+.dsw-seg input{position:absolute;opacity:0;pointer-events:none}
+.dsw-seg label:has(input:checked){border-color:var(--acc,#c2a633);background:rgba(194,166,51,.12)}
+.dsw-seg label:has(input:focus-visible){outline:2px solid var(--acc,#c2a633)}
+.dsw-list{list-style:none;margin:.5rem 0;padding:0;display:grid;gap:.5rem}
+.dsw-list li{display:flex;align-items:center;justify-content:space-between;gap:.5rem;border:1px solid var(--line,#333);border-radius:10px;padding:.5rem .7rem}
+.dsw-list code{font-size:.8rem;word-break:break-all}
+.dsw-dg button.picked{outline:3px solid var(--acc,#c2a633);outline-offset:-3px}
