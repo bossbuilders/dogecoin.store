@@ -54,10 +54,15 @@ def _names(addresses):
     if not addresses:
         return {}
     qs = ",".join("?" * len(addresses))
-    rows = query(f"SELECT u.wallet_address AS a, p.display_name AS n FROM users u LEFT JOIN dogeworld_profiles p ON p.user_id=u.id "
-                 f"WHERE u.wallet_address IN ({qs}) UNION SELECT l.address AS a, p.display_name AS n FROM user_linked_addresses l "
-                 f"LEFT JOIN dogeworld_profiles p ON p.user_id=l.user_id WHERE l.address IN ({qs})", tuple(addresses) * 2)
-    return {r["a"]: r["n"] for r in rows if r["n"]}
+    from .dogeworld import default_name
+    rows = query(f"SELECT u.wallet_address AS a, u.id AS uid FROM users u WHERE u.wallet_address IN ({qs}) "
+                 f"UNION SELECT l.address AS a, l.user_id AS uid FROM user_linked_addresses l WHERE l.address IN ({qs})", tuple(addresses) * 2)
+    out = {}
+    for r in rows:
+        p = query("SELECT display_name FROM dogeworld_profiles WHERE user_id=?", (r["uid"],), one=True)
+        u = query("SELECT * FROM users WHERE id=?", (r["uid"],), one=True)
+        out[r["a"]] = (p["display_name"] if p and p["display_name"] else default_name(u)) if u else None
+    return {a: n for a, n in out.items() if n}
 
 
 def city(name, user=None):

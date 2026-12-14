@@ -23,7 +23,9 @@ function mat(color, opts = {}) {
   return mats.get(key);
 }
 const fur = (c) => mat(c, { rough: 0.85, sheen: 1, sheenColor: 0xfff2d6 });      // soft, velvety
-const cloth = (c) => mat(c, { rough: 0.78, sheen: 0.4, sheenColor: 0x8a8a8a });   // wool suit
+// Fabric sheen takes the cloth's own colour (a grey sheen washed dark suits out to taupe).
+const sheenOf = (c) => new THREE.Color(c).offsetHSL(0, 0, 0.08).getHex();
+const cloth = (c) => mat(c, { rough: 0.78, sheen: 0.4, sheenColor: sheenOf(c) });   // wool suit
 const satin = (c) => mat(c, { rough: 0.28, metal: 0.35, sheen: 0.8, sheenColor: 0xffe9a8 });
 const goldM = () => mat(GOLD, { metal: 1, rough: 0.22, emissive: 0x6b4c05 });
 const leather = () => mat(0x050505, { rough: 0.25, clear: 1 });
@@ -44,10 +46,11 @@ function flat(points, depth = 0.02) {          // a thin extruded 2D shape (lape
   return new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false });
 }
 
-// Very dark cloth turns into a black hole on screen; lift it to a deep charcoal so folds and lapels read.
+// Pure black cloth has no visible folds at all, so only the very darkest colours get a small lift; anything else
+// renders as the exact colour chosen (collections rely on that).
 function lift(hex) {
   const c = new THREE.Color(hex), hsl = {}; c.getHSL(hsl);
-  if (hsl.l < 0.16) c.setHSL(hsl.h, hsl.s * 0.6, 0.16);
+  if (hsl.l < 0.06) c.setHSL(hsl.h, hsl.s, 0.06);
   return c.getHex();
 }
 function lathe(pts, seg = 32) {
@@ -127,7 +130,7 @@ function jacketMaterial(top, suitC, ex) {
     grad.addColorStop(0, 'rgba(0,0,0,0.35)'); grad.addColorStop(0.3, 'rgba(0,0,0,0)'); grad.addColorStop(0.7, 'rgba(0,0,0,0)'); grad.addColorStop(1, 'rgba(0,0,0,0.35)');
     g.fillStyle = grad; g.fillRect(0, 0, W, H);
   });
-  return new THREE.MeshPhysicalMaterial({ map, roughness: top.model === 'suit' ? 0.7 : 0.85, sheen: 0.5, sheenColor: new THREE.Color(0x9a9a9a), sheenRoughness: 0.5 });
+  return new THREE.MeshPhysicalMaterial({ map, roughness: top.model === 'suit' ? 0.7 : 0.85, sheen: 0.5, sheenColor: new THREE.Color(sheenOf(suitC)), sheenRoughness: 0.5 });
 }
 function furChestMaterial(furC, creamC) {
   const map = paint(`fur|${furC}|${creamC}`, (g, c) => {
@@ -150,7 +153,7 @@ const badgeCache = new Map();
 function badgeTexture(src) {
   if (!badgeCache.has(src)) {
     badgeCache.set(src, new Promise((resolve) => {
-      new THREE.TextureLoader().load(src, (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; resolve(t); }, undefined, () => resolve(null));
+      new THREE.TextureLoader().load(src, (t) => { t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.anisotropy = 4; resolve(t); }, undefined, () => resolve(null));
     }));
   }
   return badgeCache.get(src);
@@ -210,10 +213,10 @@ export class Avatar {
     const b = this.bulk, ex = b > 1;
     const pin = new THREE.Group(); pin.position.set(0.17 * b * (ex ? 1.1 : 1), 1.6, 0.25 * b * (ex ? 1.15 : 1)); pin.rotation.y = 0.25;
     this.body.add(pin);
-    mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.02, 32), mat(0xd4af37, { rough: 0.3, metal: 0.8 }), 0, 0, 0, pin).rotation.x = Math.PI / 2;
-    const face = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
-    const disc = mesh(new THREE.CircleGeometry(0.085, 32), face, 0, 0, 0.012, pin);
-    badgeTexture(c.image).then((t) => { if (t) { face.map = t; face.needsUpdate = true; } });
+    mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.025, 32), mat(0xd4af37, { rough: 0.3, metal: 0.8 }), 0, 0, 0, pin).rotation.x = Math.PI / 2;
+    const face = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, emissive: 0xffffff, emissiveIntensity: 0.15 });
+    const disc = mesh(new THREE.CircleGeometry(0.13, 32), face, 0, 0, 0.014, pin);
+    badgeTexture(c.image).then((t) => { if (t) { face.map = t; face.emissiveMap = t; face.needsUpdate = true; } });
     this.parts.badge = disc;
   }
 
