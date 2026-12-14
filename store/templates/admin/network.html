@@ -1,0 +1,43 @@
+{% extends "admin/base.html" %}{% block atitle %}Boss Node Network{% endblock %}
+{% block admin %}
+<h1>Boss Node Network</h1>
+{% if not hub_ready %}<p class="err">The hub isn't set up on this server yet (NETWORK_HUB_SECRET). It's added on the next server update.</p>
+{% elif not enabled %}<p class="note">Closed. Open it in Payments and settings (Boss Node Network open) to show <a href="{{ url_for('network.home') }}">/network/</a>.</p>{% endif %}
+<p class="muted">{{ stats.online }} of {{ stats.nodes }} nodes online, {{ stats.indexers }} indexers. <b>Trusted</b> nodes (your own) are believed on their own; other nodes only count when enough of them agree, and are spot-checked against a trusted node.</p>
+<table class="table">
+  <thead><tr><th>Node</th><th>Owner</th><th>Status</th><th>Block</th><th>Checks</th><th>Hours</th><th></th></tr></thead>
+  <tbody>
+  {% for n in nodes %}
+  <tr>
+    <td>{{ n.name }}<br><span class="small muted">{{ n.public_id }} · {{ n.os }} · v{{ n.version }}</span></td>
+    <td><code class="small">{{ n.owner_address }}</code></td>
+    <td>{% if n.status != 'active' %}{{ n.status }}{% elif online(n) %}Online{% if n.indexer %} · indexer{% endif %}{% else %}Offline{% endif %}{% if n.trusted %} · <b>trusted</b>{% endif %}</td>
+    <td>{{ '{:,}'.format(n.height) if n.height else '—' }}</td>
+    <td>{{ n.checks_ok }} ok / {{ n.checks_bad }} bad</td>
+    <td>{{ '%.1f' % (n.points / 3600) }}</td>
+    <td>{% if n.status == 'active' %}
+      <form method="post" class="inline"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="node" value="{{ n.public_id }}">
+        <button class="btn sm ghost" name="action" value="{{ 'untrust' if n.trusted else 'trust' }}">{{ 'Untrust' if n.trusted else 'Trust' }}</button>
+        <button class="btn sm ghost" name="action" value="remove">Remove</button></form>{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="muted">No nodes yet.</td></tr>{% endfor %}
+  </tbody>
+</table>
+
+<h2>Rewards</h2>
+<p class="muted small">Points: one per second online, two with a working indexer, none while failing checks (hours shown = points / 3600). Enter a DOGE pool to see how it splits over unpaid points. Pay from your wallet, then record each payout here.</p>
+<form method="get" class="inline"><label>Pool (DOGE) <input name="pool" value="{{ pool }}" inputmode="decimal" size="10"></label> <button class="btn sm">Split</button></form>
+<table class="table">
+  <thead><tr><th>Owner</th><th>Nodes</th><th>Unpaid points</th>{% if pool %}<th>Share</th><th></th>{% endif %}</tr></thead>
+  <tbody>
+  {% for r in rewards %}
+  <tr><td><code class="small">{{ r.owner }}</code></td><td>{{ r.nodes }}</td><td>{{ '{:,}'.format(r.unpaid) }}</td>
+    {% if pool %}<td>Ð {{ '{:,.8f}'.format(r.koinu / 100000000).rstrip('0').rstrip('.') }}</td>
+    <td><form method="post" class="inline"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="paid">
+      <input type="hidden" name="owner" value="{{ r.owner }}"><input type="hidden" name="points" value="{{ r.unpaid }}">
+      <input type="hidden" name="doge" value="{{ '%.8f' % (r.koinu / 100000000) }}"><input name="txid" placeholder="txid (optional)" size="14">
+      <button class="btn sm">Mark paid</button></form></td>{% endif %}</tr>
+  {% else %}<tr><td colspan="5" class="muted">Nothing earned yet.</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endblock %}

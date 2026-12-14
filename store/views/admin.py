@@ -807,3 +807,39 @@ def doginal_collections():
             cur["ids"] = "\n".join(f"{i['inscription_id']} {i['name']}".strip() for i in
                                    query("SELECT * FROM nft_collection_items WHERE collection_id=? ORDER BY rowid", (r["id"],)))
     return render_template("admin/collections.html", collections=C.all_collections(), cur=cur)
+
+
+# ---------- Boss Node Network ----------
+@bp.route("/network", methods=["GET", "POST"])
+@role_required("admin")
+def network_nodes():
+    from .. import network
+    f = request.form
+    if request.method == "POST":
+        pid = f.get("node", "")
+        if f.get("action") in ("trust", "untrust"):
+            execute("UPDATE network_nodes SET trusted=? WHERE public_id=?", (1 if f["action"] == "trust" else 0, pid))
+            audit("network." + f["action"], "network_node", pid)
+        elif f.get("action") == "remove":
+            execute("UPDATE network_nodes SET status='removed', trusted=0 WHERE public_id=?", (pid,))
+            audit("network.remove", "network_node", pid)
+            flash("Removed. The hub disconnects it within 15 seconds.", "ok")
+        elif f.get("action") == "paid":
+            try:
+                koinu = parse_doge(f.get("doge") or "0")
+                network.record_payout(f["owner"], int(f["points"]), koinu, (f.get("txid") or "").strip() or None)
+            except (ValueError, KeyError) as e:
+                flash(f"Couldn't record that payout: {e}", "err")
+            else:
+                audit("network.payout", "network_owner", f["owner"], koinu=koinu)
+                flash("Payout recorded.", "ok")
+        return redirect(url_for("admin.network_nodes", pool=request.args.get("pool", "")))
+    pool = request.args.get("pool", "")
+    try:
+        pool_koinu = parse_doge(pool) if pool else 0
+    except ValueError:
+        pool_koinu = 0
+    return render_template("admin/network.html", nodes=network.nodes(active_only=False), online=network.online,
+                           rewards=network.split_pool(pool_koinu) if pool_koinu else network.reward_table(),
+                           pool=pool, stats=network.stats(), enabled=network.enabled(),
+                           hub_ready=bool(current_app.config.get("NETWORK_HUB_SECRET")))

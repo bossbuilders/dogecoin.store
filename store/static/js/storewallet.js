@@ -32,7 +32,10 @@
     if (kind === 'pay') { req.to = b.dataset.to; req.koinu = b.dataset.koinu; req.memo = b.dataset.memo; if (b.dataset.opReturn) req.op_return = b.dataset.opReturn; }
     ask(req).then(function (r) {
       if (kind === 'address') { var f = document.getElementById(b.dataset.fill); if (f) { f.value = r.address; if (b.dataset.submit) f.form.submit(); } }
-      if (kind === 'sign') { var s = document.getElementById(b.dataset.fill); if (s) { s.value = r.signature; s.form.submit(); } }
+      if (kind === 'sign') {
+        var ad = b.dataset.fillAddress && document.getElementById(b.dataset.fillAddress); if (ad) ad.value = r.address;
+        var s = document.getElementById(b.dataset.fill); if (s) { s.value = r.signature; s.form.submit(); }
+      }
       if (kind === 'link') { b.dispatchEvent(new CustomEvent('dsw-linked', { bubbles: true, detail: r.items })); }
       if (kind === 'pay') { note(b, 'Payment sent. Waiting for the network to see it…'); var c = document.getElementById(b.dataset.check); if (c) c.click(); }
     }).catch(function (err) { if (err.message) note(b, err.message); });

@@ -29,5 +29,6 @@ def test_nginx_injector_adds_versioned_static():
     assert changed
     assert "alias /opt/dogecoin-store/store/static/$1;" in out
     assert out.index("/static/v/") < out.index("location / {")
+    assert out.index("/network/hub/") < out.index("location / {") and "location ^~ /network/internal/ { return 404; }" in out
     again, changed2 = inj.add(out)
     assert not changed2 and again == out

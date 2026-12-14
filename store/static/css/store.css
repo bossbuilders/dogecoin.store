@@ -419,3 +419,12 @@ pre.msg{white-space:pre-wrap;word-break:break-all;background:var(--surface);bord
 .dg-filter a[aria-current]{border-color:var(--gold);color:var(--gold)}
 .dg-kind{color:var(--muted)}
 .dg-verified{color:var(--gold)}
+.net-stats{display:flex;gap:1rem;flex-wrap:wrap;margin:1rem 0 1.5rem}
+.net-stats div{flex:1;min-width:8rem;border:1px solid var(--line);border-radius:14px;padding:.8rem;display:flex;flex-direction:column}
+.net-stats b{font-size:1.6rem;color:var(--gold)}
+.net-steps li{margin:.6rem 0}
+.net-cmd{display:flex;gap:.5rem;align-items:center;background:#0b0b0b;border:1px solid var(--line);border-radius:10px;padding:.5rem .7rem;margin:.4rem 0;overflow-x:auto}
+.net-cmd code{white-space:nowrap;font-size:.85rem}
+.net-table{width:100%;border-collapse:collapse}.net-table td,.net-table th{border-bottom:1px solid var(--line);padding:.5rem;text-align:left;vertical-align:top}
+.net-core{color:var(--gold)}
+.net-msg{white-space:pre-wrap;background:#0b0b0b;border:1px solid var(--line);border-radius:10px;padding:.6rem;font-size:.85rem}

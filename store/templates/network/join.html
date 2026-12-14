@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Add your node · {{ S.store_name }}{% endblock %}
+{% block main %}
+<section class="wrap section narrow">
+  <h1>Add your node</h1>
+  {% if done %}
+    <p class="ok">Added. Your node connects by itself in a few seconds; you can close this page.</p>
+    <p><a href="{{ url_for('network.home') }}">See the network</a></p>
+  {% elif not p %}
+    <form method="get" class="card">
+      <p>Enter the code your installer shows.</p>
+      <div class="field"><label for="code">Code</label><input id="code" name="code" value="{{ code }}" autocomplete="off" placeholder="AB12-CD34-EF56"></div>
+      <button class="btn">Continue</button>
+      {% if code %}<p class="err small">That code isn't valid or has expired. Run the installer again for a new one.</p>{% endif %}
+    </form>
+  {% elif p.node_id %}
+    <p>This node is already added.</p>
+  {% else %}
+    <p>Node <b>{{ p.name }}</b>{% if p.os %} ({{ p.os }}){% endif %} with code <b>{{ p.code }}</b> wants to join. Check the code matches what your installer shows.</p>
+    {% if err %}<p class="err">{{ err }}</p>{% endif %}
+    <form method="post" class="card" id="join-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="code" value="{{ p.code }}">
+      {% if dsw_origin %}
+      <button class="btn block" type="button" data-dsw="sign" data-message="{{ message }}" data-fill="j-sig" data-fill-address="j-addr">Approve with ÐWallet</button>
+      <p class="small muted">Signing proves the address is yours. It can't move any funds.</p>
+      <details><summary class="small">Use another wallet instead</summary>
+      {% endif %}
+        <p class="small">Sign this exact message with your Dogecoin address (for example in Dogecoin Core: Sign message):</p>
+        <pre class="net-msg">{{ message }}</pre>
+        <div class="field"><label for="j-addr">Your Dogecoin address</label><input id="j-addr" name="address" autocomplete="off" spellcheck="false"></div>
+        <div class="field"><label for="j-sig">Signature</label><input id="j-sig" name="signature" autocomplete="off" spellcheck="false"></div>
+        <button class="btn ghost">Approve</button>
+      {% if dsw_origin %}</details>{% endif %}
+    </form>
+  {% endif %}
+</section>
+{% endblock %}

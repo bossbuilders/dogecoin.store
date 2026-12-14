@@ -39,6 +39,8 @@ def create_app(env=None, overrides=None):
     def _csrf():
         if request.path.startswith("/dogeworld/internal/"):   # live server -> store, HMAC-signed instead (views/dogeworld.py)
             return
+        if request.path.startswith(("/network/api/", "/network/internal/")):   # node agents and the hub: no browser session
+            return
         check_csrf()
 
     app.after_request(security_headers)
@@ -59,7 +61,7 @@ def create_app(env=None, overrides=None):
     _register_errors(app)
     _register_cli(app)
 
-    from .views import account, act, admin, ads as ads_views, api, dogeai as dogeai_views, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views, wallet as wallet_views, market as market_views
+    from .views import account, act, admin, ads as ads_views, api, dogeai as dogeai_views, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views, wallet as wallet_views, market as market_views, network as network_views
     app.register_blueprint(shop.bp)
     app.register_blueprint(checkout.bp)
     app.register_blueprint(account.bp)
@@ -73,6 +75,7 @@ def create_app(env=None, overrides=None):
     app.register_blueprint(dogeai_views.bp)
     app.register_blueprint(wallet_views.bp)
     app.register_blueprint(market_views.bp)
+    app.register_blueprint(network_views.bp)
 
     @app.get("/media/<path:name>")
     def media(name):

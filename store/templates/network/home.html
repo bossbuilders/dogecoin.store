@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Boss Node Network · {{ S.store_name }}{% endblock %}
+{% block main %}
+<section class="wrap section">
+  <h1 class="display">Boss Node Network</h1>
+  <p class="lede">Run a Dogecoin node at home and connect it to the ecosystem. It backs up Dogecoin.Store and ÐWallet, and earns points paid in DOGE.</p>
+  <div class="net-stats">
+    <div><b>{{ stats.online }}</b><span class="muted small">nodes online</span></div>
+    <div><b>{{ stats.indexers }}</b><span class="muted small">Doginals indexers</span></div>
+    <div><b>{{ '{:,}'.format(stats.height) if stats.height else '—' }}</b><span class="muted small">latest block</span></div>
+  </div>
+
+  <h2>Connect your node</h2>
+  <ol class="net-steps">
+    <li>On a Mac or Linux computer that stays on, open Terminal and paste:
+      <div class="net-cmd"><code id="net-cmd">{{ install }}</code><button class="btn sm ghost" type="button" data-copy="{{ install }}">Copy</button></div>
+      <span class="small muted">You need Dogecoin Core installed. The installer checks everything first and never changes an existing setup without asking.</span></li>
+    <li>It shows a link and a code. Open the link and approve with ÐWallet. Your address receives the rewards.</li>
+    <li>That's it. Your node connects outward to the network, so you don't open any ports on your router.</li>
+  </ol>
+  <details class="net-more"><summary>What it runs and what it never does</summary>
+    <ul class="small">
+      <li>Your Dogecoin node with its wallet turned off, the Doginals indexer (unless you choose node only), and a small agent.</li>
+      <li>The agent only answers read-only questions about the blockchain and Doginals. It can't reach your files or move any coins.</li>
+      <li>Points: one per second online, two with a working indexer. Nodes that give wrong answers stop earning.</li>
+      <li>The open-source scripts: <a href="{{ url_for('network.install') }}">install.sh</a> and <a href="{{ url_for('network.agent') }}">boss_node.py</a>.</li>
+    </ul>
+  </details>
+
+  {% if nodes %}
+  <h2>Nodes</h2>
+  <table class="net-table">
+    <thead><tr><th>Node</th><th>Status</th><th>Block</th><th>Indexer</th></tr></thead>
+    <tbody>
+    {% for n in nodes %}
+      <tr><td>{{ n.name }}{% if n.trusted %} <span class="small net-core">core</span>{% endif %}<br><span class="small muted">{{ n.owner }}</span></td>
+        <td>{{ 'Online' if n.online else 'Offline' }}</td><td>{{ '{:,}'.format(n.height) if n.height else '—' }}</td><td>{{ 'Yes' if n.indexer else '—' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/copy.js') }}"></script>{% endblock %}
