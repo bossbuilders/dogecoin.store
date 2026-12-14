@@ -81,7 +81,7 @@ def sent_today(address):
     return r["s"]
 
 
-def check(raw_hex, own):
+def check(raw_hex, own, counted=None):
     """Read a signed transaction and apply the limits. own: the wallet's own addresses (change goes there)."""
     try:
         raw = bytes.fromhex(raw_hex)
@@ -106,6 +106,8 @@ def check(raw_hex, own):
             raise WalletError("This wallet only pays to Dogecoin addresses.")
         if a not in own:
             out += o["value"]
+    if counted is not None:                                # auctions and trades: only what this wallet itself gives
+        out = counted
     lim = limits()
     if lim["max_send_koinu"] and out > lim["max_send_koinu"]:
         raise WalletError(f"Payments are limited to {lim['max_send_koinu'] // KOINU:,} DOGE each for now.")

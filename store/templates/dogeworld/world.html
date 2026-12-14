@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#0b0b0b">
   <meta name="robots" content="noindex">
   <meta name="csrf-token" content="{{ csrf_token() }}">
+  {% if dsw_origin %}<meta name="dsw-origin" content="{{ dsw_origin }}">{% endif %}
   <link rel="icon" href="{{ url_for('static', filename='img/mark.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ asset('dogeworld/world.css') }}">
 </head>
@@ -34,6 +35,12 @@
     <div class="dw-panel-head"><h2>Wardrobe</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
     <label class="dw-field">Name <input id="display-name" maxlength="20" autocomplete="off"></label>
     <div id="wardrobe-slots"></div>
+    <div class="dw-slot" id="collectibles">
+      <h3>Doginal collectibles</h3>
+      <div class="dw-items" id="collectible-items"></div>
+      <p class="dw-note" id="collectible-note">Hold a Doginal from an approved collection in your ÐWallet to wear it here.</p>
+      {% if dsw_origin %}<button type="button" class="dw-item" id="collectible-link" data-dsw="link">Link my ÐWallet</button>{% endif %}
+    </div>
     <p class="dw-note">Items you don't own link to the shop. They arrive here as soon as your Ð payment confirms.</p>
   </section>
 
@@ -130,6 +137,7 @@
   </div>
 
   <noscript><p class="dw-noscript">DogeWorld needs JavaScript and WebGL.</p></noscript>
+  {% if dsw_origin %}<script src="{{ url_for('static', filename='js/storewallet.js') }}"></script>{% endif %}
   <script type="module" src="{{ asset('dogeworld/main.js') }}"></script>
 </body>
 </html>

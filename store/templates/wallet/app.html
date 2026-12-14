@@ -74,6 +74,7 @@
       <div class="dsw-addr"><code id="v-addr"></code><button class="btn sm ghost" type="button" data-copy="v-addr">Copy</button></div>
       <p class="small muted" id="v-ins"></p>
     </div>
+    <div class="dsw-card hidden" id="h-trades"><b>Your trades</b><ul class="dsw-list" id="h-trade-list"></ul></div>
     <div class="dsw-card">
       <div class="dsw-row"><b>Doginals</b><span class="muted small" id="dg-status"></span></div>
       <div class="dsw-dg" id="dg-grid"></div>
@@ -113,20 +114,68 @@
       <button class="btn ghost" id="dd-send" type="button">Send this Doginal</button></div>
     <div class="dsw-card" id="dd-sell-box"><b>Sell</b>
       <p class="small muted" id="dd-listed"></p>
-      <div class="field"><label for="dd-price">Price (DOGE): you receive exactly this</label><input id="dd-price" inputmode="decimal" autocomplete="off"></div>
+      <div class="dsw-seg" role="radiogroup" aria-label="How to sell">
+        <label><input type="radio" name="dd-kind" value="fixed" checked> Fixed price</label>
+        <label><input type="radio" name="dd-kind" value="dutch"> Falling price</label>
+        <label><input type="radio" name="dd-kind" value="english"> Bidding</label>
+      </div>
+      <div class="field"><label for="dd-price" id="dd-price-l">Price (DOGE): you receive exactly this</label><input id="dd-price" inputmode="decimal" autocomplete="off"></div>
+      <div class="field hidden" id="dd-floor-f"><label for="dd-floor">Lowest price (DOGE)</label><input id="dd-floor" inputmode="decimal" autocomplete="off"></div>
+      <div class="field hidden" id="dd-hours-f"><label for="dd-hours" id="dd-hours-l">Runs for (hours)</label><input id="dd-hours" inputmode="decimal" value="24" autocomplete="off"></div>
+      <div class="field hidden" id="dd-steps-f"><label for="dd-steps">Price drops</label><input id="dd-steps" inputmode="numeric" value="12" autocomplete="off">
+        <span class="small muted">The price steps down evenly from the start to the lowest price. You sign every step now; each one is only shown when its time comes.</span></div>
       <button class="btn" id="dd-sell" type="button">List for sale</button>
+      <button class="btn ghost hidden" id="dd-bids" type="button">See bids</button>
       <button class="btn ghost hidden" id="dd-hide" type="button">Hide listing</button>
       <p class="note small">Your Doginal stays in your wallet until someone pays. To make an old listing unusable for sure, move the Doginal (for example to your vault): hiding only takes it off the marketplace.</p></div>
+    <div class="dsw-card"><b>Trade</b><span class="small muted">Swap it for other Doginals or DOGE with someone, in one transaction you both sign.</span>
+      <button class="btn ghost" id="dd-trade" type="button">Start a trade</button></div>
+    <a class="btn ghost block hidden" id="dd-world" target="_blank" rel="noopener">Wear it in DogeWorld</a>
     <button class="btn ghost block" id="dd-back" type="button">Back</button>
+  </section>
+
+  <section id="v-bids" class="hidden">
+    <h1>Bids</h1>
+    <p class="small muted" id="bd-info"></p>
+    <ul class="dsw-list" id="bd-list"></ul>
+    <p class="note small">Accepting a bid completes the sale right away. If that bidder's coins were spent meanwhile, the network refuses it and you can accept the next bid.</p>
+    <button class="btn ghost block" id="bd-back" type="button">Back</button>
+  </section>
+
+  <section id="v-trade" class="hidden">
+    <h1>Trade</h1>
+    <div id="tr-new" class="hidden">
+      <div class="field"><label for="tr-with">Their ÐWallet address (spending address)</label><input id="tr-with" autocomplete="off" spellcheck="false"></div>
+      <button class="btn block" id="tr-open" type="button">Open a trade room</button>
+    </div>
+    <div id="tr-room" class="hidden">
+      <p class="small muted" id="tr-status"></p>
+      <div class="dsw-addr"><code id="tr-link"></code><button class="btn sm ghost" type="button" data-copy="tr-link">Copy link</button></div>
+      <div class="dsw-card"><b>They give</b><div class="dsw-dg" id="tr-their-dg"></div><p class="small" id="tr-their-doge"></p></div>
+      <div class="dsw-card"><b>You give</b><div class="dsw-dg" id="tr-my-dg"></div><p class="small" id="tr-my-doge"></p>
+        <div id="tr-edit">
+          <p class="small muted">Pick Doginals to give (tap to select):</p>
+          <div class="dsw-dg" id="tr-pick"></div>
+          <div class="field"><label for="tr-doge">DOGE to give (optional)</label><input id="tr-doge" inputmode="decimal" autocomplete="off"></div>
+          <button class="btn ghost" id="tr-offer" type="button">Save my offer</button>
+        </div></div>
+      <p class="note small">Changing an offer cancels both agreements. Network fee: each side pays half.</p>
+      <button class="btn block" id="tr-agree" type="button">Agree to this trade</button>
+      <button class="btn block hidden" id="tr-sign" type="button">Sign and complete</button>
+      <button class="btn ghost block" id="tr-close" type="button">Close the room</button>
+    </div>
+    <button class="btn ghost block" id="tr-back" type="button">Back</button>
   </section>
 
   <section id="v-buy" class="hidden">
     <h1>Buy a Doginal</h1>
     <div class="dsw-dg-big" id="by-art"></div>
     <dl class="dsw-sum" id="by-sum"></dl>
+    <div class="field hidden" id="by-bid-f"><label for="by-bid">Your bid (DOGE)</label><input id="by-bid" inputmode="decimal" autocomplete="off"></div>
     <p class="small muted" id="by-note">It goes straight from the seller's wallet to your vault.</p>
     <button class="btn block hidden" id="by-prep" type="button">One-time setup for buying</button>
     <button class="btn block hidden" id="by-go" type="button">Buy now</button>
+    <button class="btn ghost block hidden" id="by-withdraw" type="button">Withdraw my bid</button>
     <button class="btn ghost block" id="by-back" type="button">Cancel</button>
   </section>
 

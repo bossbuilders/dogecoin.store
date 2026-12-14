@@ -81,3 +81,15 @@ export function prepFind(coins) {
   const mine = new Set(prepList());
   return coins.find((c) => BigInt(c.koinu) === W.PREP && (mine.has(`${c.txid}:${c.vout}`) || c.inscriptions === false)) || null;
 }
+
+export const placeBid = (id, hex) => post(`/wallet/api/listings/${encodeURIComponent(id)}/bid`, { hex });
+export const sellerBids = (id, body) => post(`/wallet/api/listings/${encodeURIComponent(id)}/bids`, body);
+export const withdrawBid = (bid, body) => post(`/wallet/api/bids/${encodeURIComponent(bid)}/withdraw`, body);
+export const tradeNew = (body) => post('/wallet/api/trades', body);
+export const tradeGet = (id) => api(`/wallet/api/trades/${encodeURIComponent(id)}`);
+export const tradeDo = (id, what, body) => post(`/wallet/api/trades/${encodeURIComponent(id)}/${what}`, body);
+
+// Small per-device notes: my bids (to withdraw them) and my trade rooms (to find them again).
+const NOTES = 'dsw.notes.v1';
+export function notes() { try { return { bids: {}, trades: [], offers: {}, ...JSON.parse(localStorage.getItem(NOTES) || '{}') }; } catch { return { bids: {}, trades: [], offers: {} }; } }
+export function note(fn) { const n = notes(); fn(n); try { localStorage.setItem(NOTES, JSON.stringify(n)); } catch { /* storage blocked */ } }

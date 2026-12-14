@@ -185,6 +185,19 @@ def save_profile(user, display_name=None, equipped=None):
     return {"display_name": name, "equipped": eq}
 
 
+def full_look(user, equipped):
+    """Shop wearables plus the approved Doginal collectible the player holds and wears (if any)."""
+    from . import collections
+    out = look_specs(equipped)
+    try:
+        part = collections.look_part(user)
+    except Exception:
+        part = None
+    if part:
+        out["collectible"] = part
+    return out
+
+
 def look_specs(equipped):
     """Resolve equipped keys to the visual specs the client renders."""
     out = {}
@@ -236,7 +249,7 @@ def issue_ticket(user, zone):
     emotes = sorted(k for k in owned_keys(user["id"]) if (it := item(k)) and it["slot"] == "emote")
     body = {
         "v": 1, "uid": user["id"], "pid": public_player_id(user["id"]),
-        "name": p["display_name"], "look": look_specs(p["equipped"]), "emotes": emotes,
+        "name": p["display_name"], "look": full_look(user, p["equipped"]), "emotes": emotes,
         "zone": zone, "role": user["role"], "exp": now() + TICKET_TTL, "nonce": secrets.token_urlsafe(9),
         "fight": _fight_card(user["id"]),
         "games": _games_card(user["id"]),

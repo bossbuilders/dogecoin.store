@@ -44,3 +44,25 @@ The core already signs marketplace listings (SIGHASH_SINGLE|ANYONECANPAY); the m
   a purchase that doesn't pay the seller their exact price or the marketplace fee, and marks the listing sold.
 - **Admin → Payments and settings:** Doginals marketplace open/closed, fee (basis points, buyer pays on top, minimum
   0.01 DOGE) and the fee address.
+
+## Auctions, trades and DogeWorld collectibles
+- **Falling-price sale:** the seller picks a start price, lowest price, how long it falls and how many drops. ÐWallet
+  signs a sale at every step up front. The store shows only the step whose time has come, so lower prices stay sealed
+  until then. Buying works like a fixed-price sale at the current step.
+- **Bidding auction:** the seller sets the lowest bid and the end time. A bid is a full purchase signed by the bidder
+  (SIGHASH_ALL) with the seller's input left empty; the store checks it pays the seller, the fee and the bidder's vault,
+  that the signatures are valid and the coins unspent. Each new bid must beat the top one by 5% (at least 0.01 DOGE);
+  a bid in the last 5 minutes adds 5 minutes. The seller sees bids in ÐWallet (**See bids**) and accepts one by signing
+  its input, which sends it. If that bidder spent the coins meanwhile, the network refuses it and the seller accepts the
+  next. Bidders can withdraw a bid; spending the bid's coins makes sure it can't be used.
+- **Trade rooms:** one person opens a room with the other's ÐWallet address and shares the link. Each side picks
+  Doginals and/or DOGE to give; changing an offer cancels both agreements. After both agree, each wallet rebuilds the
+  same single transaction from the two offers (each Doginal coin goes whole to the other side's vault; each side pays
+  half the network fee), checks the other side's signed copy matches it exactly, and signs. The store only passes
+  messages; nothing moves until both have signed.
+- **Send limits** count only what the wallet itself gives: the Doginal when a seller accepts a bid, and the offer in a trade.
+- **Approved collections (Admin → Doginal collections):** list a collection's Doginal ids and a DogeWorld look (fur,
+  belly and suit colours, and a badge showing the Doginal's picture). Approved Doginals get a ✓ on the marketplace.
+  Players press **Link my ÐWallet** in the DogeWorld wardrobe (signs a one-time code with both addresses, which can't
+  move anything); the store checks with the indexer which approved Doginals they hold, and they can wear one. If they
+  sell it, it comes off within a few minutes.

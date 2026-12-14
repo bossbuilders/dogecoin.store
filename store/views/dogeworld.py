@@ -56,7 +56,7 @@ def api_me():
     return jsonify({
         "player": {"id": dogeworld.public_player_id(u["id"]) if current_app.config.get("DOGEWORLD_TICKET_SECRET") else None,
                    "display_name": p["display_name"], "equipped": p["equipped"],
-                   "look": dogeworld.look_specs(p["equipped"]),
+                   "look": dogeworld.full_look(u, p["equipped"]),
                    "wallet": u["wallet_address"][:5] + "…" + u["wallet_address"][-4:]},
         "owned": sorted(owned),
         "items": dogeworld.items(),
@@ -79,7 +79,7 @@ def api_profile():
     except dogeworld.DogeWorldError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     return jsonify({"ok": True, "display_name": p["display_name"], "equipped": p["equipped"],
-                    "look": dogeworld.look_specs(p["equipped"])})
+                    "look": dogeworld.full_look(u, p["equipped"])})
 
 
 @bp.post("/api/ticket")
@@ -214,3 +214,43 @@ def internal_fight_result():
             fi = fightclub.fighter(uid)
             cards[str(uid)] = {"rating": fi["rating"], "wins": fi["wins"], "losses": fi["losses"], "champion": fi["champion"]}
     return jsonify({"ok": True, "status": f["status"], "cards": cards})
+
+
+# ---------- Doginal collectibles (approved collections) ----------
+@bp.get("/api/collectibles")
+def api_collectibles():
+    from .. import collections
+    u = _api_player()
+    rate_limit("dogeworld_profile")
+    out = []
+    for iid in collections.owned(u, fresh=request.args.get("fresh") == "1"):
+        info = collections.item_info(iid) or {}
+        out.append({"id": iid, "name": info.get("name") or info.get("collection"), "collection": info.get("collection"),
+                    "image": url_for("market.content", iid=iid)})
+    return jsonify({"ok": True, "items": out, "equipped": collections.equipped(u), "linked": collections.addresses(u),
+                    "link_message": collections.link_message(collections.new_nonce())})
+
+
+@bp.post("/api/collectibles/link")
+def api_collectibles_link():
+    from .. import collections
+    u = _api_player()
+    try:
+        n = collections.link(u, (request.get_json(silent=True) or {}).get("items"))
+    except collections.CollectionError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    return jsonify({"ok": True, "linked": n})
+
+
+@bp.post("/api/collectibles/equip")
+def api_collectibles_equip():
+    from .. import collections
+    u = _api_player()
+    rate_limit("dogeworld_profile")
+    iid = (request.get_json(silent=True) or {}).get("id")
+    try:
+        collections.equip(u, iid if isinstance(iid, str) else None)
+    except collections.CollectionError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    p = dogeworld.profile(u)
+    return jsonify({"ok": True, "look": dogeworld.full_look(u, p["equipped"])})

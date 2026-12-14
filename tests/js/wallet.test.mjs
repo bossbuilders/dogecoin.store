@@ -122,3 +122,29 @@ test('prep coins: two small coins for buying', async () => {
   assert.deepEqual(t.vout.slice(0, 2).map((o) => o.value), [W.PREP, W.PREP]);
   assert.equal(p.prep.length, 2);
 });
+
+test('falling-price steps are each a valid listing, going down to the floor', async () => {
+  const k = await W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + 3), true));
+  const ins = { txid: 'ab'.repeat(32), vout: 0, koinu: '100000' };
+  const steps = await W.signSteps({ key: k, ins, start: 10n * W.KOINU, floor: W.KOINU, hours: 2, count: 4 });
+  assert.deepEqual(steps.map((s) => s.price_koinu), [1000000000, 700000000, 400000000, 100000000]);
+  assert.ok(steps[3].starts_at - steps[0].starts_at === 7200);
+  for (const s of steps) assert.ok(await W.verifyListing({ outpoint: `${ins.txid}:0`, seller: k.address, price_koinu: s.price_koinu, script_sig: s.script_sig }));
+  await assert.rejects(W.signSteps({ key: k, ins, start: W.KOINU, floor: 2n * W.KOINU, hours: 1, count: 3 }));
+});
+
+test('a trade is built the same way by both sides, Doginals mapped 1:1', async () => {
+  const a = await W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + 40), true));
+  const b = await W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + 80), true));
+  const A = { doginals: [{ id: 'x', txid: '11'.repeat(32), vout: 0, koinu: 100000, address: a.address }], funding: [{ txid: '12'.repeat(32), vout: 0, koinu: 200000000, address: a.address }], doge_koinu: 0, vault: a.address, change: a.address };
+  const B = { doginals: [], funding: [{ txid: '21'.repeat(32), vout: 0, koinu: 900000000, address: b.address }], doge_koinu: 500000000, vault: b.address, change: b.address };
+  const t1 = await W.buildTrade(A, B), t2 = await W.buildTrade(A, B);
+  assert.equal(W.hex(W.serialize(t1)), W.hex(W.serialize(t2)));
+  assert.equal(t1.vout[0].value, 100000n);                                 // Doginal coin keeps its value, first output
+  assert.equal(await W.addressOfScript(t1.vout[0].script), b.address);
+  assert.equal(await W.addressOfScript(t1.vout[1].script), a.address);    // B's DOGE goes to A
+  const fee = 200000000n + 900000000n + 100000n - t1.vout.reduce((x, o) => x + o.value, 0n);
+  assert.ok(fee > 0n && fee < W.KOINU);
+  await assert.rejects(W.buildTrade(A, { ...B, doge_koinu: 900000000 }));  // B can't cover payment + fee
+  assert.equal(await W.offerHash({ b: 1, a: [2, { d: 3, c: 'x' }] }), await W.sha256hex('{"a":[2,{"c":"x","d":3}],"b":1}'));
+});

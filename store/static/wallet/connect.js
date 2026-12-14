@@ -14,6 +14,7 @@ let req = null;
 try { req = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch { req = null; }
 history.replaceState(null, '', location.pathname);           // don't leave the request in history
 
+const LINK_RE = /^Link this address to my Dogecoin\.Store account \(DogeWorld collectibles\)\.\nCode: [\w-]{8,40}$/;
 function msg(t, err = false) { const m = $('#msg'); m.textContent = t; m.classList.toggle('err', err); }
 function reply(data) {
   if (window.opener && req && origins.includes(req.origin)) window.opener.postMessage({ dsw: 1, id: req.id, ...data }, req.origin);
@@ -41,6 +42,11 @@ async function init() {
     row('Address', req.address || saved.spend.address);
     row('Message', req.message);
     row('What it does', 'Proves this address is yours. It can’t move funds.');
+  } else if (req.kind === 'link') {
+    if (!LINK_RE.test(String(req.message || ''))) { $('#c-title').textContent = 'Not a valid request'; return; }
+    $('#c-title').textContent = 'Use your Doginals in DogeWorld';
+    row('Addresses', [saved.spend.address, saved.vault?.address].filter(Boolean).join('\n'));
+    row('What it does', 'Shows the shop which Doginals you hold, so you can wear approved collections. It can’t move anything.');
   } else if (req.kind === 'pay') {
     if (!(await W.isAddress(String(req.to || ''))) || !/^\d{1,19}$/.test(String(req.koinu || ''))) { $('#c-title').textContent = 'Not a valid payment'; return; }
     $('#c-title').textContent = 'Approve payment';
@@ -64,6 +70,11 @@ $('#c-ok').addEventListener('click', async (e) => {
     if (req.kind === 'sign') {
       const key = req.address && keys.vault?.address === req.address ? keys.vault : keys.spend;
       return done({ ok: true, address: key.address, signature: await W.signMessage(key, req.message) }, 'Signed.');
+    }
+    if (req.kind === 'link') {
+      const items = [];
+      for (const k of [keys.spend, keys.vault].filter(Boolean)) items.push({ address: k.address, signature: await W.signMessage(k, req.message) });
+      return done({ ok: true, items }, 'Linked.');
     }
     const p = await V.pay(keys, { to: req.to, koinu: BigInt(req.koinu), opReturn: req.op_return || null });
     row('Network fee', doge(p.built.fee));
