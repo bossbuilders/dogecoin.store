@@ -367,7 +367,7 @@ function defaultLog(event, data) {
 
 // ---------- CLI ----------
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const zones = JSON.parse(process.env.DOGEWORLD_ZONES || '{"genesis-plaza":{"name":"Genesis Plaza","spawn":[0,0,18],"max_players":60},"business-district":{"name":"Business District","spawn":[0,0,10],"max_players":60},"marketplace":{"name":"Marketplace","spawn":[0,0,10],"max_players":60}}');
+  const zones = JSON.parse(process.env.DOGEWORLD_ZONES || '{"genesis-plaza":{"name":"Genesis Plaza","spawn":[0,0,18],"max_players":60},"business-district":{"name":"Business District","spawn":[0,0,10],"max_players":60},"marketplace":{"name":"Marketplace","spawn":[0,0,10],"max_players":60},"doge-city":{"name":"Doge City","spawn":[0,0,14],"max_players":80}}');
   const server = createWorldServer({
     secret: process.env.DOGEWORLD_TICKET_SECRET,
     zones,

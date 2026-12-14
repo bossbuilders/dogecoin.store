@@ -220,3 +220,4 @@ body.dw-gaming .dw-bottom,body.dw-gaming .dw-modes,body.dw-gaming .dw-target,bod
 .fight-cheer{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(5.5rem + var(--safe-b));display:flex;gap:.5rem;z-index:5}
 .dw-item .dw-dg{width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:.4rem;image-rendering:pixelated}
 #collectibles{margin-top:.8rem}
+#panel-plot .dw-field input[type=color]{width:56px;height:34px;padding:2px}

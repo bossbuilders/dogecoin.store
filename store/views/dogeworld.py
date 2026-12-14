@@ -216,6 +216,28 @@ def internal_fight_result():
     return jsonify({"ok": True, "status": f["status"], "cards": cards})
 
 
+# ---------- Doge City land ----------
+@bp.get("/api/city/<name>")
+def api_city(name):
+    from .. import land
+    u = _api_player()
+    rate_limit("dogeworld_profile")
+    return jsonify({"ok": True, **land.city(name, u)})
+
+
+@bp.post("/api/city/plot")
+def api_city_plot():
+    from .. import land
+    u = _api_player()
+    rate_limit("dogeworld_profile")
+    b = request.get_json(silent=True) or {}
+    try:
+        land.build(u, str(b.get("id") or ""), b.get("style"), b.get("color"), b.get("title"))
+    except land.LandError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    return jsonify({"ok": True})
+
+
 # ---------- Doginal collectibles (approved collections) ----------
 @bp.get("/api/collectibles")
 def api_collectibles():
