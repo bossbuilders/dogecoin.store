@@ -438,3 +438,21 @@ pre.msg{white-space:pre-wrap;word-break:break-all;background:var(--surface);bord
 .land-grid .lc-prem{outline:1px solid #f1d27a;outline-offset:-1px}
 .land-grid a[href]:hover{filter:brightness(1.3)}
 .lg{display:inline-block;padding:0 .4rem;border-radius:4px;margin-right:.3rem}.lg-free{background:#3e6b3e}.lg-bid{background:#c2a633;color:#000}.lg-sold{background:#555}.lg-prem{outline:1px solid #f1d27a}
+.studio .st-head{display:flex;gap:.5rem;align-items:center;margin:.5rem 0 1rem}.studio .st-head input{font-size:1.3rem;flex:1;min-width:0}
+.st-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:1rem}
+@media (max-width:760px){.st-grid{grid-template-columns:1fr}}
+.st-row{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.4rem 0}
+.st-layer{border:1px solid var(--line);border-radius:12px;padding:.5rem;margin:.4rem 0}
+.st-layer input:not([type]){flex:1;min-width:0}
+.st-traits{display:flex;flex-wrap:wrap;gap:.3rem}
+.st-trait{width:44px;height:44px;padding:2px;border:1px solid var(--line);border-radius:8px;background:#1a1a1a;color:inherit}
+.st-trait canvas{width:100%;height:100%;image-rendering:pixelated}
+.st-trait.on{outline:2px solid var(--gold)}
+.st-add{font-size:1.3rem}
+#st-cv{width:100%;max-width:420px;aspect-ratio:1;image-rendering:pixelated;border:1px solid var(--line);border-radius:10px;cursor:crosshair;display:block}
+.st-tools{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin:.5rem 0}.st-tools .on{border-color:var(--gold);color:var(--gold)}
+.st-swatches{display:flex;gap:.25rem;flex-wrap:wrap}.st-sw{width:22px;height:22px;border-radius:5px;border:1px solid #444;padding:0}
+.st-preview{display:grid;grid-template-columns:repeat(auto-fill,minmax(56px,1fr));gap:.3rem;margin:.6rem 0}
+.st-preview img{width:100%;image-rendering:pixelated;background:#141414;border-radius:6px}
+.studio-list li{margin:.3rem 0}
+.st-tools input[type=color]{width:44px;height:36px;padding:2px;flex:0 0 auto}.st-tools label{display:flex;gap:.3rem;align-items:center}.st-tools label input{width:auto}

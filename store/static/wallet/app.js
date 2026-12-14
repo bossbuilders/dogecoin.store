@@ -154,6 +154,8 @@ const art = (it) => (it.content_type || '').startsWith('image/')
 function afterUnlock() {
   const m = location.hash.match(/^#buy=([\w-]{6,40})$/);
   if (m) return openBuy(m[1]);
+  const st = location.hash.match(/^#studio=([\w-]{6,40})\.([\w-]{10,60})$/);
+  if (st) return openStudio(st[1], st[2]);
   const t = location.hash.match(/^#trade=([\w-]{6,40})$/);
   if (t) return openTrade(t[1] === 'new' ? null : t[1]);
   show('home'); home();
@@ -541,7 +543,7 @@ function insSummary() {
   for (const [k, v] of [['Doginals', String(insJobs.length)], ['Size', `${(bytes / 1000).toFixed(1)} KB`], ['Cost (about)', doge(est)], ['Goes to', keys.vault ? 'Your vault' : 'Your spending address']]) {
     const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#in-sum').append(dt, dd);
   }
-  for (const j of insJobs) {
+  for (const j of insJobs.slice(0, 60)) {
     const b = document.createElement('button'); b.type = 'button';
     if (j.type.startsWith('image/') && j.type !== 'image/svg+xml') b.append(Object.assign(document.createElement('img'), { src: URL.createObjectURL(new Blob([j.data], { type: j.type })), alt: j.name }));
     else b.append(Object.assign(document.createElement('span'), { textContent: j.name }));
@@ -593,6 +595,7 @@ $('#in-go').addEventListener('click', (e) => busy(e.target, async () => {
     const job = { hexes: b.hexes, sent: 0, id: b.id, name: b.name };
     V.note((n) => { n.inscribing = job; });
     const id = await sendChain(job);
+    if (b.studio) await V.studioInscribed(b.studio.pid, b.studio.t, b.studio.n, id).catch(() => {});
     const li = document.createElement('li'); li.textContent = `${b.name}: ${id.slice(0, 12)}…`;
     $('#in-done').appendChild(li);
   }
@@ -743,5 +746,19 @@ $('#dr-cancel').addEventListener('click', (e) => busy(e.target, async () => {
   await V.cancelDrop(editing.slug, { creator: k.address, ts, sig });
   await openDrop(editing.slug);
 }));
+
+// ---------- from the Studio ----------
+async function openStudio(pid, t) {
+  history.replaceState(null, '', location.pathname);
+  $('#h-inscribe').click();
+  try {
+    const r = await V.studioItems(pid, t);
+    const todo = r.items.filter((i) => !i.inscription);
+    insJobs = todo.map((i) => ({ name: `${r.name} #${i.n}`, type: 'image/png', data: W.unhex(Array.from(atob(i.png), (c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')), studio: { pid, t, n: i.n } }));
+    insSummary();
+    msg(todo.length ? `${todo.length} pieces from “${r.name}” are ready to inscribe${todo.length > 1 ? ': each needs its own coin, so use “Prepare coins” first' : ''}.`
+      : `Every piece of “${r.name}” is already inscribed. Create a drop from the Drops card.`);
+  } catch (e) { msg(e.message, true); }
+}
 
 start();

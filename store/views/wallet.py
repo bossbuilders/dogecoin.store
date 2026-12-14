@@ -310,6 +310,30 @@ def api_send():
     return jsonify(ok=True, txid=txid, out_koinu=info["out_koinu"])
 
 
+# ---------- studio collections (ÐWallet reads them with the project's export token) ----------
+@bp.get("/api/studio/<pid>")
+def api_studio_items(pid):
+    from .. import studio
+    p = studio.get(pid, token=request.args.get("t", ""))
+    if not p:
+        return jsonify(ok=False, error="That collection link isn't valid."), 404
+    return jsonify(ok=True, name=p["name"], size=p["size"], items=studio.items(p))
+
+
+@bp.post("/api/studio/<pid>/inscribed")
+def api_studio_inscribed(pid):
+    from .. import studio
+    b = request.get_json(silent=True) or {}
+    p = studio.get(pid, token=str(b.get("t") or ""))
+    if not p:
+        return jsonify(ok=False, error="That collection link isn't valid."), 404
+    try:
+        studio.mark_inscribed(p, b.get("n"), b.get("inscription"))
+    except (studio.StudioError, ValueError, TypeError) as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True)
+
+
 # ---------- drops ----------
 def _drop(fn):
     if not _market_open():
