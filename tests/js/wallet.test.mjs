@@ -179,3 +179,16 @@ test('inscribing: a chain of transactions that carries the file and pays the vau
   assert.equal(r2.txCount, 2);
   assert.deepEqual(W.readInscription(r2.hexes).data, land);
 });
+
+test('land parcels and coin splitting for big inscription batches', async () => {
+  const p = W.landParcels({ city: 'doge-city', w: 21, h: 20 });
+  assert.equal(p.length, 420);
+  assert.equal(new Set(p.map((x) => `${x.x},${x.y}`)).size, 420);
+  assert.equal(p.filter((x) => x.tier === 'plaza').length, 25);
+  assert.equal(p.filter((x) => x.tier === 'main-street').length, 16);
+  const k = await W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + 5), true));
+  const s = await W.buildSplit({ key: k, utxos: [{ txid: 'ab'.repeat(32), vout: 0, koinu: String(100n * W.KOINU), inscriptions: false }], count: 420, each: 5_000_000n });
+  const t = W.parseTx(s.hex);
+  assert.equal(t.vout.filter((o) => o.value === 5_000_000n).length, 420);
+  assert.ok(s.fee > 0n && s.fee < W.KOINU);
+});

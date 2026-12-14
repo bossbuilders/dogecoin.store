@@ -343,6 +343,32 @@ export async function buildPrep({ key, utxos, count = 2, feePerKb = FEE_PER_KB }
   return { hex: hex(raw), txid: id, prep: Array.from({ length: count }, (_, i) => `${id}:${i}`) };
 }
 
+// Split DOGE into `count` coins of `each` (so many Doginals can be inscribed at once without long unconfirmed chains).
+export async function buildSplit({ key, utxos, count, each, feePerKb = FEE_PER_KB }) {
+  count = Math.min(Math.max(1, count | 0), 500); each = BigInt(each);
+  if (each < DUST) throw new Error('Each coin must be at least 0.01 DOGE.');
+  const out = await scriptFor(key.address);
+  const outs = Array.from({ length: count }, () => out);
+  const { picked, have, fee } = await pickFees(utxos, each * BigInt(count), (n) => estimateSize(n, [...outs, out]), feePerKb);
+  const vout = outs.map((script) => ({ value: each, script }));
+  const left = have - fee - each * BigInt(count);
+  if (left >= DUST) vout.push({ value: left, script: out });
+  const tx = { version: 1, locktime: 0, vin: picked.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0) })), vout };
+  for (let i = 0; i < tx.vin.length; i++) await signInput(tx, i, key);
+  const raw = serialize(tx);
+  return { hex: hex(raw), txid: await txid(raw), fee: have - each * BigInt(count) - (left >= DUST ? left : 0n) };
+}
+
+// DogeWorld land parcels for a city: a w x h grid; a 5x5 plaza in the middle and a main street are premium.
+export function landParcels({ city, w, h }) {
+  const cx = Math.floor(w / 2), cy = Math.floor(h / 2), out = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const tier = Math.abs(x - cx) <= 2 && Math.abs(y - cy) <= 2 ? 'plaza' : y === cy ? 'main-street' : 'regular';
+    out.push({ p: 'dogeworld', op: 'land', city, x, y, tier });
+  }
+  return out;
+}
+
 // Buyer: complete a listing (or, for a bidding auction, sign a bid the seller completes later).
 // prep = one of the buyer's prep coins. The Doginal goes to `deliverTo` (the vault).
 export async function buildPurchase({ key, utxos, listing, prep, deliverTo, amount = null, bid = false, feePerKb = FEE_PER_KB }) {

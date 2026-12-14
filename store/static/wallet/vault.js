@@ -95,3 +95,9 @@ export function notes() { try { return { bids: {}, trades: [], offers: {}, ...JS
 export function note(fn) { const n = notes(); fn(n); try { localStorage.setItem(NOTES, JSON.stringify(n)); } catch { /* storage blocked */ } }
 
 export const inscribe = (hexes, own, start = 0) => post('/wallet/api/inscribe', { hexes, own, start });
+
+export const saveDrop = (body) => post('/wallet/api/drops', body);
+export const myDrops = (addr) => api(`/wallet/api/drops?creator=${encodeURIComponent(addr)}`);
+export const getDrop = (slug) => api(`/wallet/api/drops/${encodeURIComponent(slug)}`);
+export const dropListings = (slug, listings) => post(`/wallet/api/drops/${encodeURIComponent(slug)}/listings`, { listings });
+export const cancelDrop = (slug, body) => post(`/wallet/api/drops/${encodeURIComponent(slug)}/cancel`, body);

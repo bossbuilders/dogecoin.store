@@ -231,7 +231,7 @@ def api_inscribe():
     delivers the new Doginal to one of the wallet's own addresses. `start` resumes a chain that stopped part-way."""
     if not _open():
         return jsonify(ok=False, error="The wallet isn't open yet."), 403
-    rate_limit("wallet_send")
+    rate_limit("wallet_inscribe")
     body = request.get_json(silent=True) or {}
     hexes, own = body.get("hexes"), [a for a in (body.get("own") or []) if isinstance(a, str) and is_p2pkh(a)][:4]
     start = body.get("start") or 0
@@ -308,6 +308,60 @@ def api_send():
         trades.mark_done(room, txid)
     audit("wallet.send", "wallet", txid, out_koinu=info["out_koinu"])
     return jsonify(ok=True, txid=txid, out_koinu=info["out_koinu"])
+
+
+# ---------- drops ----------
+def _drop(fn):
+    if not _market_open():
+        return jsonify(ok=False, error="The marketplace isn't open yet."), 403
+    from .. import drops
+    try:
+        return fn(drops, request.get_json(silent=True) or {})
+    except (drops.DropError, ValueError, TypeError, KeyError) as e:
+        return jsonify(ok=False, error=str(e)), 400
+
+
+@bp.post("/api/drops")
+def api_drop_save():
+    rate_limit("drop_save")
+    def go(drops, b):
+        slug = drops.save(b)
+        audit("drop.save", "drop", slug)
+        return jsonify(ok=True, drop=drops.get(slug))
+    return _drop(go)
+
+
+@bp.get("/api/drops")
+def api_drops_mine():
+    from .. import drops
+    a = request.args.get("creator", "")
+    return jsonify(ok=True, drops=drops.by_creator(a) if is_p2pkh(a) else [])
+
+
+@bp.get("/api/drops/<slug>")
+def api_drop_get(slug):
+    from .. import drops
+    d = drops.get(slug)
+    return (jsonify(ok=True, drop=d) if d else (jsonify(ok=False, error="That drop doesn't exist."), 404))
+
+
+@bp.post("/api/drops/<slug>/listings")
+def api_drop_listings(slug):
+    rate_limit("drop_save")
+    def go(drops, b):
+        done, left = drops.add_listings(slug, b.get("listings"))
+        audit("drop.listings", "drop", slug, n=len(done))
+        return jsonify(ok=True, listed=len(done), left=left)
+    return _drop(go)
+
+
+@bp.post("/api/drops/<slug>/cancel")
+def api_drop_cancel(slug):
+    def go(drops, b):
+        drops.cancel(slug, str(b.get("creator") or ""), b.get("ts"), b.get("sig"))
+        audit("drop.cancel", "drop", slug)
+        return jsonify(ok=True)
+    return _drop(go)
 
 
 # ---------- trade rooms ----------

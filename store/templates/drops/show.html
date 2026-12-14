@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ d.name }} · Drops · {{ S.store_name }}{% endblock %}
+{% block main %}
+{% macro dg(k) %}Ð {{ '{:,.8f}'.format(k / 100000000).rstrip('0').rstrip('.') }}{% endmacro %}
+<section class="wrap section">
+  <p class="small muted"><a href="{{ url_for('drops.drops_home') }}">Drops</a></p>
+  <h1 class="display">{{ d.name }}</h1>
+  {% if d.description %}<p class="lede">{{ d.description }}</p>{% endif %}
+  <div class="net-stats">
+    <div><b>{{ d.sold }} / {{ d.supply }}</b><span class="muted small">{{ 'sold' }}</span></div>
+    <div><b>{{ dg(d.price_koinu) }}</b><span class="muted small">{{ 'starting bid' if d.kind == 'english' else 'price' }}{% if d.fee_bps %} + {{ '%.1f' % (d.fee_bps / 100) }}% fee{% endif %}</span></div>
+    <div><b id="drop-clock" data-starts="{{ d.starts_at }}" data-ends="{{ d.ends_at or '' }}">{{ {'upcoming': 'Soon', 'live': 'Live', 'ended': 'Ended', 'cancelled': 'Cancelled', 'draft': 'Draft'}[d.phase] }}</b>
+      <span class="muted small" id="drop-clock-label">{{ 'starts' if d.phase == 'upcoming' else 'ends' if d.kind == 'english' and d.phase == 'live' else '' }}</span></div>
+  </div>
+  {% if d.per_wallet %}<p class="small muted">Up to {{ d.per_wallet }} per wallet.</p>{% endif %}
+  {% with msgs = get_flashed_messages(with_categories=true) %}{% for c, m in msgs %}<p class="{{ c }}">{{ m }}</p>{% endfor %}{% endwith %}
+
+  {% if d.kind == 'fixed' and d.phase == 'live' %}
+  <form method="post" action="{{ url_for('drops.drop_mint', slug=d.slug) }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <button class="btn">Mint one at random in ÐWallet</button>
+  </form>
+  {% endif %}
+
+  {% if grid %}
+  <h2>Map</h2>
+  <p class="small muted">Tap a parcel to {{ 'bid on' if d.kind == 'english' else 'buy' }} it. <span class="lg lg-free">open</span> <span class="lg lg-bid">has bids</span> <span class="lg lg-sold">owned</span> <span class="lg lg-prem">premium</span></p>
+  <div class="land-grid" data-w="{{ grid.w }}">
+    {% for i in d['items'] %}
+      {% set cls = 'sold' if i.status == 'sold' else ('bid' if i.top_bid_koinu else ('free' if i.status == 'active' else 'off')) %}
+      <a class="lc lc-{{ cls }}{% if i.attrs.tier and i.attrs.tier != 'regular' %} lc-prem{% endif %}" data-x="{{ i.attrs.x - grid.x0 + 1 }}" data-y="{{ i.attrs.y - grid.y0 + 1 }}"
+         {% if i.listing and i.status == 'active' and (d.kind == 'english' or d.draw == 'pick') %}href="{{ dsw_origin }}/wallet/#buy={{ i.listing }}"{% endif %}
+         title="({{ i.attrs.x }}, {{ i.attrs.y }}){% if i.attrs.tier %} {{ i.attrs.tier }}{% endif %}{% if i.top_bid_koinu %} · top bid {{ dg(i.top_bid_koinu) }}{% endif %}"></a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="dg-grid">
+    {% for i in d['items'] %}
+    <a class="dg-card" {% if i.listing and i.status == 'active' and (d.kind == 'english' or d.draw == 'pick') %}href="{{ dsw_origin }}/wallet/#buy={{ i.listing }}"{% endif %}>
+      <img src="{{ url_for('market.content', iid=i.inscription) }}" alt="#{{ i.n }}" loading="lazy">
+      <span class="small">#{{ i.n }} · {{ 'Owned' if i.status == 'sold' else ('Top bid ' ~ dg(i.top_bid_koinu) if i.top_bid_koinu else ('Available' if i.status == 'active' else '—')) }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <p class="small muted">Created by <code>{{ d.creator_address }}</code>. Each Doginal stays in the creator's wallet until someone pays; the sale moves it and the DOGE together.</p>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/drop.js') }}"></script>{% endblock %}

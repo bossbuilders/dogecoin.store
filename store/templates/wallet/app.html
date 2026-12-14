@@ -77,6 +77,8 @@
     <div class="dsw-card"><div class="dsw-row"><b>Inscribe</b><button class="btn sm" id="h-inscribe" type="button">New Doginal</button></div>
       <span class="small muted">Put an image or text on Dogecoin. It lands in your vault.</span>
       <p class="small hidden" id="h-ins-pending"><button class="btn sm ghost" id="h-ins-resume" type="button">Finish the last inscription</button></p></div>
+    <div class="dsw-card hidden" id="h-drops-card"><div class="dsw-row"><b>Drops</b><button class="btn sm" id="h-drop-new" type="button">Create a drop</button></div>
+      <ul class="dsw-list" id="h-drops"></ul></div>
     <div class="dsw-card hidden" id="h-trades"><b>Your trades</b><ul class="dsw-list" id="h-trade-list"></ul></div>
     <div class="dsw-card">
       <div class="dsw-row"><b>Doginals</b><span class="muted small" id="dg-status"></span></div>
@@ -146,11 +148,47 @@
       <div class="field"><label for="in-type">Type</label><select id="in-type"><option value="text/plain;charset=utf-8">Text</option><option value="application/json">JSON</option></select></div>
       <div class="field"><label for="in-text">Content</label><textarea id="in-text" rows="5" spellcheck="false"></textarea></div>
     </details>
+    <details><summary class="small">DogeWorld land parcels</summary>
+      <p class="small muted">Makes one small land file per parcel: a grid with a 5×5 plaza in the middle and a main street (premium).</p>
+      <div class="field"><label for="in-city">City</label><input id="in-city" value="doge-city" autocomplete="off"></div>
+      <div class="field"><label for="in-w">Width × height</label><input id="in-w" inputmode="numeric" value="21" size="4"> × <input id="in-h" inputmode="numeric" value="20" size="4"></div>
+      <button class="btn sm ghost" id="in-land" type="button">Make parcels</button>
+    </details>
+    <details><summary class="small">Prepare coins for a big batch</summary>
+      <p class="small muted">Each Doginal in a batch is paid from its own coin. Split your DOGE into enough small coins first, then wait about a minute for them to confirm.</p>
+      <div class="field"><label for="in-split-n">Coins</label><input id="in-split-n" inputmode="numeric" value="420"></div>
+      <div class="field"><label for="in-split-v">Each (DOGE)</label><input id="in-split-v" inputmode="decimal" value="0.05"></div>
+      <button class="btn sm ghost" id="in-split" type="button">Split coins</button>
+    </details>
     <dl class="dsw-sum" id="in-sum"></dl>
     <div class="dsw-dg" id="in-preview"></div>
     <button class="btn block" id="in-go" type="button">Inscribe to my vault</button>
     <ul class="dsw-list" id="in-done"></ul>
     <button class="btn ghost block" id="in-back" type="button">Back</button>
+  </section>
+
+  <section id="v-drop" class="hidden">
+    <h1>Drop</h1>
+    <p class="small muted" id="dr-status"></p>
+    <div class="field"><label for="dr-name">Name</label><input id="dr-name" maxlength="80"></div>
+    <div class="field"><label for="dr-desc">Description</label><textarea id="dr-desc" rows="3" maxlength="2000"></textarea></div>
+    <div class="field"><label for="dr-utility">What it is in DogeWorld</label><select id="dr-utility"><option value="art">Art / collectible</option><option value="land">Land</option><option value="wearable">Wearable</option><option value="character">Character</option></select></div>
+    <div class="dsw-seg" role="radiogroup" aria-label="Sale type">
+      <label><input type="radio" name="dr-kind" value="fixed" checked> Mint (fixed price)</label>
+      <label><input type="radio" name="dr-kind" value="english"> Auction</label>
+    </div>
+    <div class="field" id="dr-draw-f"><label for="dr-draw">Buyers get</label><select id="dr-draw"><option value="random">One at random</option><option value="pick">The one they pick</option></select></div>
+    <div class="field"><label for="dr-price" id="dr-price-l">Price (DOGE)</label><input id="dr-price" inputmode="decimal"></div>
+    <div class="field"><label for="dr-start">Starts</label><input id="dr-start" type="datetime-local"></div>
+    <div class="field hidden" id="dr-hours-f"><label for="dr-hours">Auction length (hours)</label><input id="dr-hours" inputmode="decimal" value="48"></div>
+    <div class="field"><label for="dr-per">Per wallet (0 = no limit)</label><input id="dr-per" inputmode="numeric" value="0"></div>
+    <div class="dsw-row"><b>Doginals in this drop</b><span class="small muted" id="dr-count"></span><button class="btn sm ghost" id="dr-all" type="button">Select all</button></div>
+    <div class="dsw-dg" id="dr-pick"></div>
+    <button class="btn block" id="dr-save" type="button">Save draft</button>
+    <button class="btn block hidden" id="dr-live" type="button">Sign listings and go live</button>
+    <a class="btn ghost block hidden" id="dr-view" target="_blank" rel="noopener">See the drop page</a>
+    <button class="btn ghost block hidden" id="dr-cancel" type="button">Cancel the drop</button>
+    <button class="btn ghost block" id="dr-back" type="button">Back</button>
   </section>
 
   <section id="v-bids" class="hidden">

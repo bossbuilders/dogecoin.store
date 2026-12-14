@@ -162,7 +162,7 @@ def listing_message(inscription_id, outpoint, price_koinu, seller, ts, kind="fix
     return "DOGE-ACTION:v1\n" + json.dumps(body, separators=(",", ":"), sort_keys=True)
 
 
-def create_listing(body):
+def create_listing(body, drop=None):
     kind = str(body.get("kind") or "fixed")
     if kind not in ("fixed", "dutch", "english"):
         raise MarketError("Unknown sale type.")
@@ -225,6 +225,8 @@ def create_listing(body):
         sig = ""                                    # step signatures are revealed one at a time, when each step starts
     else:
         sig = ""                                    # bidding: the seller signs the winning bid at the end
+    if drop is not None:
+        _check_drop_listing(drop, kind, price, ends, iid, outpoint)
     execute("UPDATE doginal_listings SET status='replaced' WHERE outpoint=? AND status='active'", (outpoint,))
     pid = secrets.token_urlsafe(9)
     execute("INSERT INTO doginal_listings(public_id, inscription_id, outpoint, seller_address, price_koinu, value_koinu, "
@@ -233,7 +235,22 @@ def create_listing(body):
             (pid, iid, outpoint, seller, price, value, str(meta.get("content_type") or "")[:80], sig, now(),
              (ends or now() + LISTING_DAYS * 86400) + (7 * 86400 if kind == "english" else 0), kind,
              json.dumps(steps) if steps else None, reserve, ends))
+    if drop is not None:
+        execute("UPDATE doginal_listings SET drop_id=?, starts_at=? WHERE public_id=?", (drop["id"], drop["starts_at"], pid))
     return pid
+
+
+def _check_drop_listing(drop, kind, price, ends, iid, outpoint):
+    """A drop's listings must match its spec exactly, so buyers get what the drop page says."""
+    item = query("SELECT * FROM drop_items WHERE drop_id=? AND inscription_id=?", (drop["id"], iid), one=True)
+    if not item or item["outpoint"] != outpoint:
+        raise MarketError("That Doginal isn't part of this drop.")
+    if drop["status"] not in ("draft", "live"):
+        raise MarketError("This drop is closed.")
+    if kind != drop["kind"] or price != drop["price_koinu"]:
+        raise MarketError("The listing doesn't match the drop's price or sale type.")
+    if kind == "english" and ends != drop["starts_at"] + drop["duration_secs"]:
+        raise MarketError("The auction end doesn't match the drop.")
 
 
 def current_step(row, at=None):
@@ -250,7 +267,8 @@ def public(row):
            "seller": row["seller_address"], "price_koinu": row["price_koinu"], "value_koinu": row["value_koinu"],
            "content_type": row["content_type"], "script_sig": row["script_sig"], "status": row["status"],
            "fee_koinu": fee_for(row["price_koinu"]), "fee_address": fee_address(), "fee_bps": fee_bps(), "created_at": row["created_at"],
-           "expires_at": row["expires_at"], "ends_at": row["ends_at"], "txid": row["sold_txid"]}
+           "expires_at": row["expires_at"], "ends_at": row["ends_at"], "txid": row["sold_txid"],
+           "starts_at": row["starts_at"], "drop": _drop_slug(row["drop_id"])}
     if row["kind"] == "dutch":
         cur, nxt = current_step(row)
         out["price_koinu"] = cur["price_koinu"] if cur else row["price_koinu"]
@@ -267,6 +285,30 @@ def public(row):
         out["bids"] = query("SELECT COUNT(*) n FROM doginal_bids WHERE listing_id=? AND status='active'", (row["id"],), one=True)["n"]
         out["ended"] = now() >= row["ends_at"]
     return out
+
+
+def _drop_slug(drop_id):
+    if not drop_id:
+        return None
+    r = query("SELECT slug FROM drops WHERE id=?", (drop_id,), one=True)
+    return r["slug"] if r else None
+
+
+def _not_started(r):
+    if r["starts_at"] and now() < r["starts_at"]:
+        raise MarketError("This drop hasn't started yet.")
+
+
+def _per_wallet(r, tx):
+    if not r["drop_id"]:
+        return
+    d = query("SELECT per_wallet FROM drops WHERE id=?", (r["drop_id"],), one=True)
+    if not d or not d["per_wallet"]:
+        return
+    buyer = address_of_script(tx["vout"][0]["script"])
+    n = query("SELECT COUNT(*) n FROM doginal_listings WHERE drop_id=? AND status='sold' AND buyer_address=?", (r["drop_id"], buyer), one=True)["n"]
+    if n >= d["per_wallet"]:
+        raise MarketError(f"This drop allows {d['per_wallet']} per wallet.")
 
 
 def get(pid):
@@ -369,6 +411,9 @@ def check_purchase(raw_hex):
             raise MarketError("That purchase isn't put together the right way.")
         if i != 1 or len(tx["vout"]) < 2:
             raise MarketError("That purchase isn't put together the right way.")
+        if r["kind"] != "english":
+            _not_started(r)
+        _per_wallet(r, tx)
         if r["kind"] == "fixed":
             if tx["vout"][1]["value"] != r["price_koinu"]:
                 raise MarketError("That purchase doesn't pay the seller their price.")
@@ -416,6 +461,7 @@ def place_bid(pid, raw_hex):
         raise MarketError("That auction isn't taking bids.")
     if now() >= row["ends_at"]:
         raise MarketError("This auction has ended.")
+    _not_started(row)
     try:
         tx = parse_tx(bytes.fromhex(raw_hex))
     except Exception:
@@ -486,7 +532,13 @@ def mark_gone(row):
 
 
 def mark_sold(row, txid, raw_hex=None):
-    execute("UPDATE doginal_listings SET status='sold', sold_txid=?, updated_at=? WHERE id=?", (txid, now(), row["id"]))
+    buyer = None
+    if raw_hex:
+        try:
+            buyer = address_of_script(parse_tx(bytes.fromhex(raw_hex))["vout"][0]["script"])
+        except Exception:
+            buyer = None
+    execute("UPDATE doginal_listings SET status='sold', sold_txid=?, updated_at=?, buyer_address=? WHERE id=?", (txid, now(), buyer, row["id"]))
     if row["kind"] == "english" and raw_hex:
         bid = _matching_bid(row, parse_tx(bytes.fromhex(raw_hex)))
         if bid:

@@ -75,6 +75,7 @@ def create_app(env=None, overrides=None):
     app.register_blueprint(dogeai_views.bp)
     app.register_blueprint(wallet_views.bp)
     app.register_blueprint(market_views.bp)
+    app.register_blueprint(market_views.drops_bp)
     app.register_blueprint(network_views.bp)
 
     @app.get("/media/<path:name>")
