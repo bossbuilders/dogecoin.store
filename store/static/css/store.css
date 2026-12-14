@@ -456,3 +456,5 @@ pre.msg{white-space:pre-wrap;word-break:break-all;background:var(--surface);bord
 .st-preview img{width:100%;image-rendering:pixelated;background:#141414;border-radius:6px}
 .studio-list li{margin:.3rem 0}
 .st-tools input[type=color]{width:44px;height:36px;padding:2px;flex:0 0 auto}.st-tools label{display:flex;gap:.3rem;align-items:center}.st-tools label input{width:auto}
+.st-artist{margin:1rem 0}.st-ai{display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap;margin:.6rem 0}
+.st-ai label{display:flex;flex-direction:column;gap:.25rem;flex:1;min-width:220px}.st-ai select{max-width:180px}

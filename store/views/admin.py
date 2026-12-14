@@ -114,6 +114,8 @@ def product_edit(pid=None):
             fields["dogeworld_item_key"] = key
             fc = (f.get("game_entries") or "").strip()
             fields["game_entries"] = int(fc) if fc.isdigit() and 1 <= int(fc) <= 1000 else None
+            ac = (f.get("artist_credits") or "").strip()
+            fields["artist_credits"] = int(ac) if ac.isdigit() and 1 <= int(ac) <= 1000 else None
         if sc:  # merchants: own seller only, no featuring, and going live needs an admin's approval
             current = p["status"] if p else "draft"
             fields.update(seller_id=sc["id"], is_featured=p["is_featured"] if p else 0)

@@ -35,6 +35,28 @@
     </div>
   </div>
 
+  {% if artist_on %}
+  <div class="card st-artist" id="st-artist" data-has-base="{{ 1 if has_base else 0 }}">
+    <div class="st-row"><h2>DogeAI Artist</h2><span class="small" id="ai-credits" data-n="{{ credits }}">{{ credits }} credit{{ '' if credits == 1 else 's' }}</span>
+      {% if buy_url %}<a class="btn sm ghost" href="{{ buy_url }}">Get credits</a>{% endif %}</div>
+    <p class="small muted">Describe it and DogeAI draws it as pixel art for this collection. Original designs only: no brands, known characters or real people. Every picture is checked before you see it. If one fails, your credits come back.</p>
+    <div class="st-ai">
+      <label class="small">1. Base character ({{ costs.base }} credit{{ '' if costs.base == 1 else 's' }}) <input id="ai-base" maxlength="300" placeholder="e.g. a chubby Shiba Inu in a business suit"></label>
+      <button class="btn sm" type="button" data-ai="base">Draw base</button>
+      <span class="small" id="ai-base-state">{{ 'Base ready ✓' if has_base else '' }}</span>
+    </div>
+    <div class="st-ai">
+      <label class="small">2. Trait ({{ costs.trait }}) for layer <select id="ai-layer"></select> <input id="ai-trait" maxlength="300" placeholder="e.g. a red baseball cap"></label>
+      <button class="btn sm" type="button" data-ai="trait">Draw trait</button>
+    </div>
+    <div class="st-ai">
+      <label class="small">3. Background ({{ costs.background }}) <input id="ai-bg" maxlength="300" placeholder="e.g. neon city at night"></label>
+      <button class="btn sm" type="button" data-ai="background">Draw background</button>
+    </div>
+    <p class="small" id="ai-msg" role="status"></p>
+  </div>
+  {% endif %}
+
   <div class="card st-gen">
     <h2>Generate</h2>
     <p class="small muted">Each piece takes one trait from every layer (optional layers can be empty), picked by rarity weight. No two pieces are the same.</p>

@@ -27,7 +27,12 @@ def editor(pid):
     if not p:
         abort(404)
     layers_json = (p["layers"] or "[]").replace("<", "\\u003c")
-    return render_template("studio/editor.html", p=p, layers_json=layers_json, count=len(studio.items(p, with_png=False)))
+    from .. import artist
+    from flask import url_for as _u
+    cp = artist.credits_product()
+    return render_template("studio/editor.html", p=p, layers_json=layers_json, count=len(studio.items(p, with_png=False)),
+                           artist_on=artist.enabled(), credits=artist.balance(current_user()["id"]), costs=artist.costs(),
+                           has_base=bool(p["base_image"]), buy_url=_u("shop.product", slug=cp["slug"]) if cp else None)
 
 
 def _api(pid, fn):
@@ -49,6 +54,28 @@ def api_save(pid):
 @bp.post("/api/<pid>/items")
 def api_items(pid):
     return _api(pid, lambda p, b: (studio.save_items(p, b.get("items"), start=bool(b.get("start"))), jsonify(ok=True))[1])
+
+
+# ---------- DogeAI Artist ----------
+@bp.post("/api/<pid>/artist")
+def api_artist(pid):
+    from .. import artist
+    rate_limit("artist_job")
+    def go(p, b):
+        try:
+            jid = artist.start(current_user(), p, str(b.get("kind") or ""), b.get("prompt"), b.get("layer"))
+        except artist.ArtistError as e:
+            return jsonify(ok=False, error=str(e)), 400
+        return jsonify(ok=True, job=jid)
+    return _api(pid, go)
+
+
+@bp.get("/api/artist/<jid>")
+def api_artist_job(jid):
+    from .. import artist
+    u = current_user()
+    j = artist.job_status(u, jid) if u else None
+    return jsonify(ok=True, job=j) if j else (jsonify(ok=False, error="Not found."), 404)
 
 
 @bp.get("/api/<pid>/export")

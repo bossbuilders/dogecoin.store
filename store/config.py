@@ -71,6 +71,10 @@ class Config:
     DOGEAI_OPENAI_MODEL = os.environ.get("DOGEAI_OPENAI_MODEL", "gpt-6.2-sol")       # CEO conversations
     DOGEAI_OPENAI_FAST_MODEL = os.environ.get("DOGEAI_OPENAI_FAST_MODEL", "gpt-6-luna")  # DogeWorld guide
     DOGEAI_OPENAI_API_URL = os.environ.get("DOGEAI_OPENAI_API_URL", "https://api.openai.com/v1/responses")
+    # DogeAI Artist (Studio): OpenAI image generation + the free moderation check. Same OpenAI key as DogeAI.
+    DOGEAI_IMAGE_MODEL = os.environ.get("DOGEAI_IMAGE_MODEL", "gpt-image-2")
+    DOGEAI_IMAGE_QUALITY = os.environ.get("DOGEAI_IMAGE_QUALITY", "medium")
+    OPENAI_BASE = os.environ.get("OPENAI_BASE", "https://api.openai.com/v1")
 
     RATE_LIMITS = {
         "login": (10, 300),          # 10 per 5 min per IP
@@ -85,6 +89,7 @@ class Config:
         "upload": (30, 3600),
         "dogeworld_ticket": (60, 600),
         "dogeai_exec": (60, 3600),
+        "artist_job": (40, 3600),
         "dogeai_guide": (20, 3600),
         "dogeworld_profile": (60, 600),
         "wallet_coins": (120, 600),

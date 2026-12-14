@@ -116,7 +116,7 @@
   }
   $('#st-tname').addEventListener('change', function () { var t = trait(); if (t) { t.name = this.value; dirty = true; select(cur.l, cur.t); } });
   $('#st-tweight').addEventListener('change', function () { var t = trait(); if (t) { t.weight = Math.max(0, Math.min(10000, Math.round(+this.value) || 0)); dirty = true; } });
-  $('#st-add-layer').addEventListener('click', function () {
+  $('#st-add-layer').addEventListener('click', function () { setTimeout(aiLayers, 0);
     var names = ['Background', 'Body', 'Fur', 'Eyes', 'Mouth', 'Outfit', 'Hat', 'Accessory'];
     layers.push({ name: names[layers.length] || 'Layer ' + (layers.length + 1), optional: 0, traits: [] }); dirty = true; thumbs();
   });
@@ -195,6 +195,60 @@
   $('#st-inscribe').addEventListener('click', function () { api('/export').then(function (j) { window.open(j.url, '_blank', 'noopener'); }, function (e) { say(e.message); }); });
   if (+root.dataset.count) $('#st-inscribe').classList.remove('hidden');
 
+  // ---------- DogeAI Artist ----------
+  var ai = $('#st-artist');
+  function aiLayers() {
+    var sel = $('#ai-layer'); if (!sel) return; var cur = sel.value; sel.textContent = '';
+    layers.forEach(function (L, i) { var o = document.createElement('option'); o.value = i; o.textContent = L.name; sel.appendChild(o); });
+    if (cur) sel.value = cur;
+  }
+  function layerNamed(name, optional) {
+    var i = layers.findIndex(function (L) { return L.name.toLowerCase() === name.toLowerCase(); });
+    if (i < 0) {                                  // backgrounds go at the bottom, the body just above them
+      var bg = layers.findIndex(function (L) { return L.name.toLowerCase() === 'background'; });
+      i = name.toLowerCase() === 'background' ? 0 : bg + 1;
+      layers.splice(i, 0, { name: name, optional: optional ? 1 : 0, traits: [] });
+    }
+    return i;
+  }
+  function addResult(li, res) {
+    return loadPng(res.png).then(function (px) {
+      layers[li].traits.push({ name: res.name || 'AI trait', weight: 100, px: px }); dirty = true;
+      select(li, layers[li].traits.length - 1); swatches(); aiLayers();
+    });
+  }
+  function poll(jid, done) {
+    var tries = 0;
+    (function tick() {
+      fetch('/studio/api/artist/' + jid, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) {
+        var job = j.job; if (!job) throw new Error('Lost the job.');
+        if (job.status === 'running') { if (++tries > 100) throw new Error('This is taking too long. Check back in a minute.'); return setTimeout(tick, 3000); }
+        var c = $('#ai-credits'); c.textContent = job.balance + ' credit' + (job.balance === 1 ? '' : 's');
+        if (job.status === 'failed') throw new Error(job.error || 'That didn\'t work.');
+        done(job.result);
+      }).catch(function (e) { $('#ai-msg').textContent = e.message; aiBusy(false); });
+    })();
+  }
+  function aiBusy(on) { document.querySelectorAll('[data-ai]').forEach(function (b) { b.disabled = on; }); }
+  if (ai) {
+    document.querySelectorAll('[data-ai]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var kind = b.dataset.ai, input = { base: '#ai-base', trait: '#ai-trait', background: '#ai-bg' }[kind];
+        var prompt = $(input).value.trim(); if (!prompt) { $('#ai-msg').textContent = 'Describe it first.'; return; }
+        var li = kind === 'trait' ? +$('#ai-layer').value : -1;
+        var body = { kind: kind, prompt: prompt, layer: li >= 0 && layers[li] ? layers[li].name : '' };
+        aiBusy(true); $('#ai-msg').textContent = 'DogeAI is drawing… (about 30–60 seconds)';
+        save().catch(function () {}).then(function () { return api('/artist', body); }).then(function (j) {
+          poll(j.job, function (res) {
+            var target = kind === 'base' ? layerNamed('Body', false) : kind === 'background' ? layerNamed('Background', false) : li;
+            if (kind === 'base') { ai.dataset.hasBase = '1'; $('#ai-base-state').textContent = 'Base ready ✓'; }
+            addResult(target, res).then(save).then(function () { $('#ai-msg').textContent = 'Added to “' + layers[target].name + '” and saved. Touch it up with the pen if you like.'; aiBusy(false); }, function () { aiBusy(false); });
+          });
+        }, function (e) { $('#ai-msg').textContent = e.message; aiBusy(false); });
+      });
+    });
+  }
+
   // ---------- load ----------
   var data = []; try { data = JSON.parse($('#st-data').textContent || '[]'); } catch (e) { data = []; }
   Promise.all(data.map(function (L) {
@@ -203,6 +257,6 @@
   })).then(function (ls) {
     layers = ls;
     if (!layers.length) { ['Background', 'Fur', 'Eyes', 'Hat'].forEach(function (n, i) { layers.push({ name: n, optional: i === 3 ? 1 : 0, traits: [] }); }); dirty = true; }
-    thumbs(); render(); swatches();
+    thumbs(); render(); swatches(); aiLayers();
   });
 })();
