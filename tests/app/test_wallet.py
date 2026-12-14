@@ -136,3 +136,29 @@ def test_pay_page_offers_one_tap_payment(app, client):
                                    "postal": "H0H0H0", "country": "CA"})
     page = client.get(r.headers["Location"]).data.decode()
     assert 'data-dsw="pay"' in page and 'data-koinu="' in page
+
+
+def test_several_indexers_first_answer_wins_and_key_is_sent(app, monkeypatch):
+    from store import walletchain
+    calls = []
+
+    class R:
+        def __init__(self, code, body): self.status_code, self._b = code, body
+        def json(self): return self._b
+
+    def fake_get(url, headers=None, timeout=None, **kw):
+        calls.append((url, headers.get("X-Indexer-Key")))
+        if url.startswith("https://down"):
+            raise walletchain.requests.ConnectionError("down")
+        return R(200, {"inscriptions": ["abci0"] if url.endswith(":1") else []})
+
+    monkeypatch.setattr(walletchain.requests, "get", fake_get)
+    app.config.update(CHAIN_ADAPTERS="blockcypher", DOGINALS_INDEXER_URL="https://down.example, https://idx.example/",
+                      DOGINALS_INDEXER_TOKEN="k3y")
+    walletchain._cache.clear()
+    with app.app_context():
+        assert walletchain.inscribed("e" * 64, 1) is True
+        assert walletchain.inscribed("e" * 64, 0) is False
+        app.config["DOGINALS_INDEXER_URL"] = "https://down.example"
+        assert walletchain.inscribed("f" * 64, 0) is None            # nobody answered: safe mode
+    assert calls[1] == (f"https://idx.example/output/{'e' * 64}:1", "k3y")

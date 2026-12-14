@@ -46,7 +46,8 @@ class Config:
     # Dogecoin.Store Wallet: its own host keeps the keys away from the rest of the site's pages.
     WALLET_HOST = os.environ.get("STORE_WALLET_HOST", "")                 # e.g. wallet.dogecoin.store ("" = same host)
     WALLET_ORIGINS = os.environ.get("STORE_WALLET_ORIGINS", "")           # store origins the wallet may answer, comma-separated
-    DOGINALS_INDEXER_URL = os.environ.get("DOGINALS_INDEXER_URL", "")      # ord-style indexer: GET /output/<txid>:<vout>
+    DOGINALS_INDEXER_URL = os.environ.get("DOGINALS_INDEXER_URL", "")      # ord-style indexer(s), comma-separated, tried in order
+    DOGINALS_INDEXER_TOKEN = os.environ.get("DOGINALS_INDEXER_TOKEN", "")  # sent as X-Indexer-Key (our own indexers check it)
     BOSSOS_HEALTH_PATH = "/healthz"
 
     # DogeWorld live server (dogeworld/realtime). The secret is shared by the store and the realtime

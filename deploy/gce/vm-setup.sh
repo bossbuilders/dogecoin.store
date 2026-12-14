@@ -93,6 +93,7 @@ unset VAL
 WHOST="$(md attributes/wallet-host)"
 set_env STORE_WALLET_HOST "$WHOST"
 IDX="$(md attributes/doginals-indexer-url)"; [ -n "$IDX" ] && set_env DOGINALS_INDEXER_URL "$IDX"
+IDXK="$(md attributes/doginals-indexer-token)"; [ -n "$IDXK" ] && set_env DOGINALS_INDEXER_TOKEN "$IDXK"
 ORIGINS="https://$HOST"; [ "$ENVN" = "production" ] && ORIGINS="https://$HOST,https://www.$HOST"
 grep -q '^DOGEWORLD_ALLOWED_ORIGINS=' "$ETC/store.env" || echo "DOGEWORLD_ALLOWED_ORIGINS=$ORIGINS" >> "$ETC/store.env"
 sed -i "s|^DOGEWORLD_ALLOWED_ORIGINS=.*|DOGEWORLD_ALLOWED_ORIGINS=$ORIGINS|" "$ETC/store.env"

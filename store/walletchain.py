@@ -46,27 +46,44 @@ def utxos(address):
     return out
 
 
+def indexers():
+    """Doginals indexers to ask, in order (DOGINALS_INDEXER_URL may list several, comma-separated)."""
+    return [u.strip().rstrip("/") for u in (current_app.config.get("DOGINALS_INDEXER_URL") or "").split(",") if u.strip()]
+
+
+def _ask(url, txid, vout):
+    headers = {"Accept": "application/json"}
+    tok = current_app.config.get("DOGINALS_INDEXER_TOKEN")
+    if tok:
+        headers["X-Indexer-Key"] = tok
+    try:
+        r = requests.get(f"{url}/output/{txid}:{vout}", headers=headers, timeout=current_app.config["CHAIN_TIMEOUT"])
+        if r.status_code != 200:
+            return None
+        ins = r.json().get("inscriptions")
+    except (requests.RequestException, ValueError, AttributeError):
+        return None
+    return (len(ins) > 0) if isinstance(ins, list) else None
+
+
 def inscribed(txid, vout):
-    """True if the coin carries a Doginal, False if the indexer says it carries none, None if we can't tell."""
-    url = (current_app.config.get("DOGINALS_INDEXER_URL") or "").rstrip("/")
+    """True if the coin carries a Doginal, False if an indexer says it carries none, None if none could tell.
+    With several indexers the first one that answers decides; if none answers, the wallet stays in safe mode."""
     if current_app.config["CHAIN_ADAPTERS"] == "fake":
         return current_app.config.setdefault("FAKE_INSCRIBED", {}).get(f"{txid}:{vout}")
-    if not url:
+    urls = indexers()
+    if not urls:
         return None
     hit = _cache.get((txid, vout))
     if hit and hit[0] > time.time():
         return hit[1]
-    try:
-        r = requests.get(f"{url}/output/{txid}:{vout}", headers={"Accept": "application/json"}, timeout=current_app.config["CHAIN_TIMEOUT"])
-        if r.status_code != 200:
-            return None
-        d = r.json()
-    except (requests.RequestException, ValueError):
+    val = None
+    for url in urls:
+        val = _ask(url, txid, vout)
+        if val is not None:
+            break
+    if val is None:
         return None
-    ins = d.get("inscriptions")
-    if not isinstance(ins, list):
-        return None
-    val = len(ins) > 0
     if len(_cache) > 20000:
         _cache.clear()
     _cache[(txid, vout)] = (time.time() + (3600 if val else 600), val)
