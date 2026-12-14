@@ -22,7 +22,7 @@ INTERNAL = """location ^~ /dogeworld/internal/ { return 404; }   # live server -
     """
 
 
-HUB = """location ^~ /network/hub/ {   # Boss Node Network: nodes' long-polls -> hub
+HUB = """location ^~ /network/hub/ {   # Ðnode: nodes' long-polls -> hub
         proxy_pass http://127.0.0.1:5082;
         proxy_http_version 1.1;
         proxy_set_header Host $host;

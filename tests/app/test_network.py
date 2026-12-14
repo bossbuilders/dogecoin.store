@@ -1,4 +1,4 @@
-"""Boss Node Network: pairing with a signed approval, tokens, hub sync and the trust rules for answers."""
+"""Ðnode: pairing with a signed approval, tokens, hub sync and the trust rules for answers."""
 import base64
 import hashlib
 import json
@@ -58,7 +58,7 @@ def test_pair_approve_claim(app, client):
 def test_installer_pins_the_agent(app, client):
     _on(app)
     sh = client.get("/network/install.sh").data.decode()
-    agent = client.get("/network/boss_node.py").data
+    agent = client.get("/network/dnode.py").data
     assert hashlib.sha256(agent).hexdigest() in sh and "__STORE__" not in sh
 
 

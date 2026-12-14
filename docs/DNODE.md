@@ -1,4 +1,4 @@
-# Boss Node Network (phase 1)
+# Ðnode (phase 1)
 
 People connect their own Dogecoin node, and optionally a Doginals indexer, to the ecosystem. Nodes back up the
 store's Doginals lookups, and owners earn points paid in DOGE.
@@ -6,7 +6,7 @@ store's Doginals lookups, and owners earn points paid in DOGE.
 ## For node owners
 ```
 curl -fsSL https://dogecoin.store/network/install.sh | bash                              # node + indexer
-curl -fsSL https://dogecoin.store/network/install.sh | bash -s -- --data /Volumes/MySSD/boss-node
+curl -fsSL https://dogecoin.store/network/install.sh | bash -s -- --data /Volumes/MySSD/dnode
 curl -fsSL https://dogecoin.store/network/install.sh | bash -s -- --node-only
 ```
 The installer (macOS and Linux) needs Dogecoin Core already installed. It:
@@ -21,21 +21,21 @@ The installer (macOS and Linux) needs Dogecoin Core already installed. It:
 Existing services and files are left as they are; re-running is safe.
 
 ## How it works
-- **Agent** (`deploy/node/boss_node.py`, standard library only): long-polls the hub over HTTPS (outgoing only, no
+- **Agent** (`deploy/node/dnode.py`, standard library only): long-polls the hub over HTTPS (outgoing only, no
   open ports) and answers only `/output/…`, `/inscription/…`, `/content/…` and `/blockcount` from the local indexer.
   It can't reach anything else and never touches keys.
-- **Hub** (`deploy/network/hub.mjs`, service `boss-network-hub`, 127.0.0.1:5082, nginx `/network/hub/`): checks node
+- **Hub** (`deploy/network/hub.mjs`, service `dnode-hub`, 127.0.0.1:5082, nginx `/network/hub/`): checks node
   tokens, relays the store's questions, and reports who's connected every 15 seconds.
 - **Store** (`store/network.py`): pairing, tokens, trust and rewards. After the configured `DOGINALS_INDEXER_URL`s,
   ÐWallet's Doginal lookups go to the network:
-  - a **trusted** node (Admin → Node network → Trust; e.g. the owner's Mac) is believed on its own;
+  - a **trusted** node (Admin → Ðnode → Trust; e.g. the owner's Mac) is believed on its own;
   - otherwise `network_quorum` (default 2) community indexers must give the same answer, and the majority must agree;
   - nodes failing spot checks against a trusted node are left out;
   - if none of that works the answer is "unknown", and ÐWallet stays in safe mode.
-- **Rewards:** points = seconds online, ×2 with a working indexer, none while failing checks. Admin → Node network
+- **Rewards:** points = seconds online, ×2 with a working indexer, none while failing checks. Admin → Ðnode
   splits a DOGE pool over unpaid points; pay from your wallet and record each payout.
 
 ## Owner setup
-1. Release with this code. The VM setup creates `NETWORK_HUB_SECRET`, starts `boss-network-hub` and adds the nginx location.
-2. Admin → Payments and settings → **Boss Node Network open**.
-3. On your Mac: run the installer, approve it, then Admin → Node network → **Trust** it.
+1. Release with this code. The VM setup creates `NETWORK_HUB_SECRET`, starts `dnode-hub` and adds the nginx location.
+2. Admin → Payments and settings → **Ðnode open**.
+3. On your Mac: run the installer, approve it, then Admin → Ðnode → **Trust** it.

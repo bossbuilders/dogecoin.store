@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Boss Node Network installer (macOS and Linux). Connects your Dogecoin node to the Dogecoin.Store ecosystem.
+# Ðnode installer (macOS and Linux). Connects your Dogecoin node to the Dogecoin.Store ecosystem.
 #
 #   curl -fsSL __STORE__/network/install.sh | bash
-#   curl -fsSL __STORE__/network/install.sh | bash -s -- --data /Volumes/DogecoinSSD/boss-node
+#   curl -fsSL __STORE__/network/install.sh | bash -s -- --data /Volumes/DogecoinSSD/dnode
 #
 # Options:
 #   --data DIR     Where to keep NEW node and indexer data (an external SSD is ideal). Default: Dogecoin's usual folder.
@@ -31,7 +31,7 @@ OS="$(uname -s)"
 command -v curl >/dev/null || stop "curl is needed."
 command -v python3 >/dev/null || stop "python3 is needed (macOS: run 'xcode-select --install')."
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || stop "python3 3.8 or newer is needed."
-BN="$HOME/.boss-node"; mkdir -p "$BN/logs"; chmod 700 "$BN"
+BN="$HOME/.dnode"; mkdir -p "$BN/logs"; chmod 700 "$BN"
 # Run from a stable folder: a "curl | bash" run from a removed folder or a USB drive shouldn't break anything.
 cd "$HOME"
 
@@ -65,13 +65,13 @@ if [ -f "$CONF" ]; then
   [ $NODE_ONLY = 1 ] || [ "$(val txindex)" = "1" ] || MISSING+=("txindex=1")
   if [ -z "$(val rpcuser)" ] || [ -z "$(val rpcpassword)" ]; then
     [ -n "$(val rpcauth)" ] && stop "Your dogecoin.conf uses rpcauth. Add a separate rpcuser and rpcpassword for this computer, then run again."
-    [ $NODE_ONLY = 1 ] || MISSING+=("rpcuser=bossnode" "rpcpassword=$RPCPASS_NEW")
+    [ $NODE_ONLY = 1 ] || MISSING+=("rpcuser=dnode" "rpcpassword=$RPCPASS_NEW")
   fi
   if [ ${#MISSING[@]} -gt 0 ]; then
     echo "Your dogecoin.conf needs these lines:"; for l in "${MISSING[@]}"; do case "$l" in rpcpassword=*) echo "  rpcpassword=(a new random password)";; *) echo "  $l";; esac; done
     if [ $YES = 1 ]; then
       BAK="$CONF.bak-$(date +%Y%m%d-%H%M%S)"; cp -p "$CONF" "$BAK"; echo "Backed up to $BAK"
-      { echo ""; echo "# Added by the Boss Node Network installer $(date +%F)"; for l in "${MISSING[@]}"; do echo "$l"; done; } >> "$CONF"
+      { echo ""; echo "# Added by Ðnode installer $(date +%F)"; for l in "${MISSING[@]}"; do echo "$l"; done; } >> "$CONF"
       echo "Added. Restart your Dogecoin node for them to take effect."
       for l in "${MISSING[@]}"; do [ "$l" = "txindex=1" ] && echo "txindex is new: start the node ONCE with -reindex (takes many hours; the indexer waits)."; done
     else
@@ -85,13 +85,13 @@ else
   DBCACHE=$(( MEM_MB / 6 )); [ $DBCACHE -gt 2000 ] && DBCACHE=2000; [ $DBCACHE -lt 300 ] && DBCACHE=300
   umask 077
   cat > "$CONF" <<CONF
-# Made by the Boss Node Network installer $(date +%F). Your node: no wallet, RPC only on this computer.
+# Made by Ðnode installer $(date +%F). Your node: no wallet, RPC only on this computer.
 server=1
 txindex=1
 disablewallet=1
 rpcbind=127.0.0.1
 rpcallowip=127.0.0.1
-rpcuser=bossnode
+rpcuser=dnode
 rpcpassword=$RPCPASS_NEW
 dbcache=$DBCACHE
 maxconnections=24
@@ -106,14 +106,14 @@ RPCPORT="$(val rpcport)"; RPCPORT="${RPCPORT:-22555}"
 service() {  # service NAME SCRIPT: run SCRIPT in the background, restart it if it stops. Never replaces an existing one.
   local name="$1" script="$2"
   if [ "$OS" = "Darwin" ]; then
-    local plist="$HOME/Library/LaunchAgents/store.dogecoin.bossnode.$name.plist"
+    local plist="$HOME/Library/LaunchAgents/store.dogecoin.dnode.$name.plist"
     if [ -f "$plist" ]; then echo "Service $name already set up ($plist); left as is."; launchctl load -w "$plist" 2>/dev/null || true; return; fi
     mkdir -p "$HOME/Library/LaunchAgents"
     cat > "$plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>store.dogecoin.bossnode.$name</string>
+  <key>Label</key><string>store.dogecoin.dnode.$name</string>
   <key>ProgramArguments</key><array><string>/bin/bash</string><string>$script</string></array>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>30</integer>
   <key>ProcessType</key><string>Background</string><key>LowPriorityIO</key><true/>
@@ -122,16 +122,16 @@ service() {  # service NAME SCRIPT: run SCRIPT in the background, restart it if 
 PL
     launchctl load -w "$plist"
   else
-    local unit="$HOME/.config/systemd/user/boss-$name.service"
-    if [ -f "$unit" ]; then echo "Service $name already set up ($unit); left as is."; systemctl --user enable --now "boss-$name" || true; return; fi
+    local unit="$HOME/.config/systemd/user/dnode-$name.service"
+    if [ -f "$unit" ]; then echo "Service $name already set up ($unit); left as is."; systemctl --user enable --now "dnode-$name" || true; return; fi
     mkdir -p "$(dirname "$unit")"
-    printf '[Unit]\nDescription=Boss Node Network: %s\n[Service]\nExecStart=/bin/bash %s\nRestart=always\nRestartSec=30\nNice=10\n[Install]\nWantedBy=default.target\n' "$name" "$script" > "$unit"
-    systemctl --user daemon-reload && systemctl --user enable --now "boss-$name"
+    printf '[Unit]\nDescription=Ðnode: %s\n[Service]\nExecStart=/bin/bash %s\nRestart=always\nRestartSec=30\nNice=10\n[Install]\nWantedBy=default.target\n' "$name" "$script" > "$unit"
+    systemctl --user daemon-reload && systemctl --user enable --now "dnode-$name"
     loginctl show-user "${USER:-$(id -un)}" 2>/dev/null | grep -q 'Linger=yes' || echo "Tip: to keep it running after you log out: sudo loginctl enable-linger ${USER:-$(id -un)}"
   fi
 }
 newfile() {  # newfile PATH: fail instead of overwriting something that isn't ours
-  if [ -f "$1" ] && ! grep -q 'Boss Node Network' "$1"; then stop "$1 already exists and isn't ours; not touching it."; fi
+  if [ -f "$1" ] && ! grep -q 'Ðnode' "$1"; then stop "$1 already exists and isn't ours; not touching it."; fi
 }
 
 if [ $RUNNING = 0 ]; then
@@ -140,7 +140,7 @@ if [ $RUNNING = 0 ]; then
   if [ $QT = 1 ]; then EXTRA="-min -server"; else EXTRA=""; fi
   cat > "$BN/run-node.sh" <<RUN
 #!/bin/bash
-# Boss Node Network: start the Dogecoin node once its data folder is there (an external drive may mount late).
+# Ðnode: start the Dogecoin node once its data folder is there (an external drive may mount late).
 until [ -d "$DATADIR" ]; do sleep 30; done
 exec nice -n 5 "$NODE_BIN" $EXTRA -datadir="$DATADIR" -conf="$CONF"
 RUN
@@ -175,7 +175,7 @@ if [ $NODE_ONLY = 0 ]; then
   newfile "$BN/run-indexer.sh"
   cat > "$BN/run-indexer.sh" <<RUN
 #!/bin/bash
-# Boss Node Network: the Doginals indexer, on this computer only (127.0.0.1:$PORT).
+# Ðnode: the Doginals indexer, on this computer only (127.0.0.1:$PORT).
 until [ -d "$DATADIR" ] && [ -d "$IDX_HOME" ]; do sleep 30; done
 U=\$(grep -E '^[[:space:]]*rpcuser[[:space:]]*=' "$CONF" | tail -n1 | cut -d= -f2- | tr -d ' \r')
 P=\$(grep -E '^[[:space:]]*rpcpassword[[:space:]]*=' "$CONF" | tail -n1 | cut -d= -f2- | tr -d ' \r')
@@ -189,25 +189,25 @@ RUN
 fi
 
 # ---------- 4. the agent ----------
-say "Installing the Boss node agent"
-curl -fsSL "$STORE/network/boss_node.py" -o "$BN/boss_node.py.new"
-GOT="$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$BN/boss_node.py.new")"
-[ "$GOT" = "$AGENT_SHA" ] || { rm -f "$BN/boss_node.py.new"; stop "The agent download didn't match its checksum. Try again later."; }
-mv "$BN/boss_node.py.new" "$BN/boss_node.py"; chmod 700 "$BN/boss_node.py"
-A="python3 $BN/boss_node.py"
+say "Installing the Ðnode agent"
+curl -fsSL "$STORE/network/dnode.py" -o "$BN/dnode.py.new"
+GOT="$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$BN/dnode.py.new")"
+[ "$GOT" = "$AGENT_SHA" ] || { rm -f "$BN/dnode.py.new"; stop "The agent download didn't match its checksum. Try again later."; }
+mv "$BN/dnode.py.new" "$BN/dnode.py"; chmod 700 "$BN/dnode.py"
+A="python3 $BN/dnode.py"
 $A set --conf "$CONF" --datadir "$DATADIR" ${IDX_URL:+--indexer "$IDX_URL"} --no-indexer $([ $NODE_ONLY = 1 ] && echo yes || echo no)
-if ! python3 -c 'import json,os,sys;sys.exit(0 if json.load(open(os.path.expanduser("~/.boss-node/config.json"))).get("token") else 1)' 2>/dev/null; then
+if ! python3 -c 'import json,os,sys;sys.exit(0 if json.load(open(os.path.expanduser("~/.dnode/config.json"))).get("token") else 1)' 2>/dev/null; then
   $A pair --store "$STORE" ${NAME:+--name "$NAME"}
 else echo "Already paired."; fi
 newfile "$BN/run-agent.sh"
-printf '#!/bin/bash\n# Boss Node Network agent\nexec python3 "%s/boss_node.py" run\n' "$BN" > "$BN/run-agent.sh"
+printf '#!/bin/bash\n# Ðnode agent\nexec python3 "%s/dnode.py" run\n' "$BN" > "$BN/run-agent.sh"
 service agent "$BN/run-agent.sh"
 
 say "Done"
 cat <<MSG
-Your node is part of the Boss Node Network: $STORE/network/
-  Status:    python3 ~/.boss-node/boss_node.py status
-  Logs:      ~/.boss-node/logs/
+Your node is part of Ðnode: $STORE/network/
+  Status:    python3 ~/.dnode/dnode.py status
+  Logs:      ~/.dnode/logs/
 The first sync of the Dogecoin chain takes a day or more; the indexer then catches up (can take much longer on
 older computers). You earn points while connected, double once the indexer answers.
 Keep this computer awake and plugged in.

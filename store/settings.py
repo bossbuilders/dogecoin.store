@@ -48,7 +48,7 @@ DEFAULTS = {
     "market_enabled": ("bool", False, "Doginals marketplace open", "Listings and purchases in ÐWallet. Needs the Doginals indexer."),
     "market_fee_bps": ("int", 250, "Marketplace fee (basis points)", "250 = 2.5% of the price, paid by the buyer on top. Minimum 0.01 DOGE."),
     "market_fee_address": ("str", "", "Marketplace fee address", "Your Dogecoin address that receives marketplace fees. Blank = no fee."),
-    "network_enabled": ("bool", False, "Boss Node Network open",
+    "network_enabled": ("bool", False, "Ðnode open (node network)",
                         "People can connect their Dogecoin node (and Doginals indexer) to the ecosystem from /network/."),
     "network_quorum": ("int", 2, "Community indexers that must agree",
                        "When no trusted indexer answers, this many community indexers must give the same answer. Otherwise the wallet stays in safe mode."),

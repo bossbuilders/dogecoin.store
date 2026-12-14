@@ -1,5 +1,5 @@
 [Unit]
-Description=Boss Node Network hub (relays read-only questions to people's nodes)
+Description=Ðnode hub (relays read-only questions to people's nodes)
 After=network-online.target dogecoin-store.service
 Wants=network-online.target
 
