@@ -143,6 +143,31 @@ function furChestMaterial(furC, creamC) {
 // Model library is injected by models.js (keeps this file free of loader code).
 export const ModelLibrary = { get: () => null };
 
+// ---------- approved Doginal collectibles ----------
+const BADGE_SRC = /^\/doginals\/content\/[0-9a-f]{64}i\d{1,6}$/;
+const HEX = /^#[0-9a-f]{6}$/i;
+const badgeCache = new Map();
+function badgeTexture(src) {
+  if (!badgeCache.has(src)) {
+    badgeCache.set(src, new Promise((resolve) => {
+      new THREE.TextureLoader().load(src, (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; resolve(t); }, undefined, () => resolve(null));
+    }));
+  }
+  return badgeCache.get(src);
+}
+// The collection's colours override the player's fur and suit while they wear it.
+export function withCollectible(look) {
+  const c = look?.collectible?.spec;
+  if (!c) return look;
+  const out = { ...look };
+  const ch = { ...(look.character?.spec || {}) };
+  if (HEX.test(c.fur || '')) ch.fur = c.fur;
+  if (HEX.test(c.belly || '')) ch.belly = c.belly;
+  out.character = { ...(look.character || {}), spec: ch };
+  if (HEX.test(c.suit || '')) out.top = { key: look.top?.key || 'collectible-suit', spec: { model: 'suit', ...(look.top?.spec || {}), color: c.suit } };
+  return out;
+}
+
 export class Avatar {
   constructor({ name = 'Doge', look = {}, isLocal = false, build = 'standard', labelColor = null } = {}) {
     this.root = new THREE.Group();
@@ -173,9 +198,23 @@ export class Avatar {
     this.look = look;
     while (this.body.children.length) this.body.remove(this.body.children[0]);
     this.mixer = null; this.actions = null; this.model = null;
+    look = withCollectible(look);
     const tpl = ModelLibrary.get(look.character?.key);
-    if (tpl) { this._useModel(tpl, look); return; }
-    this._sculpt(look);
+    if (tpl) this._useModel(tpl, look); else this._sculpt(look);
+    this._wearBadge(look.collectible?.spec);
+  }
+
+  // An approved Doginal worn as a round pin on the chest (its picture, served by the store).
+  _wearBadge(c) {
+    if (!c?.badge || typeof c.image !== 'string' || !BADGE_SRC.test(c.image)) return;
+    const b = this.bulk, ex = b > 1;
+    const pin = new THREE.Group(); pin.position.set(0.17 * b * (ex ? 1.1 : 1), 1.6, 0.25 * b * (ex ? 1.15 : 1)); pin.rotation.y = 0.25;
+    this.body.add(pin);
+    mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.02, 32), mat(0xd4af37, { rough: 0.3, metal: 0.8 }), 0, 0, 0, pin).rotation.x = Math.PI / 2;
+    const face = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
+    const disc = mesh(new THREE.CircleGeometry(0.085, 32), face, 0, 0, 0.012, pin);
+    badgeTexture(c.image).then((t) => { if (t) { face.map = t; face.needsUpdate = true; } });
+    this.parts.badge = disc;
   }
 
   // ---------------- sculpted Shiba ----------------

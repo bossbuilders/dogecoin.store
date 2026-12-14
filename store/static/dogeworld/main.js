@@ -368,7 +368,41 @@ function buildWardrobe() {
     }
     sec.appendChild(row); host.appendChild(sec);
   }
+  loadCollectibles();
 }
+// Approved Doginal collections the player holds (checked by the store with the Doginals indexer).
+async function loadCollectibles(fresh = false) {
+  const host = $('#collectible-items'); if (!host) return;
+  let c;
+  try { c = await api('/dogeworld/api/collectibles' + (fresh ? '?fresh=1' : '')); } catch { return; }
+  if (!c?.ok) return;
+  const btn = $('#collectible-link'); if (btn) btn.dataset.message = c.link_message;
+  host.textContent = '';
+  const wear = async (id) => {
+    try {
+      const r = await api('/dogeworld/api/collectibles/equip', { id });
+      me.player.look = r.look; local.setLook(r.look); live?.refreshLook(); loadCollectibles();
+    } catch (e) { toast(e.message); }
+  };
+  if (c.items.length) {
+    const none = document.createElement('button'); none.type = 'button'; none.className = `dw-item${c.equipped ? '' : ' on'}`; none.textContent = 'None';
+    none.addEventListener('click', () => wear(null)); host.appendChild(none);
+  }
+  for (const it of c.items) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = `dw-item r-legendary${c.equipped === it.id ? ' on' : ''}`;
+    b.setAttribute('aria-pressed', String(c.equipped === it.id));
+    const img = document.createElement('img'); img.src = it.image; img.alt = ''; img.className = 'dw-dg';
+    b.append(img, document.createTextNode(it.name || 'Doginal'));
+    b.addEventListener('click', () => wear(it.id)); host.appendChild(b);
+  }
+  $('#collectible-note').textContent = c.items.length ? `From ${c.linked.length} linked address${c.linked.length === 1 ? '' : 'es'}.`
+    : 'Hold a Doginal from an approved collection in your ÐWallet (spending or vault) to wear it here.';
+}
+document.addEventListener('dsw-linked', async (e) => {
+  try { await api('/dogeworld/api/collectibles/link', { items: e.detail }); toast('ÐWallet linked'); loadCollectibles(true); }
+  catch (err) { toast(err.message); }
+});
+
 function itemButton(it, slot, owned) {
   const on = (me.player.equipped[slot] || null) === it.key;
   const el = document.createElement(owned ? 'button' : 'a');
