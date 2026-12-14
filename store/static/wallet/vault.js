@@ -63,3 +63,21 @@ export async function pay(keys, { to, koinu, opReturn = null }) {
   return { built, limits: c.limits, sentToday: c.sent_today, own };
 }
 export const explorer = (txid) => `https://blockchair.com/dogecoin/transaction/${txid}`;
+
+export const doginals = (address) => api(`/wallet/api/doginals?address=${encodeURIComponent(address)}`);
+export const listing = (id) => api(`/wallet/api/listing/${encodeURIComponent(id)}`);
+const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+export const publishListing = (body) => post('/wallet/api/listings', body);
+export const hideListing = (id, body) => post(`/wallet/api/listings/${encodeURIComponent(id)}/hide`, body);
+
+// Signed actions use canonical JSON (sorted keys), the same as the server checks.
+export const action = (obj) => 'DOGE-ACTION:v1\n' + JSON.stringify(obj, Object.keys(obj).sort());
+
+// Prep coins this wallet made for buying (they're too new for the indexer to vouch for yet).
+const PREP_KEY = 'dsw.prep';
+export function prepList() { try { return JSON.parse(localStorage.getItem(PREP_KEY) || '[]'); } catch { return []; } }
+export function prepAdd(list) { localStorage.setItem(PREP_KEY, JSON.stringify([...new Set([...prepList(), ...list])].slice(-20))); }
+export function prepFind(coins) {
+  const mine = new Set(prepList());
+  return coins.find((c) => BigInt(c.koinu) === W.PREP && (mine.has(`${c.txid}:${c.vout}`) || c.inscriptions === false)) || null;
+}

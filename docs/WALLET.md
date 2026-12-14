@@ -31,3 +31,16 @@ The core already signs marketplace listings (SIGHASH_SINGLE|ANYONECANPAY); the m
    automatically once the DNS answers.
 3. Admin → Payments and settings → "Open the wallet (test access)": test with a small amount.
 4. Tick "ÐWallet open to everyone" when ready.
+
+## Doginals in ÐWallet (needs the Doginals indexer)
+- **Gallery:** every Doginal on the spending and vault addresses, with its picture (served from the store's
+  `/doginals/content/<id>`, safe types only, sandboxed so it can never run as a page).
+- **Move to vault / Send:** the Doginal's coin goes first and whole into the first output; fees come from other coins.
+- **Sell at a fixed price:** the seller signs their Doginal's coin + their price (SIGHASH_SINGLE|ANYONECANPAY) and a
+  signed message; the server checks both against the indexer and publishes the listing at `/doginals/`. The Doginal
+  stays in the seller's wallet. "Hide" takes it off the marketplace; moving the Doginal makes the old signature useless.
+- **Buy:** ÐWallet checks the seller's signature, makes two 0.01 DOGE prep coins the first time, then builds the
+  purchase: prep + Doginal → buyer's vault, price → seller, fee → marketplace, new prep coin, change. The server refuses
+  a purchase that doesn't pay the seller their exact price or the marketplace fee, and marks the listing sold.
+- **Admin → Payments and settings:** Doginals marketplace open/closed, fee (basis points, buyer pays on top, minimum
+  0.01 DOGE) and the fee address.

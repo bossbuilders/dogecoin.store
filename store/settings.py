@@ -45,6 +45,9 @@ DEFAULTS = {
     "wallet_max_send_doge": ("int", 1000, "Wallet: most one payment can send (DOGE)",
                              "Counted on DOGE going to other addresses. 0 = no limit. Start small and raise it."),
     "wallet_daily_send_doge": ("int", 5000, "Wallet: most an address can send per day (DOGE)", "0 = no limit."),
+    "market_enabled": ("bool", False, "Doginals marketplace open", "Listings and purchases in ÐWallet. Needs the Doginals indexer."),
+    "market_fee_bps": ("int", 250, "Marketplace fee (basis points)", "250 = 2.5% of the price, paid by the buyer on top. Minimum 0.01 DOGE."),
+    "market_fee_address": ("str", "", "Marketplace fee address", "Your Dogecoin address that receives marketplace fees. Blank = no fee."),
 }
 
 

@@ -268,3 +268,97 @@ export const toKoinu = (doge) => {
   return BigInt(m[1]) * KOINU + BigInt((m[2] || '').padEnd(8, '0') || '0');
 };
 export const fromKoinu = (k) => { k = BigInt(k); const w = k / KOINU, f = (k % KOINU).toString().padStart(8, '0').replace(/0+$/, ''); return f ? `${w}.${f}` : `${w}`; };
+
+// ---------- Doginals ----------
+// A Doginal lives on one coin (usually 0.001 DOGE). Moving it means spending exactly that coin as the FIRST input into a
+// FIRST output of the same value, so every shibe on it (and the Doginal) lands there. Fees come from separate DOGE coins.
+export const INS_MIN = 100_000n;               // 0.001 DOGE: Dogecoin's hard dust limit, the usual Doginal coin size
+export const PREP = 1_000_000n;                // 0.01 DOGE: the buyer's small "prep" coin placed first in a purchase
+
+async function pickFees(utxos, need, sizeOf, feePerKb, exclude = new Set()) {
+  const coins = utxos.filter((u) => spendable(u) && !exclude.has(`${u.txid}:${u.vout}`))
+    .map((u) => ({ ...u, v: BigInt(u.koinu) })).sort((a, b) => (b.v > a.v ? 1 : b.v < a.v ? -1 : 0));
+  const picked = []; let have = 0n, fee = 0n;
+  for (const c of coins) {
+    picked.push(c); have += c.v; fee = feeFor(sizeOf(picked.length), feePerKb);
+    if (have >= need + fee) return { picked, have, fee };
+  }
+  throw new Error('Not enough spendable DOGE for this (fees and prices are paid from your spending balance).');
+}
+
+// Send one Doginal coin to `to`. insKey owns the Doginal's coin; payKey + payUtxos pay the network fee.
+export async function buildDoginalSend({ insKey, ins, payKey, payUtxos, to, feePerKb = FEE_PER_KB }) {
+  const v = BigInt(ins.koinu);
+  if (v < INS_MIN) throw new Error('That coin is below the dust limit.');
+  const toScript = await scriptFor(to), change = await scriptFor(payKey.address);
+  const { picked, have, fee } = await pickFees(payUtxos, 0n, (n) => estimateSize(1 + n, [toScript, change]), feePerKb, new Set([`${ins.txid}:${ins.vout}`]));
+  const vout = [{ value: v, script: toScript }];
+  let left = have - fee;
+  if (left >= DUST) vout.push({ value: left, script: change }); else left = 0n;
+  const tx = { version: 1, locktime: 0, vin: [{ txid: ins.txid, vout: ins.vout, script: new Uint8Array(0) },
+    ...picked.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0) }))], vout };
+  await signInput(tx, 0, insKey);
+  for (let i = 1; i < tx.vin.length; i++) await signInput(tx, i, payKey);
+  const raw = serialize(tx);
+  return { hex: hex(raw), txid: await txid(raw), fee: have - left };
+}
+
+// Seller: sign "this Doginal for `price`" (SIGHASH_SINGLE|ANYONECANPAY on input 1 ↔ output 1).
+export async function signListing({ key, ins, price }) {
+  const prev = p2pkhScript(await hash160(key.pub));
+  const tx = { version: 1, locktime: 0, vin: [{ txid: '00'.repeat(32), vout: 0, script: new Uint8Array(0) }, { txid: ins.txid, vout: ins.vout, script: new Uint8Array(0) }],
+    vout: [{ value: 0n, script: new Uint8Array(0) }, { value: BigInt(price), script: prev }] };
+  await signInput(tx, 1, key, SIGHASH.SINGLE_ANYONECANPAY);
+  return hex(tx.vin[1].script);
+}
+
+// Check a seller's listing signature before paying for it.
+export async function verifyListing(listing) {
+  const ss = unhex(listing.script_sig), n = ss[0], sigT = ss.slice(1, 1 + n), pub = ss.slice(2 + n, 2 + n + ss[1 + n]);
+  if (sigT[sigT.length - 1] !== SIGHASH.SINGLE_ANYONECANPAY) return false;
+  if ((await addressFromPub(pub)) !== listing.seller) return false;
+  const [txidS, voutS] = listing.outpoint.split(':');
+  const prev = p2pkhScript(await hash160(pub));
+  const tx = { version: 1, locktime: 0, vin: [{ txid: '00'.repeat(32), vout: 0, script: new Uint8Array(0) }, { txid: txidS, vout: Number(voutS), script: prev }],
+    vout: [{ value: 0n, script: new Uint8Array(0) }, { value: BigInt(listing.price_koinu), script: prev }] };
+  const h = await sighash(tx, 1, prev, SIGHASH.SINGLE_ANYONECANPAY);
+  return secp.verify(sigT.slice(0, -1), h, pub);
+}
+
+// Buyer: one-time prep: two small coins that go first in purchases (one is used, a new one is made each time).
+export async function buildPrep({ key, utxos, count = 2, feePerKb = FEE_PER_KB }) {
+  const out = await scriptFor(key.address);
+  const outs = Array.from({ length: count }, () => out);
+  const { picked, have, fee } = await pickFees(utxos, PREP * BigInt(count), (n) => estimateSize(n, [...outs, out]), feePerKb);
+  const vout = outs.map((script) => ({ value: PREP, script }));
+  const left = have - fee - PREP * BigInt(count);
+  if (left >= DUST) vout.push({ value: left, script: out });
+  const tx = { version: 1, locktime: 0, vin: picked.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0) })), vout };
+  for (let i = 0; i < tx.vin.length; i++) await signInput(tx, i, key);
+  const raw = serialize(tx), id = await txid(raw);
+  return { hex: hex(raw), txid: id, prep: Array.from({ length: count }, (_, i) => `${id}:${i}`) };
+}
+
+// Buyer: complete a listing. prep = one of the buyer's prep coins. The Doginal goes to `deliverTo` (the vault).
+export async function buildPurchase({ key, utxos, listing, prep, deliverTo, feePerKb = FEE_PER_KB }) {
+  if (!(await verifyListing(listing))) throw new Error('The seller’s signature on this listing doesn’t check out.');
+  const price = BigInt(listing.price_koinu), insV = BigInt(listing.value_koinu), mfee = BigInt(listing.fee_koinu || 0);
+  const [stx, svout] = listing.outpoint.split(':');
+  const deliver = await scriptFor(deliverTo), seller = await scriptFor(listing.seller), mine = await scriptFor(key.address);
+  const outs = [{ value: BigInt(prep.koinu) + insV, script: deliver }, { value: price, script: seller }];
+  if (mfee > 0n) outs.push({ value: mfee, script: await scriptFor(listing.fee_address) });
+  outs.push({ value: PREP, script: mine });                              // a fresh prep coin for next time
+  const need = price + mfee + PREP;                                      // prep in == part of output 0
+  const sellerIn = unhex(listing.script_sig);
+  const { picked, have, fee } = await pickFees(utxos, need, (n) => estimateSize(2 + n, [...outs.map((o) => o.script), mine]) + (sellerIn.length - 106), feePerKb,
+    new Set([`${prep.txid}:${prep.vout}`, listing.outpoint]));
+  const left = have - need - fee;
+  const vout = [...outs];
+  if (left >= DUST) vout.push({ value: left, script: mine });
+  const tx = { version: 1, locktime: 0, vin: [{ txid: prep.txid, vout: prep.vout, script: new Uint8Array(0) },
+    { txid: stx, vout: Number(svout), script: sellerIn }, ...picked.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0) }))], vout };
+  await signInput(tx, 0, key);
+  for (let i = 2; i < tx.vin.length; i++) await signInput(tx, i, key);
+  const raw = serialize(tx);
+  return { hex: hex(raw), txid: await txid(raw), fee: have - need - (left >= DUST ? left : 0n), total: price + mfee };
+}

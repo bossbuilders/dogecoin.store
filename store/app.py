@@ -59,7 +59,7 @@ def create_app(env=None, overrides=None):
     _register_errors(app)
     _register_cli(app)
 
-    from .views import account, act, admin, ads as ads_views, api, dogeai as dogeai_views, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views, wallet as wallet_views
+    from .views import account, act, admin, ads as ads_views, api, dogeai as dogeai_views, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views, wallet as wallet_views, market as market_views
     app.register_blueprint(shop.bp)
     app.register_blueprint(checkout.bp)
     app.register_blueprint(account.bp)
@@ -72,6 +72,7 @@ def create_app(env=None, overrides=None):
     app.register_blueprint(dogeworld_views.bp)
     app.register_blueprint(dogeai_views.bp)
     app.register_blueprint(wallet_views.bp)
+    app.register_blueprint(market_views.bp)
 
     @app.get("/media/<path:name>")
     def media(name):
@@ -162,6 +163,7 @@ def _register_context(app):
             "csrf_token": csrf_token,
             "me": current_user(),
             "dsw_origin": _dsw_origin(),
+            "market_open": _dsw_origin() is not None and (settings.get("market_enabled") or (current_user() and current_user()["role"] == "admin")),
             "cart_count": sum(int(i.get("quantity", 0)) for i in cart),
             "S": settings.all_settings(),
             "nav_categories": catalog.categories(),

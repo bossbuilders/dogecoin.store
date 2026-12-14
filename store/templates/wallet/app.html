@@ -4,6 +4,7 @@
 <body class="dsw">
 <header class="dsw-top"><span class="d" aria-hidden="true">Ð</span><b>Wallet</b><span class="dsw-by">by Dogecoin.Store</span><span class="dsw-beta">Beta</span></header>
 <main class="dsw-main" id="main" data-open="{{ 1 if is_open else 0 }}" data-indexer="{{ 1 if indexer else 0 }}"
+      data-market="{{ 1 if market_open else 0 }}" data-store="{{ store_origins[0] if store_origins else '' }}"
       data-max="{{ limits.max_send_koinu }}" data-daily="{{ limits.daily_koinu }}">
 
   <section id="v-insecure" class="hidden">
@@ -73,6 +74,10 @@
       <div class="dsw-addr"><code id="v-addr"></code><button class="btn sm ghost" type="button" data-copy="v-addr">Copy</button></div>
       <p class="small muted" id="v-ins"></p>
     </div>
+    <div class="dsw-card">
+      <div class="dsw-row"><b>Doginals</b><span class="muted small" id="dg-status"></span></div>
+      <div class="dsw-dg" id="dg-grid"></div>
+    </div>
     <div class="dsw-recv hidden" id="h-qr-box"><img id="h-qr" alt="QR code for your spending address"><p class="small muted">Send DOGE to this address. Send Doginals to your vault address.</p></div>
     <div class="dsw-actions">
       <button class="btn sm ghost" id="h-backup" type="button">Download backup</button>
@@ -95,6 +100,34 @@
     <p class="small muted">Dogecoin payments can't be undone. Check the address.</p>
     <button class="btn block" id="cf-go" type="button">Send now</button>
     <button class="btn ghost block" id="cf-back" type="button">Back</button>
+  </section>
+
+  <section id="v-doginal" class="hidden">
+    <div class="dsw-dg-big" id="dd-art"></div>
+    <p class="small muted"><span id="dd-where"></span> · <code id="dd-id"></code></p>
+    <p class="note hidden" id="dd-shared">This coin carries more than one Doginal: moving or selling it moves them all.</p>
+    <div class="dsw-card" id="dd-move-box"><b>Move to your vault</b><span class="small muted">Keeps it away from payments. Costs a small network fee.</span>
+      <button class="btn ghost" id="dd-move" type="button">Move to vault</button></div>
+    <div class="dsw-card"><b>Send</b>
+      <div class="field"><label for="dd-to">To (Dogecoin address)</label><input id="dd-to" autocomplete="off" spellcheck="false"></div>
+      <button class="btn ghost" id="dd-send" type="button">Send this Doginal</button></div>
+    <div class="dsw-card" id="dd-sell-box"><b>Sell</b>
+      <p class="small muted" id="dd-listed"></p>
+      <div class="field"><label for="dd-price">Price (DOGE): you receive exactly this</label><input id="dd-price" inputmode="decimal" autocomplete="off"></div>
+      <button class="btn" id="dd-sell" type="button">List for sale</button>
+      <button class="btn ghost hidden" id="dd-hide" type="button">Hide listing</button>
+      <p class="note small">Your Doginal stays in your wallet until someone pays. To make an old listing unusable for sure, move the Doginal (for example to your vault): hiding only takes it off the marketplace.</p></div>
+    <button class="btn ghost block" id="dd-back" type="button">Back</button>
+  </section>
+
+  <section id="v-buy" class="hidden">
+    <h1>Buy a Doginal</h1>
+    <div class="dsw-dg-big" id="by-art"></div>
+    <dl class="dsw-sum" id="by-sum"></dl>
+    <p class="small muted" id="by-note">It goes straight from the seller's wallet to your vault.</p>
+    <button class="btn block hidden" id="by-prep" type="button">One-time setup for buying</button>
+    <button class="btn block hidden" id="by-go" type="button">Buy now</button>
+    <button class="btn ghost block" id="by-back" type="button">Cancel</button>
   </section>
 
   <section id="v-done" class="hidden">

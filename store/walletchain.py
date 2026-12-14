@@ -51,43 +51,112 @@ def indexers():
     return [u.strip().rstrip("/") for u in (current_app.config.get("DOGINALS_INDEXER_URL") or "").split(",") if u.strip()]
 
 
-def _ask(url, txid, vout):
+def _get_json(path):
+    """GET path from the first indexer that answers with JSON. Returns (data, status) or (None, None)."""
     headers = {"Accept": "application/json"}
     tok = current_app.config.get("DOGINALS_INDEXER_TOKEN")
     if tok:
         headers["X-Indexer-Key"] = tok
-    try:
-        r = requests.get(f"{url}/output/{txid}:{vout}", headers=headers, timeout=current_app.config["CHAIN_TIMEOUT"])
+    for url in indexers():
+        try:
+            r = requests.get(f"{url}{path}", headers=headers, timeout=current_app.config["CHAIN_TIMEOUT"])
+        except requests.RequestException:
+            continue
+        if r.status_code == 404:
+            return None, 404
         if r.status_code != 200:
-            return None
-        ins = r.json().get("inscriptions")
-    except (requests.RequestException, ValueError, AttributeError):
+            continue
+        try:
+            return r.json(), 200
+        except ValueError:
+            continue
+    return None, None
+
+
+def output_ids(txid, vout):
+    """Inscription ids on one coin: a list (maybe empty), or None if no indexer could tell."""
+    c = current_app.config
+    if c["CHAIN_ADAPTERS"] == "fake":
+        key = f"{txid}:{vout}"
+        if key in c.setdefault("FAKE_INSCRIPTIONS", {}):
+            return list(c["FAKE_INSCRIPTIONS"][key])
+        v = c.setdefault("FAKE_INSCRIBED", {}).get(key)
+        return None if v is None else (["fake" + "0" * 60 + "i0"] if v else [])
+    hit = _cache.get((txid, vout))
+    if hit and hit[0] > time.time():
+        return hit[1]
+    d, status = _get_json(f"/output/{txid}:{vout}")
+    if status == 404:
         return None
-    return (len(ins) > 0) if isinstance(ins, list) else None
+    ins = d.get("inscriptions") if isinstance(d, dict) else None
+    if not isinstance(ins, list):
+        return None
+    ids = [str(i) for i in ins if isinstance(i, str)][:50]
+    if len(_cache) > 20000:
+        _cache.clear()
+    _cache[(txid, vout)] = (time.time() + (3600 if ids else 600), ids)
+    return ids
 
 
 def inscribed(txid, vout):
     """True if the coin carries a Doginal, False if an indexer says it carries none, None if none could tell.
     With several indexers the first one that answers decides; if none answers, the wallet stays in safe mode."""
-    if current_app.config["CHAIN_ADAPTERS"] == "fake":
-        return current_app.config.setdefault("FAKE_INSCRIBED", {}).get(f"{txid}:{vout}")
-    urls = indexers()
-    if not urls:
+    ids = output_ids(txid, vout)
+    return None if ids is None else bool(ids)
+
+
+def output_state(txid, vout):
+    """{'spent': bool, 'inscriptions': [...], 'address': str} from the indexer, or None."""
+    c = current_app.config
+    if c["CHAIN_ADAPTERS"] == "fake":
+        key = f"{txid}:{vout}"
+        return {"spent": key in c.setdefault("FAKE_SPENT", set()), "inscriptions": output_ids(txid, vout) or [],
+                "address": c.setdefault("FAKE_OUTPUT_ADDRESS", {}).get(key)}
+    d, _ = _get_json(f"/output/{txid}:{vout}")
+    if not isinstance(d, dict):
         return None
-    hit = _cache.get((txid, vout))
-    if hit and hit[0] > time.time():
-        return hit[1]
-    val = None
-    for url in urls:
-        val = _ask(url, txid, vout)
-        if val is not None:
-            break
-    if val is None:
+    return {"spent": bool(d.get("spent")), "inscriptions": [i for i in (d.get("inscriptions") or []) if isinstance(i, str)],
+            "address": d.get("address") if isinstance(d.get("address"), str) else None}
+
+
+def inscription(iid):
+    """Public details of one Doginal: number, content type, where it sits (satpoint) and its coin's value."""
+    c = current_app.config
+    if c["CHAIN_ADAPTERS"] == "fake":
+        return c.setdefault("FAKE_INSCRIPTION_META", {}).get(iid)
+    d, _ = _get_json(f"/inscription/{iid}")
+    if not isinstance(d, dict):
         return None
-    if len(_cache) > 20000:
-        _cache.clear()
-    _cache[(txid, vout)] = (time.time() + (3600 if val else 600), val)
-    return val
+    keep = ("id", "number", "content_type", "content_length", "satpoint", "output", "value", "address", "height", "timestamp")
+    return {k: d.get(k) for k in keep if k in d}
+
+
+CONTENT_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml", "text/plain",
+                 "application/json", "model/gltf-binary")
+CONTENT_MAX = 4 * 1024 * 1024
+
+
+def content(iid):
+    """(content_type, bytes) of a Doginal for display, only for safe types and sizes; None otherwise."""
+    c = current_app.config
+    if c["CHAIN_ADAPTERS"] == "fake":
+        return c.setdefault("FAKE_CONTENT", {}).get(iid)
+    headers = {}
+    if c.get("DOGINALS_INDEXER_TOKEN"):
+        headers["X-Indexer-Key"] = c["DOGINALS_INDEXER_TOKEN"]
+    for url in indexers():
+        try:
+            r = requests.get(f"{url}/content/{iid}", headers=headers, timeout=c["CHAIN_TIMEOUT"] + 7, stream=True)
+        except requests.RequestException:
+            continue
+        if r.status_code != 200:
+            continue
+        ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype not in CONTENT_TYPES:
+            return None
+        body = r.raw.read(CONTENT_MAX + 1, decode_content=True)
+        return None if len(body) > CONTENT_MAX else (ctype, body)
+    return None
 
 
 def broadcast(raw_hex):

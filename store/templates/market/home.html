@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Doginals marketplace · {{ S.store_name }}{% endblock %}
+{% block main %}
+<section class="wrap section">
+  <h1 class="display">Doginals</h1>
+  <p class="muted">Doginals listed by their owners. You buy in ÐWallet and the Doginal goes straight from the seller's wallet to yours: the store never holds it. {% if fee_bps %}Marketplace fee {{ '%.1f' % (fee_bps / 100) }}%, paid on top.{% endif %}</p>
+  {% if listings %}
+  <div class="dg-grid">
+    {% for l in listings %}
+    <a class="dg-card" href="{{ dsw_origin }}/wallet/#buy={{ l.id }}">
+      {% if l.content_type.startswith('image/') %}<img src="{{ url_for('market.content', iid=l.inscription) }}" alt="Doginal {{ l.inscription[:8] }}" loading="lazy">
+      {% else %}<span class="dg-file">{{ l.content_type or 'file' }}</span>{% endif %}
+      <span class="dg-price">Ð {{ '{:,.8f}'.format(l.price_koinu / 100000000).rstrip('0').rstrip('.') }}</span>
+      <span class="dg-id small muted">{{ l.inscription[:10] }}…</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p>No Doginals for sale yet. Owners list theirs from the Doginals tab in ÐWallet.</p>
+  {% endif %}
+</section>
+{% endblock %}

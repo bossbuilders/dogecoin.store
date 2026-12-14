@@ -9,7 +9,7 @@ import hmac
 
 from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for)
 
-from .. import settings, walletchain
+from .. import doginals, settings, walletchain
 from .. import wallet as W
 from ..chain import ChainError
 from ..doge import is_p2pkh
@@ -71,7 +71,8 @@ def _host():
 
 @bp.after_request
 def _headers(resp):
-    resp.headers["Content-Security-Policy"] = WALLET_CSP
+    # Doginal pictures come from the store's own content address (sandboxed there), never from the wallet's.
+    resp.headers["Content-Security-Policy"] = WALLET_CSP.replace("img-src 'self' data:", "img-src 'self' data: " + " ".join(store_origins()))
     resp.headers["Cache-Control"] = "no-store"
     # The approval popup must keep its link to the shop page that opened it (to answer it), so only the main
     # wallet page cuts ties with other windows.
@@ -81,8 +82,13 @@ def _headers(resp):
     return resp
 
 
+def _market_open():
+    return _open() and (settings.get("market_enabled") or session.get("wallet_preview") or
+                        (current_user() and current_user()["role"] == "admin"))
+
+
 def _ctx(**kw):
-    return dict(csrf=csrf_token(), is_open=_open(), limits=W.limits(), store_origins=store_origins(),
+    return dict(csrf=csrf_token(), is_open=_open(), limits=W.limits(), store_origins=store_origins(), market_open=_market_open(),
                 indexer=bool(current_app.config.get("DOGINALS_INDEXER_URL")), **kw)
 
 
@@ -115,6 +121,78 @@ def api_coins():
     return jsonify(ok=True, address=address, coins=coins, limits=W.limits(), sent_today=W.sent_today(address))
 
 
+@bp.get("/api/doginals")
+def api_doginals():
+    """The Doginals on an address: which coin each sits on, and what it is."""
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    address = (request.args.get("address") or "").strip()
+    if not is_p2pkh(address):
+        return jsonify(ok=False, error="Not a Dogecoin address."), 400
+    rate_limit("wallet_coins")
+    try:
+        coins = walletchain.utxos(address)
+    except ChainError:
+        return jsonify(ok=False, error="Couldn't reach the Dogecoin network. Try again in a minute."), 503
+    items, unknown = [], 0
+    for c in coins[:150]:
+        ids = walletchain.output_ids(c["txid"], c["vout"])
+        if ids is None:
+            unknown += 1
+            continue
+        for iid in ids:
+            meta = walletchain.inscription(iid) or {}
+            items.append({"id": iid, "txid": c["txid"], "vout": c["vout"], "koinu": c["koinu"], "shared": len(ids) > 1,
+                          "number": meta.get("number"), "content_type": meta.get("content_type") or "", "satpoint": meta.get("satpoint")})
+        if len(items) >= 100:
+            break
+    listed = {r["outpoint"]: r["public_id"] for r in doginals.query(
+        "SELECT outpoint, public_id FROM doginal_listings WHERE seller_address=? AND status='active'", (address,))}
+    for it in items:
+        it["listing"] = listed.get(f"{it['txid']}:{it['vout']}")
+    return jsonify(ok=True, address=address, doginals=items, unknown=unknown, indexer=bool(walletchain.indexers()) or
+                   current_app.config["CHAIN_ADAPTERS"] == "fake")
+
+
+@bp.get("/api/market")
+def api_market():
+    return jsonify(ok=True, open=bool(_market_open()), fee_bps=doginals.fee_bps(), fee_address=doginals.fee_address())
+
+
+@bp.get("/api/listing/<pid>")
+def api_listing(pid):
+    if not _market_open():
+        return jsonify(ok=False, error="The marketplace isn't open yet."), 403
+    doginals.refresh(pid)
+    lst = doginals.get(pid)
+    if not lst:
+        return jsonify(ok=False, error="That listing doesn't exist."), 404
+    return jsonify(ok=True, listing=lst)
+
+
+@bp.post("/api/listings")
+def api_list():
+    if not _market_open():
+        return jsonify(ok=False, error="The marketplace isn't open yet."), 403
+    rate_limit("wallet_send")
+    try:
+        pid = doginals.create_listing(request.get_json(silent=True) or {})
+    except doginals.MarketError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    audit("market.list", "doginal_listing", pid)
+    return jsonify(ok=True, id=pid, listing=doginals.get(pid))
+
+
+@bp.post("/api/listings/<pid>/hide")
+def api_hide(pid):
+    b = request.get_json(silent=True) or {}
+    try:
+        doginals.hide(pid, str(b.get("seller") or ""), int(b.get("ts") or 0), str(b.get("sig") or ""))
+    except (doginals.MarketError, ValueError) as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True)
+
+
 @bp.post("/api/send")
 def api_send():
     if not _open():
@@ -126,6 +204,12 @@ def api_send():
     except W.WalletError as e:
         return jsonify(ok=False, error=str(e)), 400
     try:
+        bought = doginals.check_purchase(body["hex"])
+    except doginals.MarketError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    if bought and not _market_open():
+        return jsonify(ok=False, error="The marketplace isn't open yet."), 403
+    try:
         txid = walletchain.broadcast(body["hex"])
     except ChainError as e:
         msg = str(e)
@@ -134,5 +218,7 @@ def api_send():
                 "The Dogecoin network didn't accept it right now. Nothing was sent. Try again in a minute.")
         return jsonify(ok=False, error=nice, detail=msg[:300]), 502
     W.record(txid, body["own"][0], info["out_koinu"])
+    if bought:
+        doginals.mark_sold(bought, txid)
     audit("wallet.send", "wallet", txid, out_koinu=info["out_koinu"])
     return jsonify(ok=True, txid=txid, out_koinu=info["out_koinu"])

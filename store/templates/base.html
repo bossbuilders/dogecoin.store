@@ -49,6 +49,7 @@
         <a class="accent" href="{{ url_for('shop.info', page='design-your-own') }}">Design your own</a>
         <a class="accent" href="{{ url_for('dogeworld.world') }}" {% if request.blueprint == 'dogeworld' %}aria-current="page"{% endif %}>DogeWorld</a>
         {% if dsw_origin %}<a class="accent" href="{{ dsw_origin }}/wallet/">ÐWallet</a>{% endif %}
+        {% if market_open %}<a href="{{ url_for('market.home') }}" {% if request.blueprint == 'market' %}aria-current="page"{% endif %}>Doginals</a>{% endif %}
         <a href="{{ url_for('tips.jar') }}" {% if request.endpoint == 'tips.jar' %}aria-current="page"{% endif %}>Tip jar</a>
         <a href="https://bossbuilders.ca" rel="noopener">BossOS</a>
       </div>

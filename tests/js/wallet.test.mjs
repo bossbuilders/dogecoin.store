@@ -77,3 +77,48 @@ test('amount parsing', () => {
   assert.throws(() => W.toKoinu('1.123456789'));
   assert.throws(() => W.toKoinu('-1'));
 });
+
+test('Doginal send: the Doginal coin goes first, whole, to the receiver; fees come from other coins', async () => {
+  const vault = await W.generateKey(), spend = await W.generateKey(), friend = await W.generateKey();
+  const ins = { txid: rnd(), vout: 0, koinu: '100000' };
+  const p = await W.buildDoginalSend({ insKey: vault, ins, payKey: spend, payUtxos: [{ txid: rnd(), vout: 1, koinu: String(3n * W.KOINU), inscriptions: false }], to: friend.address });
+  const t = W.parseTx(p.hex);
+  assert.equal(t.vin[0].txid, ins.txid);
+  assert.equal(t.vout[0].value, 100000n);
+  assert.equal(await W.addressOfScript(t.vout[0].script), friend.address);
+  assert.equal(await W.addressOfScript(t.vout[1].script), spend.address);
+});
+
+test('listing → purchase: seller signs once, buyer completes; seller paid, Doginal delivered first, fee paid', async () => {
+  const seller = await W.generateKey(), buyer = await W.generateKey(), vault = await W.generateKey(), feeTo = await W.generateKey();
+  const ins = { txid: rnd(), vout: 2, koinu: '100000' };
+  const listing = { outpoint: `${ins.txid}:2`, seller: seller.address, price_koinu: String(7n * W.KOINU), value_koinu: '100000',
+    fee_koinu: String(W.KOINU / 4n), fee_address: feeTo.address, script_sig: await W.signListing({ key: seller, ins, price: 7n * W.KOINU }) };
+  assert.ok(await W.verifyListing(listing));
+  assert.equal(await W.verifyListing({ ...listing, price_koinu: String(6n * W.KOINU) }), false);
+  const prep = { txid: rnd(), vout: 0, koinu: String(W.PREP) };
+  const p = await W.buildPurchase({ key: buyer, utxos: [{ txid: rnd(), vout: 0, koinu: String(20n * W.KOINU), inscriptions: false }], listing, prep, deliverTo: vault.address });
+  const t = W.parseTx(p.hex);
+  assert.equal(t.vin[0].txid, prep.txid);
+  assert.equal(t.vin[1].txid, ins.txid);
+  assert.equal(await W.addressOfScript(t.vout[0].script), vault.address);
+  assert.equal(t.vout[0].value, W.PREP + 100000n);                       // prep + the whole Doginal coin
+  assert.equal(await W.addressOfScript(t.vout[1].script), seller.address);
+  assert.equal(t.vout[1].value, 7n * W.KOINU);
+  assert.equal(await W.addressOfScript(t.vout[2].script), feeTo.address);
+  assert.equal(t.vout[3].value, W.PREP);                                 // new prep coin for next time
+  // the seller's signature still holds inside the finished transaction
+  const ss = t.vin[1].script, n = ss[0], der = ss.slice(1, n), pub = ss.slice(2 + n);
+  const prev = W.p2pkhScript(await W.hash160(pub));
+  const h = await W.sighash({ ...t, vin: t.vin.map((x) => ({ ...x, script: new Uint8Array(0) })) }, 1, prev, 0x83);
+  const secp = await import('../../store/static/wallet/vendor/noble-secp256k1.esm.js');
+  assert.ok(secp.verify(der, h, pub));
+});
+
+test('prep coins: two small coins for buying', async () => {
+  const k = await W.generateKey();
+  const p = await W.buildPrep({ key: k, utxos: [{ txid: rnd(), vout: 0, koinu: String(5n * W.KOINU), inscriptions: false }] });
+  const t = W.parseTx(p.hex);
+  assert.deepEqual(t.vout.slice(0, 2).map((o) => o.value), [W.PREP, W.PREP]);
+  assert.equal(p.prep.length, 2);
+});
