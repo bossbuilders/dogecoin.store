@@ -49,7 +49,9 @@
         <a class="accent" href="{{ url_for('shop.info', page='design-your-own') }}">Design your own</a>
         <a class="accent" href="{{ url_for('dogeworld.world') }}" {% if request.blueprint == 'dogeworld' %}aria-current="page"{% endif %}>DogeWorld</a>
         {% if dsw_origin %}<a class="accent" href="{{ dsw_origin }}/wallet/">ÐWallet</a>{% endif %}
-        {% if market_open %}<a href="{{ url_for('market.home') }}" {% if request.blueprint == 'market' %}aria-current="page"{% endif %}>Doginals</a>{% endif %}
+        {% if market_open %}<a href="{{ url_for('market.home') }}" {% if request.blueprint == 'market' %}aria-current="page"{% endif %}>Doginals</a>
+        <a href="{{ url_for('drops.drops_home') }}" {% if request.blueprint == 'drops' %}aria-current="page"{% endif %}>Drops</a>
+        <a href="{{ url_for('studio.home') }}" {% if request.blueprint == 'studio' %}aria-current="page"{% endif %}>Studio</a>{% endif %}
         <a href="{{ url_for('tips.jar') }}" {% if request.endpoint == 'tips.jar' %}aria-current="page"{% endif %}>Tip jar</a>
         <a href="https://bossbuilders.ca" rel="noopener">BossOS</a>
       </div>
@@ -89,6 +91,9 @@
           <li><a href="{{ url_for('tips.jar') }}">Tip jar</a></li>
           <li><a href="{{ url_for('sell.home') }}">Sell on Dogecoin.Store</a></li>
           <li><a href="{{ url_for('ads.index') }}">Advertise</a></li>
+          {% if market_open %}<li><a href="{{ url_for('drops.drops_home') }}">Drops</a></li>
+          <li><a href="{{ url_for('studio.home') }}">Studio: design a collection</a></li>{% endif %}
+          {% if network_open %}<li><a href="{{ url_for('network.home') }}">Ðnode: run a node</a></li>{% endif %}
           <li><a href="https://bossbuilders.ca" rel="noopener">BossOS</a></li>
           <li><a href="{{ url_for('account.home') if me else url_for('account.login') }}">Your account</a></li>
         </ul></div>

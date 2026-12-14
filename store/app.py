@@ -153,6 +153,12 @@ def _register_filters(app):
 
 
 def _register_context(app):
+    def _network_open():
+        try:
+            return bool(settings.get("network_enabled")) and bool(app.config.get("NETWORK_HUB_SECRET"))
+        except Exception:
+            return False
+
     def _dsw_origin():
         # Where the Dogecoin.Store Wallet lives, when it's open to this visitor (everyone, or admins while testing).
         me = current_user()
@@ -168,6 +174,7 @@ def _register_context(app):
             "csrf_token": csrf_token,
             "me": current_user(),
             "dsw_origin": _dsw_origin(),
+            "network_open": _network_open(),
             "market_open": _dsw_origin() is not None and (settings.get("market_enabled") or (current_user() and current_user()["role"] == "admin")),
             "cart_count": sum(int(i.get("quantity", 0)) for i in cart),
             "S": settings.all_settings(),
