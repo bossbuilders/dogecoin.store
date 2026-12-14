@@ -23,7 +23,9 @@ function mat(color, opts = {}) {
   return mats.get(key);
 }
 const fur = (c) => mat(c, { rough: 0.85, sheen: 1, sheenColor: 0xfff2d6 });      // soft, velvety
-const cloth = (c) => mat(c, { rough: 0.78, sheen: 0.4, sheenColor: 0x8a8a8a });   // wool suit
+// Fabric sheen takes the cloth's own colour (a grey sheen washed dark suits out to taupe).
+const sheenOf = (c) => new THREE.Color(c).offsetHSL(0, 0, 0.08).getHex();
+const cloth = (c) => mat(c, { rough: 0.78, sheen: 0.4, sheenColor: sheenOf(c) });   // wool suit
 const satin = (c) => mat(c, { rough: 0.28, metal: 0.35, sheen: 0.8, sheenColor: 0xffe9a8 });
 const goldM = () => mat(GOLD, { metal: 1, rough: 0.22, emissive: 0x6b4c05 });
 const leather = () => mat(0x050505, { rough: 0.25, clear: 1 });
@@ -44,10 +46,11 @@ function flat(points, depth = 0.02) {          // a thin extruded 2D shape (lape
   return new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false });
 }
 
-// Very dark cloth turns into a black hole on screen; lift it to a deep charcoal so folds and lapels read.
+// Pure black cloth has no visible folds at all, so only the very darkest colours get a small lift; anything else
+// renders as the exact colour chosen (collections rely on that).
 function lift(hex) {
   const c = new THREE.Color(hex), hsl = {}; c.getHSL(hsl);
-  if (hsl.l < 0.16) c.setHSL(hsl.h, hsl.s * 0.6, 0.16);
+  if (hsl.l < 0.06) c.setHSL(hsl.h, hsl.s, 0.06);
   return c.getHex();
 }
 function lathe(pts, seg = 32) {
@@ -127,7 +130,7 @@ function jacketMaterial(top, suitC, ex) {
     grad.addColorStop(0, 'rgba(0,0,0,0.35)'); grad.addColorStop(0.3, 'rgba(0,0,0,0)'); grad.addColorStop(0.7, 'rgba(0,0,0,0)'); grad.addColorStop(1, 'rgba(0,0,0,0.35)');
     g.fillStyle = grad; g.fillRect(0, 0, W, H);
   });
-  return new THREE.MeshPhysicalMaterial({ map, roughness: top.model === 'suit' ? 0.7 : 0.85, sheen: 0.5, sheenColor: new THREE.Color(0x9a9a9a), sheenRoughness: 0.5 });
+  return new THREE.MeshPhysicalMaterial({ map, roughness: top.model === 'suit' ? 0.7 : 0.85, sheen: 0.5, sheenColor: new THREE.Color(sheenOf(suitC)), sheenRoughness: 0.5 });
 }
 function furChestMaterial(furC, creamC) {
   const map = paint(`fur|${furC}|${creamC}`, (g, c) => {
