@@ -22,6 +22,19 @@ INTERNAL = """location ^~ /dogeworld/internal/ { return 404; }   # live server -
     """
 
 
+HUB = """location ^~ /network/hub/ {   # Boss Node Network: nodes' long-polls -> hub
+        proxy_pass http://127.0.0.1:5082;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+        proxy_buffering off;
+        client_max_body_size 8m;
+    }
+    location ^~ /network/internal/ { return 404; }   # hub -> store only, never from outside
+    """
+
+
 VERSIONED = """location ~ ^/static/v/[0-9a-f]+/(.+)$ {   # versioned DogeWorld assets: the hash changes on every release
         alias {root}$1;
         expires 365d;
@@ -35,7 +48,7 @@ def add(text):
     m = re.search(r"location /static/ \{\s*alias ([^;]+);", text)
     root = (m.group(1).strip() if m else "/opt/dogecoin-store/store/static/").rstrip("/") + "/"
     versioned = VERSIONED.replace("{root}", root)
-    for marker, block in (("/dogeworld/ws", BLOCK), ("/dogeworld/internal/", INTERNAL), ("/static/v/", versioned)):
+    for marker, block in (("/dogeworld/ws", BLOCK), ("/dogeworld/internal/", INTERNAL), ("/network/hub/", HUB), ("/static/v/", versioned)):
         if marker in text:
             continue
         text, n = re.subn(r"(?m)^(\s*)location / \{(?=[^}]*proxy_pass http://127\.0\.0\.1:5080)",

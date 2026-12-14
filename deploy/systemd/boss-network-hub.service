@@ -1,0 +1,25 @@
+[Unit]
+Description=Boss Node Network hub (relays read-only questions to people's nodes)
+After=network-online.target dogecoin-store.service
+Wants=network-online.target
+
+[Service]
+User=dogestore
+Group=dogestore
+WorkingDirectory=/opt/dogecoin-store
+# Needs NETWORK_HUB_SECRET (same value as the store).
+EnvironmentFile=/etc/dogecoin-store/store.env
+Environment=NETWORK_HUB_PORT=5082
+Environment=NETWORK_STORE_URL=http://127.0.0.1:5080
+ExecStart=/usr/bin/node deploy/network/hub.mjs
+Restart=on-failure
+RestartSec=3
+MemoryMax=192M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

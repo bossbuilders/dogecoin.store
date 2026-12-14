@@ -72,6 +72,8 @@ if ! command -v node >/dev/null; then
     DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -yq nodejs; } || echo "Node install failed; DogeWorld live play stays off until the next setup run"
 fi
 grep -q '^DOGEWORLD_TICKET_SECRET=' "$ETC/store.env" || echo "DOGEWORLD_TICKET_SECRET=$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" >> "$ETC/store.env"
+# Boss Node Network: the store and the hub share this secret (it signs node tokens). Generated here, never leaves the VM.
+grep -q '^NETWORK_HUB_SECRET=' "$ETC/store.env" || echo "NETWORK_HUB_SECRET=$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" >> "$ETC/store.env"
 # DogeAI: AI keys can be pasted into the VM's metadata (handy from a phone):
 #   dogeai-openai-key  -> DOGEAI_OPENAI_API_KEY   (OpenAI)
 #   dogeai-api-key     -> DOGEAI_API_KEY          (Anthropic)
@@ -113,6 +115,9 @@ systemctl enable dogecoin-store dogecoin-store-payments.timer dogecoin-store-bac
 systemctl restart dogecoin-store
 if [ -f /etc/systemd/system/dogeworld-realtime.service ] && command -v node >/dev/null; then
   systemctl enable dogeworld-realtime && systemctl restart dogeworld-realtime || echo "DogeWorld live server did not start (see: journalctl -u dogeworld-realtime)"
+fi
+if [ -f /etc/systemd/system/boss-network-hub.service ] && command -v node >/dev/null; then
+  systemctl enable boss-network-hub && systemctl restart boss-network-hub || echo "Node network hub did not start (see: journalctl -u boss-network-hub)"
 fi
 systemctl start dogecoin-store-payments.timer dogecoin-store-backup.timer
 

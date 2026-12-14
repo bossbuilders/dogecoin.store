@@ -3,6 +3,7 @@
 The wallet signs in the browser; the server never sees a key. It only looks up public chain data and passes
 already-signed transactions to the network, after checking them against the owner's limits.
 """
+import json
 import time
 
 import requests
@@ -70,7 +71,23 @@ def _get_json(path):
             return r.json(), 200
         except ValueError:
             continue
+    got = _network(path)                       # then the Boss Node Network (trusted nodes, or community quorum)
+    if got:
+        if got[0] == 404:
+            return None, 404
+        try:
+            return json.loads(got[2]), 200
+        except ValueError:
+            pass
     return None, None
+
+
+def _network(path):
+    try:
+        from . import network
+        return network.ask(path) if network.enabled() else None
+    except Exception:
+        return None
 
 
 def output_ids(txid, vout):
@@ -156,6 +173,9 @@ def content(iid):
             return None
         body = r.raw.read(CONTENT_MAX + 1, decode_content=True)
         return None if len(body) > CONTENT_MAX else (ctype, body)
+    got = _network(f"/content/{iid}")
+    if got and got[0] == 200 and got[1] in CONTENT_TYPES and len(got[2]) <= CONTENT_MAX:
+        return got[1], got[2]
     return None
 
 

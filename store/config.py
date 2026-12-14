@@ -55,6 +55,12 @@ class Config:
     DOGEWORLD_TICKET_SECRET = os.environ.get("DOGEWORLD_TICKET_SECRET")
     DOGEWORLD_REALTIME_URL = os.environ.get("DOGEWORLD_REALTIME_URL", "/dogeworld/ws")
 
+    # Boss Node Network: the hub (deploy/network/hub.mjs) relays requests to people's nodes, which connect outward,
+    # so nobody opens a port. The secret is shared by the store and the hub only; it signs node tokens.
+    NETWORK_HUB_SECRET = os.environ.get("NETWORK_HUB_SECRET")
+    NETWORK_HUB_URL = os.environ.get("NETWORK_HUB_URL", "http://127.0.0.1:5082")
+    NETWORK_PUBLIC_HUB_URL = os.environ.get("NETWORK_PUBLIC_HUB_URL")      # default: <site>/network/hub (nginx -> hub)
+
     # DogeAI (AI executive). The key lives only in store.env on the server. No key = DogeAI says it isn't connected.
     DOGEAI_API_KEY = os.environ.get("DOGEAI_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
     DOGEAI_MODEL = os.environ.get("DOGEAI_MODEL", "claude-sonnet-5-5")          # CEO conversations
@@ -68,6 +74,8 @@ class Config:
 
     RATE_LIMITS = {
         "login": (10, 300),          # 10 per 5 min per IP
+        "network_pair": (20, 3600),
+        "network_claim": (240, 3600),
         "register": (5, 3600),
         "checkout": (20, 600),
         "payment_check": (60, 300),
@@ -105,6 +113,7 @@ class DevelopmentConfig(Config):
 class TestingConfig(DevelopmentConfig):
     ENV = "testing"
     DOGEWORLD_TICKET_SECRET = "test-dogeworld-ticket-secret"
+    NETWORK_HUB_SECRET = "test-network-hub-secret"
     DOGEWORLD_SKIP_ENGINE_CHECK = True
     DOGEAI_API_KEY = None
     DOGEAI_OPENAI_API_KEY = None
