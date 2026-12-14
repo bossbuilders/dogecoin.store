@@ -62,6 +62,8 @@ def _host():
         if request.method == "GET" and not request.path.startswith("/wallet/api/"):
             return redirect(f"https://{h}{request.full_path.rstrip('?')}", 302)
         abort(404)
+    if current_app.config.get("SESSION_COOKIE_SECURE") and not request.is_secure and request.path.startswith("/wallet/api/"):
+        return jsonify(ok=False, error="Open ÐWallet with https://"), 403
     code = request.args.get("preview")
     if code and hmac.compare_digest(code, preview_code()):
         session["wallet_preview"] = True

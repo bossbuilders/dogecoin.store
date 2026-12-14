@@ -3,6 +3,10 @@
 import * as W from './core.js';
 import * as V from './vault.js';
 
+if (location.protocol === 'http:' && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+  location.replace('https://' + location.host + location.pathname + location.hash);   // never approve on an unencrypted page
+  throw new Error('insecure');
+}
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
 const origins = JSON.parse(main.dataset.origins || '[]');

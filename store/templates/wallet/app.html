@@ -6,6 +6,14 @@
 <main class="dsw-main" id="main" data-open="{{ 1 if is_open else 0 }}" data-indexer="{{ 1 if indexer else 0 }}"
       data-max="{{ limits.max_send_koinu }}" data-daily="{{ limits.daily_koinu }}">
 
+  <section id="v-insecure" class="hidden">
+    <h1>Move to the secure page</h1>
+    <p>This page was opened without HTTPS. Your wallet is saved on this unsecured version, so it won't appear on the secure one by itself.</p>
+    <ol class="small"><li>Download your key file.</li><li>Open the secure page and choose <b>Bring your OG Wallet</b> → import that file with your passphrase.</li></ol>
+    <button class="btn block" id="x-dl" type="button">Download key file</button>
+    <button class="btn ghost block" id="x-go" type="button">Open the secure page</button>
+  </section>
+
   <section id="v-closed" class="hidden">
     <h1>Opening soon</h1>
     <p class="muted">ÐWallet isn't open to everyone yet.</p>

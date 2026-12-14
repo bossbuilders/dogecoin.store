@@ -162,3 +162,12 @@ def test_several_indexers_first_answer_wins_and_key_is_sent(app, monkeypatch):
         app.config["DOGINALS_INDEXER_URL"] = "https://down.example"
         assert walletchain.inscribed("f" * 64, 0) is None            # nobody answered: safe mode
     assert calls[1] == (f"https://idx.example/output/{'e' * 64}:1", "k3y")
+
+
+def test_wallet_api_refuses_plain_http_in_production(app, client):
+    _open(app)
+    app.config["SESSION_COOKIE_SECURE"] = True
+    r = client.get(f"/wallet/api/coins?address={ME}")                       # test client = http
+    assert r.status_code == 403 and "https" in r.json["error"]
+    r = client.get(f"/wallet/api/coins?address={ME}", base_url="https://localhost")
+    assert r.status_code == 200

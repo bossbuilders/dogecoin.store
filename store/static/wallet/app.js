@@ -4,7 +4,7 @@ import * as V from './vault.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done'];
 let keys = null, idle = 0, pending = null;
 
 function show(v) { for (const x of views) $('#v-' + x).classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
@@ -15,7 +15,14 @@ async function busy(btn, fn) {
   try { await fn(); } catch (e) { msg(e.message || String(e), true); } finally { btn.disabled = false; btn.textContent = t; }
 }
 
+const insecure = location.protocol === 'http:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+const secureUrl = () => 'https://' + location.host + location.pathname;
+
 function start() {
+  if (insecure) {                     // keys are never opened on an unencrypted page
+    if (!V.saved()) { location.replace(secureUrl()); return; }
+    return show('insecure');
+  }
   if (main.dataset.open !== '1') return show('closed');
   const v = V.saved();
   if (!v) return show('setup');
@@ -54,6 +61,8 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 $('#b-dl').addEventListener('click', download);
+$('#x-dl').addEventListener('click', download);
+$('#x-go').addEventListener('click', () => location.replace(secureUrl()));
 $('#h-backup').addEventListener('click', download);
 $('#b-ok').addEventListener('change', (e) => { $('#b-done').disabled = !e.target.checked; });
 $('#b-done').addEventListener('click', () => { show('home'); home(); });
