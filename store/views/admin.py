@@ -783,9 +783,9 @@ def games():
 
 
 # ---------- Doginal collections (approved for DogeWorld and verified in the marketplace) ----------
-@bp.route("/collections", methods=["GET", "POST"])
+@bp.route("/doginal-collections", methods=["GET", "POST"])
 @role_required("admin")
-def collections():
+def doginal_collections():
     from .. import collections as C
     if request.method == "POST":
         f = request.form
@@ -797,7 +797,7 @@ def collections():
         else:
             audit("collections.save", "nft_collection", cid, items=n)
             flash(f"Saved: {n} Doginals approved. Holders can wear them in DogeWorld.", "ok")
-        return redirect(url_for("admin.collections"))
+        return redirect(url_for("admin.doginal_collections"))
     edit = request.args.get("edit")
     cur = None
     if edit:
