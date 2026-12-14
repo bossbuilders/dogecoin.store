@@ -46,3 +46,47 @@ def content(iid):
     r.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
     r.headers["Content-Disposition"] = "inline"
     return r
+
+
+# ---------- drops ----------
+drops_bp = Blueprint("drops", __name__, url_prefix="/drops")
+
+
+@drops_bp.get("/")
+def drops_home():
+    if not _open():
+        abort(404)
+    from .. import drops
+    return render_template("drops/index.html", drops=drops.listing_all())
+
+
+@drops_bp.get("/<slug>")
+def drop_page(slug):
+    if not _open():
+        abort(404)
+    from .. import drops
+    d = drops.get(slug)
+    if not d or d["status"] == "draft" and request.args.get("preview") != "1":
+        abort(404)
+    grid = None
+    if d["utility"] == "land" and d["items"]:
+        xs = [i["attrs"].get("x", 0) for i in d["items"]]; ys = [i["attrs"].get("y", 0) for i in d["items"]]
+        grid = {"x0": min(xs), "y0": min(ys), "w": max(xs) - min(xs) + 1, "h": max(ys) - min(ys) + 1}
+    return render_template("drops/show.html", d=d, grid=grid, now=doginals.now())
+
+
+@drops_bp.post("/<slug>/mint")
+def drop_mint(slug):
+    if not _open():
+        abort(404)
+    from flask import flash, redirect, url_for
+    from .. import drops
+    from ..security import rate_limit
+    rate_limit("payment_check", slug)
+    try:
+        pid = drops.draw(slug)
+    except drops.DropError as e:
+        flash(str(e), "err")
+        return redirect(url_for("drops.drop_page", slug=slug))
+    from .wallet import wallet_origin
+    return redirect(f"{wallet_origin()}/wallet/#buy={pid}")

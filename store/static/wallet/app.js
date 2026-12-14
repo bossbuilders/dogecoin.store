@@ -4,7 +4,7 @@ import * as V from './vault.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop'];
 let keys = null, idle = 0, pending = null;
 
 function show(v) { for (const x of views) $('#v-' + x).classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
@@ -86,6 +86,8 @@ async function home() {
   if (!keys) return start();
   $('#h-addr').textContent = keys.spend.address;
   listTrades();
+  listDrops().catch(() => {});
+  $('#h-ins-pending').classList.toggle('hidden', !V.notes().inscribing);
   $('#v-addr').textContent = keys.vault?.address || '—';
   $('#h-bal').textContent = $('#v-bal').textContent = '…'; $('#h-prot').textContent = $('#v-ins').textContent = '';
   const max = BigInt(main.dataset.max || 0), daily = BigInt(main.dataset.daily || 0);
@@ -526,5 +528,220 @@ $('#tr-close').addEventListener('click', (e) => busy(e.target, async () => {
   await refreshRoom(room.id);
 }));
 $('#tr-back').addEventListener('click', () => { clearInterval(roomTimer); $('#tr-pick').dataset.room = ''; history.replaceState(null, '', location.pathname); show('home'); home(); });
+
+// ---------- inscribing ----------
+const INS_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml', 'text/plain', 'application/json', 'model/gltf-binary'];
+let insJobs = [];
+$('#h-inscribe').addEventListener('click', () => { insJobs = []; $('#in-files').value = ''; $('#in-text').value = ''; $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = ''; $('#in-done').innerHTML = ''; show('inscribe'); });
+$('#in-back').addEventListener('click', () => { show('home'); home(); });
+function insSummary() {
+  $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = '';
+  const bytes = insJobs.reduce((a, j) => a + j.data.length, 0);
+  const est = insJobs.reduce((a, j) => a + W.feeFor(Math.ceil(j.data.length * 1.08) + 500 * (Math.ceil(j.data.length / 1400) + 1)) + W.INSCRIBE.coin, 0n);
+  for (const [k, v] of [['Doginals', String(insJobs.length)], ['Size', `${(bytes / 1000).toFixed(1)} KB`], ['Cost (about)', doge(est)], ['Goes to', keys.vault ? 'Your vault' : 'Your spending address']]) {
+    const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#in-sum').append(dt, dd);
+  }
+  for (const j of insJobs) {
+    const b = document.createElement('button'); b.type = 'button';
+    if (j.type.startsWith('image/') && j.type !== 'image/svg+xml') b.append(Object.assign(document.createElement('img'), { src: URL.createObjectURL(new Blob([j.data], { type: j.type })), alt: j.name }));
+    else b.append(Object.assign(document.createElement('span'), { textContent: j.name }));
+    $('#in-preview').appendChild(b);
+  }
+}
+$('#in-files').addEventListener('change', async (e) => {
+  insJobs = [];
+  for (const f of [...e.target.files].slice(0, 20)) {
+    const type = f.type || (f.name.endsWith('.glb') ? 'model/gltf-binary' : '');
+    if (!INS_TYPES.includes(type)) { msg(`${f.name}: that file type can't be inscribed here.`, true); continue; }
+    if (f.size > W.INSCRIBE.maxBytes) { msg(`${f.name} is over 30 KB. Make it smaller first.`, true); continue; }
+    insJobs.push({ name: f.name, type, data: new Uint8Array(await f.arrayBuffer()) });
+  }
+  insSummary();
+});
+$('#in-text').addEventListener('input', () => {
+  const t = $('#in-text').value;
+  insJobs = t.trim() ? [{ name: 'text', type: $('#in-type').value, data: new TextEncoder().encode(t) }] : [];
+  insSummary();
+});
+async function sendChain(job) {
+  try {
+    const r = await V.inscribe(job.hexes, myAddrs(), job.sent || 0);
+    V.note((n) => { delete n.inscribing; });
+    return r.id;
+  } catch (e) {
+    job.sent = e.sent ?? job.sent; V.note((n) => { n.inscribing = job; });   // "Finish the last inscription" resumes here
+    throw e;
+  }
+}
+$('#in-go').addEventListener('click', (e) => busy(e.target, async () => {
+  if (!insJobs.length) throw new Error('Pick a file or write some text first.');
+  if (insJobs.some((j) => j.type === 'application/json')) for (const j of insJobs.filter((x) => x.type === 'application/json')) JSON.parse(new TextDecoder().decode(j.data));
+  const c = await V.coins(keys.spend.address);
+  let coins = c.coins;
+  const built = [];
+  for (const j of insJobs) {                    // each Doginal is paid from different coins, so the chains don't stack up
+    const r = await W.buildInscription({ key: keys.spend, utxos: coins, to: keys.vault?.address || keys.spend.address, contentType: j.type, data: j.data });
+    const check = W.readInscription(r.hexes);
+    if (W.hex(check.data) !== W.hex(j.data)) throw new Error('Self-check failed. Nothing was sent.');
+    const used = new Set(r.hexes.map((h) => W.parseTx(h)).flatMap((t) => t.vin.map((v) => `${v.txid}:${v.vout}`)));
+    coins = coins.filter((u) => !used.has(`${u.txid}:${u.vout}`));
+    built.push({ ...j, ...r });
+  }
+  const total = built.reduce((a, b) => a + b.total, 0n);
+  if (!confirm(`Inscribe ${built.length} Doginal${built.length === 1 ? '' : 's'} for ${doge(total)} in total? This is permanent and public.`)) return;
+  for (const b of built) {
+    const job = { hexes: b.hexes, sent: 0, id: b.id, name: b.name };
+    V.note((n) => { n.inscribing = job; });
+    const id = await sendChain(job);
+    const li = document.createElement('li'); li.textContent = `${b.name}: ${id.slice(0, 12)}…`;
+    $('#in-done').appendChild(li);
+  }
+  msg('Done. Your new Doginals show in your vault once the indexer sees them (usually a minute or two).');
+}));
+$('#h-ins-resume').addEventListener('click', (e) => busy(e.target, async () => {
+  const job = V.notes().inscribing; if (!job) return;
+  const id = await sendChain(job);
+  msg(`Finished: ${id.slice(0, 12)}…`); home();
+}));
+
+// ---------- land parcels and coin splitting (inscribe view) ----------
+$('#in-land').addEventListener('click', () => {
+  const w = Math.round(+$('#in-w').value), h = Math.round(+$('#in-h').value), city = $('#in-city').value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
+  if (!(w > 0 && h > 0 && w * h <= 1000) || !city) { msg('Pick a city name and a grid of up to 1,000 parcels.', true); return; }
+  insJobs = W.landParcels({ city, w, h }).map((p) => ({ name: `${city} (${p.x},${p.y})`, type: 'application/json', data: new TextEncoder().encode(W.canon(p)) }));
+  insSummary(); $('#in-preview').innerHTML = '';
+  msg(`${insJobs.length} parcels ready. Each needs its own coin: use “Prepare coins” first if you haven't.`);
+});
+$('#in-split').addEventListener('click', (e) => busy(e.target, async () => {
+  const n = Math.round(+$('#in-split-n').value), each = W.toKoinu($('#in-split-v').value);
+  const c = await V.coins(keys.spend.address);
+  const s = await W.buildSplit({ key: keys.spend, utxos: c.coins, count: n, each });
+  if (!confirm(`Split into ${n} coins of ${doge(each)} (network fee ${doge(s.fee)})? The DOGE stays in your wallet.`)) return;
+  await V.send(s.hex, myAddrs());
+  msg('Done. Wait about a minute for the coins to confirm, then inscribe.');
+}));
+
+// ---------- drops (creator) ----------
+let editing = null, dropPicked = new Set();
+const creatorKey = () => keys.vault || keys.spend;
+async function listDrops() {
+  $('#h-drops-card').classList.toggle('hidden', !marketOpen);
+  if (!marketOpen) return;
+  const ul = $('#h-drops'); ul.innerHTML = '';
+  const { drops } = await V.myDrops(creatorKey().address);
+  for (const d of drops) {
+    const li = document.createElement('li'); const t = document.createElement('span');
+    t.textContent = `${d.name} · ${d.phase} · ${d.sold}/${d.supply}`;
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm ghost'; b.textContent = 'Open';
+    b.addEventListener('click', () => openDrop(d.slug)); li.append(t, b); ul.appendChild(li);
+  }
+}
+$('#h-drop-new').addEventListener('click', () => openDrop(null));
+$('#dr-back').addEventListener('click', () => { show('home'); home(); });
+for (const r of document.querySelectorAll('input[name=dr-kind]')) r.addEventListener('change', dropKindUi);
+function dropKindUi() {
+  const k = document.querySelector('input[name=dr-kind]:checked').value;
+  $('#dr-draw-f').classList.toggle('hidden', k !== 'fixed'); $('#dr-hours-f').classList.toggle('hidden', k !== 'english');
+  $('#dr-price-l').textContent = k === 'english' ? 'Starting bid (DOGE)' : 'Price (DOGE)';
+}
+const localInput = (t) => { const d = new Date(t * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+function dropTiles() {
+  const mine = dgItems.filter((d) => d.key.address === creatorKey().address && (!d.listing || (editing && editing.items.some((i) => i.inscription === d.id))));
+  const host = $('#dr-pick'); host.innerHTML = '';
+  const locked = editing && editing.status !== 'draft';
+  for (const it of mine) {
+    const b = document.createElement('button'); b.type = 'button'; b.innerHTML = art(it);
+    b.classList.toggle('picked', dropPicked.has(it.id)); b.disabled = locked;
+    b.addEventListener('click', () => { dropPicked.has(it.id) ? dropPicked.delete(it.id) : dropPicked.add(it.id); dropTiles(); });
+    host.appendChild(b);
+  }
+  $('#dr-count').textContent = `${dropPicked.size} selected`;
+}
+$('#dr-all').addEventListener('click', () => {
+  for (const d of dgItems) if (d.key.address === creatorKey().address && !d.listing) dropPicked.add(d.id);
+  dropTiles();
+});
+async function openDrop(slug) {
+  show('drop'); editing = null; dropPicked = new Set();
+  if (!dgItems.length) await loadDoginals().catch(() => {});
+  if (slug) {
+    editing = (await V.getDrop(slug)).drop;
+    for (const i of editing.items) dropPicked.add(i.inscription);
+  }
+  const d = editing || { name: '', description: '', utility: 'art', kind: 'fixed', draw: 'random', price_koinu: null, duration_secs: 172800, per_wallet: 0, starts_at: Math.floor(Date.now() / 1000) + 3600 };
+  $('#dr-name').value = d.name; $('#dr-desc').value = d.description; $('#dr-utility').value = d.utility; $('#dr-draw').value = d.draw;
+  document.querySelector(`input[name=dr-kind][value=${d.kind}]`).checked = true; dropKindUi();
+  $('#dr-price').value = d.price_koinu ? W.fromKoinu(d.price_koinu) : ''; $('#dr-start').value = localInput(d.starts_at);
+  $('#dr-hours').value = d.duration_secs / 3600; $('#dr-per').value = d.per_wallet;
+  const live = editing && editing.status !== 'draft';
+  for (const id of ['dr-name', 'dr-utility', 'dr-draw', 'dr-price', 'dr-start', 'dr-hours', 'dr-per']) $('#' + id).disabled = live;
+  document.querySelectorAll('input[name=dr-kind]').forEach((x) => { x.disabled = live; });
+  $('#dr-status').textContent = !editing ? 'New drop. Pick the Doginals and the details, save, then go live.'
+    : editing.status === 'draft' ? `Draft · ${editing.supply} Doginals. Change anything, then go live.`
+    : `${editing.phase} · ${editing.sold}/${editing.supply} sold. Only the description can change now.`;
+  $('#dr-save').textContent = live ? 'Save description' : 'Save draft';
+  $('#dr-live').classList.toggle('hidden', !editing || editing.status !== 'draft');
+  $('#dr-cancel').classList.toggle('hidden', !editing || editing.phase === 'live' || editing.phase === 'ended' || editing.status === 'cancelled');
+  const v = $('#dr-view'); v.classList.toggle('hidden', !editing); if (editing) v.href = `${storeOrigin}/drops/${editing.slug}${editing.status === 'draft' ? '?preview=1' : ''}`;
+  dropTiles();
+}
+function dropSpec() {
+  const kind = document.querySelector('input[name=dr-kind]:checked').value;
+  const start = Math.floor(new Date($('#dr-start').value).getTime() / 1000);
+  if (!start) throw new Error('Pick a start time.');
+  return { name: $('#dr-name').value.trim(), description: $('#dr-desc').value.trim(), kind, draw: kind === 'fixed' ? $('#dr-draw').value : 'pick',
+    price_koinu: Number(W.toKoinu($('#dr-price').value || '0')), duration_secs: Math.round(+$('#dr-hours').value * 3600) || 172800,
+    per_wallet: Math.round(+$('#dr-per').value) || 0, starts_at: start, utility: $('#dr-utility').value, cover: editing?.cover || '' };
+}
+async function specHash(spec, items) { return W.sha256hex(W.canon({ spec, items: items.map((i) => i.inscription) })); }
+$('#dr-save').addEventListener('click', (e) => busy(e.target, async () => {
+  let spec = dropSpec(), items;
+  if (editing && editing.status !== 'draft') {
+    spec = { name: editing.name, description: spec.description, kind: editing.kind, draw: editing.draw, price_koinu: editing.price_koinu,
+      duration_secs: editing.duration_secs, per_wallet: editing.per_wallet, starts_at: editing.starts_at, utility: editing.utility, cover: editing.cover || '' };
+    items = editing.items.map((i) => ({ inscription: i.inscription, outpoint: '' }));
+  } else {
+    const chosen = dgItems.filter((d) => dropPicked.has(d.id));
+    if (!chosen.length) throw new Error('Pick the Doginals for this drop.');
+    items = chosen.map((d) => ({ inscription: d.id, outpoint: `${d.txid}:${d.vout}` }));
+    if (!spec.cover) spec.cover = chosen.find((d) => (d.content_type || '').startsWith('image/'))?.id || '';
+  }
+  const k = creatorKey(), slug = editing?.slug || '';
+  const { ts, sig } = await W.signAction(k, { action: 'drop.save', creator: k.address, slug, hash: await specHash(spec, items) });
+  const r = await V.saveDrop({ creator: k.address, spec, items, slug, ts, sig });
+  await openDrop(r.drop.slug); msg('Saved.');
+}));
+$('#dr-live').addEventListener('click', (e) => busy(e.target, async () => {
+  const d = (await V.getDrop(editing.slug)).drop;
+  if (!confirm(`Sign ${d.supply} listings and put “${d.name}” live? It opens ${new Date(d.starts_at * 1000).toLocaleString()}. After this only the description can change.`)) return;
+  const k = creatorKey(), byId = new Map(dgItems.map((x) => [x.id, x]));
+  const todo = d.items.filter((i) => !i.listing);
+  const ends = d.starts_at + d.duration_secs;
+  for (let i = 0; i < todo.length; i += 100) {
+    const batch = [];
+    for (const it of todo.slice(i, i + 100)) {
+      const coin = byId.get(it.inscription);
+      if (!coin) throw new Error('A Doginal in this drop has moved. Refresh and save the drop again.');
+      const ts = Math.floor(Date.now() / 1000), outpoint = `${coin.txid}:${coin.vout}`;
+      const m = { action: 'market.doginal.list', inscription: it.inscription, outpoint, price_koinu: d.price_koinu, seller: k.address, ts };
+      const body = { kind: d.kind, inscription: it.inscription, outpoint, price_koinu: d.price_koinu, seller: k.address, ts, value_koinu: Number(coin.koinu) };
+      if (d.kind === 'english') { m.kind = 'english'; m.ends_at = ends; body.ends_at = ends; }
+      else body.script_sig = await W.signListing({ key: k, ins: coin, price: BigInt(d.price_koinu) });
+      body.message_sig = await W.signMessage(k, W.actionMessage(m));
+      batch.push(body);
+    }
+    const r = await V.dropListings(d.slug, batch);
+    msg(`Signed ${Math.min(i + 100, todo.length)} of ${todo.length}…`);
+    if (!r.left) break;
+  }
+  await openDrop(d.slug); msg('Live. Share the drop page.');
+}));
+$('#dr-cancel').addEventListener('click', (e) => busy(e.target, async () => {
+  if (!confirm('Cancel this drop? Its listings are taken down; your Doginals stay in your wallet.')) return;
+  const k = creatorKey();
+  const { ts, sig } = await W.signAction(k, { action: 'drop.cancel', slug: editing.slug });
+  await V.cancelDrop(editing.slug, { creator: k.address, ts, sig });
+  await openDrop(editing.slug);
+}));
 
 start();

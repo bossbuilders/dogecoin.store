@@ -155,7 +155,11 @@ export function opReturnScript(data) {
   if (data.length > 80) throw new Error('OP_RETURN data is limited to 80 bytes');
   return concat([0x6a], data.length < 0x4c ? [data.length] : [0x4c, data.length], data);
 }
-function push(data) { return data.length < 0x4c ? concat([data.length], data) : concat([0x4c, data.length], data); }
+function push(data) {
+  if (data.length < 0x4c) return concat([data.length], data);
+  if (data.length <= 0xff) return concat([0x4c, data.length], data);
+  return concat([0x4d, data.length & 255, data.length >> 8], data);
+}
 
 // ---------- transactions (legacy, P2PKH inputs) ----------
 const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n >>> 0, true); return b; };
@@ -339,6 +343,32 @@ export async function buildPrep({ key, utxos, count = 2, feePerKb = FEE_PER_KB }
   return { hex: hex(raw), txid: id, prep: Array.from({ length: count }, (_, i) => `${id}:${i}`) };
 }
 
+// Split DOGE into `count` coins of `each` (so many Doginals can be inscribed at once without long unconfirmed chains).
+export async function buildSplit({ key, utxos, count, each, feePerKb = FEE_PER_KB }) {
+  count = Math.min(Math.max(1, count | 0), 500); each = BigInt(each);
+  if (each < DUST) throw new Error('Each coin must be at least 0.01 DOGE.');
+  const out = await scriptFor(key.address);
+  const outs = Array.from({ length: count }, () => out);
+  const { picked, have, fee } = await pickFees(utxos, each * BigInt(count), (n) => estimateSize(n, [...outs, out]), feePerKb);
+  const vout = outs.map((script) => ({ value: each, script }));
+  const left = have - fee - each * BigInt(count);
+  if (left >= DUST) vout.push({ value: left, script: out });
+  const tx = { version: 1, locktime: 0, vin: picked.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0) })), vout };
+  for (let i = 0; i < tx.vin.length; i++) await signInput(tx, i, key);
+  const raw = serialize(tx);
+  return { hex: hex(raw), txid: await txid(raw), fee: have - each * BigInt(count) - (left >= DUST ? left : 0n) };
+}
+
+// DogeWorld land parcels for a city: a w x h grid; a 5x5 plaza in the middle and a main street are premium.
+export function landParcels({ city, w, h }) {
+  const cx = Math.floor(w / 2), cy = Math.floor(h / 2), out = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const tier = Math.abs(x - cx) <= 2 && Math.abs(y - cy) <= 2 ? 'plaza' : y === cy ? 'main-street' : 'regular';
+    out.push({ p: 'dogeworld', op: 'land', city, x, y, tier });
+  }
+  return out;
+}
+
 // Buyer: complete a listing (or, for a bidding auction, sign a bid the seller completes later).
 // prep = one of the buyer's prep coins. The Doginal goes to `deliverTo` (the vault).
 export async function buildPurchase({ key, utxos, listing, prep, deliverTo, amount = null, bid = false, feePerKb = FEE_PER_KB }) {
@@ -437,4 +467,99 @@ export const offerHash = (o) => sha256hex(canon(o));
 export async function signAction(key, obj) {
   const ts = Math.floor(Date.now() / 1000);
   return { ts, sig: await signMessage(key, actionMessage({ ...obj, ts })) };
+}
+
+
+// ---------- inscribing (Doginals) ----------
+// Same format as apezord/doginals: the content is split into 240-byte parts and carried in the scriptSigs of a chain
+// of P2SH spends ("ord", number of parts, content type, then countdown + part ...). The last transaction sends a
+// 0.001 DOGE coin to `to`; that coin carries the new Doginal, whose id is <last txid>i0.
+export const INSCRIBE = { chunk: 240, payload: 1500, coin: 100_000n, maxTxs: 24, maxBytes: 30_000 };
+const OPC = { CHECKSIGVERIFY: 0xad, DROP: 0x75, TRUE: 0x51, HASH160: 0xa9, EQUAL: 0x87 };
+const numPush = (n) => (n === 0 ? Uint8Array.of(0) : n <= 16 ? Uint8Array.of(0x50 + n) : n < 128 ? Uint8Array.of(1, n) : Uint8Array.of(2, n % 256, Math.floor(n / 256)));
+
+export function inscriptionPieces(contentType, data) {
+  const ct = new TextEncoder().encode(contentType);
+  if (!ct.length || ct.length > 100) throw new Error('Bad content type.');
+  if (!data.length) throw new Error('The file is empty.');
+  const parts = [];
+  for (let i = 0; i < data.length; i += INSCRIBE.chunk) parts.push(data.slice(i, i + INSCRIBE.chunk));
+  const chunks = [push(new TextEncoder().encode('ord')), numPush(parts.length), push(ct)];
+  parts.forEach((p, n) => chunks.push(numPush(parts.length - n - 1), push(p)));
+  const partials = [];
+  while (chunks.length) {
+    const partial = partials.length === 0 ? [chunks.shift()] : [];
+    const len = () => partial.reduce((a, c) => a + c.length, 0);
+    while (len() <= INSCRIBE.payload && chunks.length) partial.push(chunks.shift(), chunks.shift());
+    if (len() > INSCRIBE.payload) { const b = partial.pop(), a = partial.pop(); chunks.unshift(a, b); }
+    partials.push(partial);
+  }
+  return partials;
+}
+
+export async function buildInscription({ key, utxos, to, contentType, data, feePerKb = FEE_PER_KB }) {
+  data = data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (data.length > INSCRIBE.maxBytes) throw new Error(`Files up to ${INSCRIBE.maxBytes / 1000} KB for now.`);
+  const partials = inscriptionPieces(contentType, data);
+  if (partials.length + 1 > INSCRIBE.maxTxs) throw new Error('That file is too big to inscribe in one go.');
+  const locks = partials.map((p) => concat(push(key.pub), [OPC.CHECKSIGVERIFY], ...p.map(() => [OPC.DROP]), [OPC.TRUE]));
+  const p2sh = await Promise.all(locks.map(async (l) => concat([OPC.HASH160], push(await hash160(l)), [OPC.EQUAL])));
+  const toScript = await scriptFor(to), change = await scriptFor(key.address);
+  // sizes: tx k spends the P2SH coin of tx k-1 (its scriptSig = previous partial + signature + previous lock)
+  const unlockLen = (k) => partials[k].reduce((a, c) => a + c.length, 0) + 74 + push(locks[k]).length;
+  const sizeOf = (k, nFund) => 10 + nFund * 148 + (k > 0 ? 41 + 3 + unlockLen(k - 1) : 0) + 32 + 34;
+  const n = partials.length + 1;
+  let feeAll = 0n;
+  for (let k = 0; k < n; k++) feeAll += feeFor(sizeOf(k, 1), feePerKb);
+  const { picked, have } = await pickFees(utxos, INSCRIBE.coin + feeAll, (m) => (m - 1) * 148, feePerKb);   // extra inputs cost extra
+  const hexes = [], txids = [];
+  let prev = null, left = have, fees = 0n;
+  for (let k = 0; k < n; k++) {
+    const last = k === n - 1;
+    const fund = k === 0 ? picked.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0) })) : [{ txid: txids[k - 1], vout: 1, script: new Uint8Array(0) }];
+    const fee = feeFor(sizeOf(k, fund.length), feePerKb);
+    const carried = k > 0 ? INSCRIBE.coin : 0n;               // the previous P2SH coin's value moves forward
+    const rest = left + carried - INSCRIBE.coin - fee;
+    if (rest < 0n) throw new Error('Not enough spendable DOGE to inscribe this.');
+    const vout = [{ value: INSCRIBE.coin, script: last ? toScript : p2sh[k] }];
+    if (!last || rest >= DUST) vout.push({ value: rest, script: change });
+    const vin = [...(k > 0 ? [{ txid: txids[k - 1], vout: 0, script: new Uint8Array(0) }] : []), ...fund];
+    const tx = { version: 1, locktime: 0, vin, vout };
+    const off = k > 0 ? 1 : 0;
+    for (let i = off; i < vin.length; i++) await signInput(tx, i, key);
+    if (k > 0) {
+      const h = await sighash(tx, 0, locks[k - 1]);
+      const der = await secp.sign(h, key.priv, { canonical: true, der: true });
+      tx.vin[0].script = concat(...partials[k - 1], push(concat(der, [SIGHASH.ALL])), push(locks[k - 1]));
+    }
+    const raw = serialize(tx);
+    hexes.push(hex(raw)); txids.push(await txid(raw));
+    fees += fee + (last && rest < DUST && rest > 0n ? rest : 0n);
+    left = rest;
+  }
+  return { hexes, txids, id: `${txids[n - 1]}i0`, fee: fees, total: fees + INSCRIBE.coin, txCount: n };
+}
+
+// Read the content back out of a built inscription chain (used to double-check before sending).
+export function readInscription(hexes) {
+  const items = [];
+  for (const h of hexes.slice(1)) {
+    const s = parseTx(h).vin[0].script;
+    const pushes = [];
+    for (let i = 0; i < s.length;) {
+      const op = s[i++];
+      if (op === 0) pushes.push(new Uint8Array(0));
+      else if (op >= 0x51 && op <= 0x60) pushes.push(Uint8Array.of(op - 0x50));
+      else if (op < 0x4c) { pushes.push(s.slice(i, i + op)); i += op; }
+      else if (op === 0x4c) { const l = s[i]; pushes.push(s.slice(i + 1, i + 1 + l)); i += 1 + l; }
+      else if (op === 0x4d) { const l = s[i] | (s[i + 1] << 8); pushes.push(s.slice(i + 2, i + 2 + l)); i += 2 + l; }
+      else throw new Error('unexpected opcode');
+    }
+    items.push(...pushes.slice(0, -2));                          // drop the signature and the lock script
+  }
+  if (new TextDecoder().decode(items[0]) !== 'ord') throw new Error('not an inscription');
+  const ctype = new TextDecoder().decode(items[2]);
+  const parts = [];
+  for (let i = 3; i < items.length; i += 2) parts.push(items[i + 1]);
+  return { contentType: ctype, data: concat(...parts) };
 }

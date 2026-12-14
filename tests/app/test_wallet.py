@@ -178,3 +178,19 @@ def test_links_to_dwallet_once_it_is_open(app, client):
     _open(app)
     page = client.get("/").data.decode()
     assert '/wallet/">ÐWallet</a>' in page and "ÐWallet: your own Dogecoin wallet" in page
+
+
+def test_inscription_chain_is_checked_and_sent(app, client):
+    import json as _j
+    from conftest import csrf
+    _open(app)
+    d = _j.load(open(__file__.replace("test_wallet.py", "../fixtures/inscription_chain.json")))
+    post = lambda body: client.post("/wallet/api/inscribe", json=body, headers={"X-CSRF-Token": csrf(client)})
+    assert post({"hexes": d["hexes"], "own": ["DDCyH9UkeJ6Kv8Jgz3eNhqZeud196bkGTL"]}).status_code == 400   # not this wallet
+    assert post({"hexes": d["hexes"][::-1], "own": [d["addr"]]}).status_code == 400                       # broken chain
+    r = post({"hexes": d["hexes"], "own": [d["addr"]]})
+    assert r.status_code == 200 and r.json["sent"] == len(d["hexes"]) and r.json["id"].endswith("i0")
+    assert app.config["FAKE_BROADCASTS"][-len(d["hexes"]):] == d["hexes"]
+    app.config["FAKE_CHAIN_DOWN"] = True
+    r = post({"hexes": d["hexes"], "own": [d["addr"]], "start": 2})
+    assert r.status_code == 502 and r.json["sent"] == 2

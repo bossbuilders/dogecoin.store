@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Drops · {{ S.store_name }}{% endblock %}
+{% block main %}
+{% macro d(k) %}Ð {{ '{:,.8f}'.format(k / 100000000).rstrip('0').rstrip('.') }}{% endmacro %}
+<section class="wrap section">
+  <h1 class="display">Drops</h1>
+  <p class="muted">New Doginals from creators and from us. You buy and bid in ÐWallet; each one goes straight from the creator's wallet to yours.</p>
+  {% if drops %}
+  <div class="drop-list">
+    {% for x in drops %}
+    <a class="drop-card" href="{{ url_for('drops.drop_page', slug=x.slug) }}">
+      {% if x.cover %}<img src="{{ url_for('market.content', iid=x.cover) }}" alt="" loading="lazy">{% endif %}
+      <b>{{ x.name }}</b>
+      <span class="small">{{ 'Auction' if x.kind == 'english' else 'Mint' }} · {{ x.supply }} {{ 'parcels' if x.utility == 'land' else 'items' }} · {{ 'from ' if x.kind == 'english' }}{{ d(x.price_koinu) }}</span>
+      <span class="small drop-phase p-{{ x.phase }}" data-starts="{{ x.starts_at }}">{{ {'upcoming': 'Starts soon', 'live': 'Live now', 'ended': 'Ended'}.get(x.phase, x.phase) }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}<p>No drops yet. Creators make them from the Drops tab in ÐWallet.</p>{% endif %}
+</section>
+{% endblock %}

@@ -148,3 +148,47 @@ test('a trade is built the same way by both sides, Doginals mapped 1:1', async (
   await assert.rejects(W.buildTrade(A, { ...B, doge_koinu: 900000000 }));  // B can't cover payment + fee
   assert.equal(await W.offerHash({ b: 1, a: [2, { d: 3, c: 'x' }] }), await W.sha256hex('{"a":[2,{"c":"x","d":3}],"b":1}'));
 });
+
+test('inscribing: a chain of transactions that carries the file and pays the vault', async () => {
+  const k = await W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + 9), true));
+  const vault = await W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + 99), true));
+  const data = Uint8Array.from({ length: 5000 }, (_, i) => (i * 7) % 256);
+  const utxos = [{ txid: 'aa'.repeat(32), vout: 0, koinu: String(50n * W.KOINU), inscriptions: false }];
+  const r = await W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'image/png', data });
+  assert.ok(r.txCount >= 4 && r.hexes.length === r.txCount && r.id === r.txids.at(-1) + 'i0');
+  const back = W.readInscription(r.hexes);
+  assert.equal(back.contentType, 'image/png');
+  assert.deepEqual(back.data, data);
+  // chain: each tx spends the previous P2SH coin (vout 0) and change (vout 1)
+  for (let i = 1; i < r.hexes.length; i++) {
+    const t = W.parseTx(r.hexes[i]);
+    assert.equal(t.vin[0].txid, r.txids[i - 1]); assert.equal(t.vin[0].vout, 0);
+    assert.equal(t.vin[1].txid, r.txids[i - 1]); assert.equal(t.vin[1].vout, 1);
+    assert.ok(t.vin[0].script.length <= 1650, 'scriptSig stays standard');
+  }
+  const last = W.parseTx(r.hexes.at(-1));
+  assert.equal(last.vout[0].value, 100000n);
+  assert.equal(await W.addressOfScript(last.vout[0].script), vault.address);
+  const spent = 50n * W.KOINU - last.vout.slice(1).reduce((a, o) => a + o.value, 0n);
+  assert.equal(spent, r.total);
+  assert.ok(r.fee < W.KOINU / 2n);
+  await assert.rejects(W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'image/png', data: new Uint8Array(40000) }));
+  // small text (e.g. a land parcel) fits in two transactions
+  const land = new TextEncoder().encode('{"p":"dogeworld","op":"land","city":"doge-city","x":4,"y":7}');
+  const r2 = await W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'application/json', data: land });
+  assert.equal(r2.txCount, 2);
+  assert.deepEqual(W.readInscription(r2.hexes).data, land);
+});
+
+test('land parcels and coin splitting for big inscription batches', async () => {
+  const p = W.landParcels({ city: 'doge-city', w: 21, h: 20 });
+  assert.equal(p.length, 420);
+  assert.equal(new Set(p.map((x) => `${x.x},${x.y}`)).size, 420);
+  assert.equal(p.filter((x) => x.tier === 'plaza').length, 25);
+  assert.equal(p.filter((x) => x.tier === 'main-street').length, 16);
+  const k = await W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + 5), true));
+  const s = await W.buildSplit({ key: k, utxos: [{ txid: 'ab'.repeat(32), vout: 0, koinu: String(100n * W.KOINU), inscriptions: false }], count: 420, each: 5_000_000n });
+  const t = W.parseTx(s.hex);
+  assert.equal(t.vout.filter((o) => o.value === 5_000_000n).length, 420);
+  assert.ok(s.fee > 0n && s.fee < W.KOINU);
+});

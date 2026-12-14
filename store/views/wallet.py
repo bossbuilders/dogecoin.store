@@ -17,7 +17,7 @@ from ..security import audit, csrf_token, current_user, rate_limit
 
 bp = Blueprint("wallet", __name__, url_prefix="/wallet")
 
-WALLET_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
+WALLET_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; "
               "connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
 
 
@@ -72,7 +72,7 @@ def _host():
 @bp.after_request
 def _headers(resp):
     # Doginal pictures come from the store's own content address (sandboxed there), never from the wallet's.
-    resp.headers["Content-Security-Policy"] = WALLET_CSP.replace("img-src 'self' data:", "img-src 'self' data: " + " ".join(store_origins()))
+    resp.headers["Content-Security-Policy"] = WALLET_CSP.replace("img-src 'self' data: blob:", "img-src 'self' data: blob: " + " ".join(store_origins()))
     resp.headers["Cache-Control"] = "no-store"
     # The approval popup must keep its link to the shop page that opened it (to answer it), so only the main
     # wallet page cuts ties with other windows.
@@ -225,6 +225,46 @@ def api_hide(pid):
     return jsonify(ok=True)
 
 
+@bp.post("/api/inscribe")
+def api_inscribe():
+    """Send an inscription chain built in ÐWallet. Each transaction spends the previous one's coin; the last one
+    delivers the new Doginal to one of the wallet's own addresses. `start` resumes a chain that stopped part-way."""
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_inscribe")
+    body = request.get_json(silent=True) or {}
+    hexes, own = body.get("hexes"), [a for a in (body.get("own") or []) if isinstance(a, str) and is_p2pkh(a)][:4]
+    start = body.get("start") or 0
+    if not isinstance(hexes, list) or not 2 <= len(hexes) <= 24 or not own or not isinstance(start, int) or not 0 <= start < len(hexes):
+        return jsonify(ok=False, error="That isn't an inscription."), 400
+    try:
+        txs = [W.parse_tx(bytes.fromhex(str(h))) for h in hexes]
+        ids = [W.txid_of(bytes.fromhex(str(h))) for h in hexes]
+    except Exception:
+        return jsonify(ok=False, error="That isn't an inscription."), 400
+    for k in range(1, len(txs)):
+        v0 = txs[k]["vin"][0]
+        if v0["txid"] != ids[k - 1] or v0["vout"] != 0 or W.address_of_script(txs[k - 1]["vout"][0]["script"]) is None:
+            return jsonify(ok=False, error="That isn't an inscription."), 400
+    for t in txs:                                   # only the chain's own coins and change to this wallet
+        for i, o in enumerate(t["vout"]):
+            a = W.address_of_script(o["script"])
+            if not (a in own or (i == 0 and a and a.startswith(("9", "A")))):
+                return jsonify(ok=False, error="An inscription can only pay this wallet."), 400
+    if W.address_of_script(txs[-1]["vout"][0]["script"]) not in own or txs[-1]["vout"][0]["value"] > 1_000_000:
+        return jsonify(ok=False, error="The new Doginal must go to this wallet."), 400
+    sent = start
+    try:
+        for h in hexes[start:]:
+            walletchain.broadcast(str(h))
+            sent += 1
+    except ChainError as e:
+        return jsonify(ok=False, sent=sent, txids=ids, error="The network didn't take every part yet. Your wallet will finish it: press Continue.",
+                       detail=str(e)[:300]), 502
+    audit("wallet.inscribe", "wallet", ids[-1], parts=len(hexes))
+    return jsonify(ok=True, sent=sent, txids=ids, id=ids[-1] + "i0")
+
+
 @bp.post("/api/send")
 def api_send():
     if not _open():
@@ -268,6 +308,60 @@ def api_send():
         trades.mark_done(room, txid)
     audit("wallet.send", "wallet", txid, out_koinu=info["out_koinu"])
     return jsonify(ok=True, txid=txid, out_koinu=info["out_koinu"])
+
+
+# ---------- drops ----------
+def _drop(fn):
+    if not _market_open():
+        return jsonify(ok=False, error="The marketplace isn't open yet."), 403
+    from .. import drops
+    try:
+        return fn(drops, request.get_json(silent=True) or {})
+    except (drops.DropError, ValueError, TypeError, KeyError) as e:
+        return jsonify(ok=False, error=str(e)), 400
+
+
+@bp.post("/api/drops")
+def api_drop_save():
+    rate_limit("drop_save")
+    def go(drops, b):
+        slug = drops.save(b)
+        audit("drop.save", "drop", slug)
+        return jsonify(ok=True, drop=drops.get(slug))
+    return _drop(go)
+
+
+@bp.get("/api/drops")
+def api_drops_mine():
+    from .. import drops
+    a = request.args.get("creator", "")
+    return jsonify(ok=True, drops=drops.by_creator(a) if is_p2pkh(a) else [])
+
+
+@bp.get("/api/drops/<slug>")
+def api_drop_get(slug):
+    from .. import drops
+    d = drops.get(slug)
+    return (jsonify(ok=True, drop=d) if d else (jsonify(ok=False, error="That drop doesn't exist."), 404))
+
+
+@bp.post("/api/drops/<slug>/listings")
+def api_drop_listings(slug):
+    rate_limit("drop_save")
+    def go(drops, b):
+        done, left = drops.add_listings(slug, b.get("listings"))
+        audit("drop.listings", "drop", slug, n=len(done))
+        return jsonify(ok=True, listed=len(done), left=left)
+    return _drop(go)
+
+
+@bp.post("/api/drops/<slug>/cancel")
+def api_drop_cancel(slug):
+    def go(drops, b):
+        drops.cancel(slug, str(b.get("creator") or ""), b.get("ts"), b.get("sig"))
+        audit("drop.cancel", "drop", slug)
+        return jsonify(ok=True)
+    return _drop(go)
 
 
 # ---------- trade rooms ----------
