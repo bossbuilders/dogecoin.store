@@ -1,16 +1,31 @@
 {% extends "base.html" %}
 {% block title %}Doginals marketplace · {{ S.store_name }}{% endblock %}
 {% block main %}
+{% macro d(k) %}Ð {{ '{:,.8f}'.format(k / 100000000).rstrip('0').rstrip('.') }}{% endmacro %}
 <section class="wrap section">
   <h1 class="display">Doginals</h1>
   <p class="muted">Doginals listed by their owners. You buy in ÐWallet and the Doginal goes straight from the seller's wallet to yours: the store never holds it. {% if fee_bps %}Marketplace fee {{ '%.1f' % (fee_bps / 100) }}%, paid on top.{% endif %}</p>
+  <nav class="dg-filter" aria-label="Sale type">
+    {% for k, label in [(None, 'All'), ('fixed', 'Buy now'), ('dutch', 'Falling price'), ('english', 'Auctions')] %}
+    <a href="{{ url_for('market.home', kind=k) if k else url_for('market.home') }}" {% if kind == k %}aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
   {% if listings %}
   <div class="dg-grid">
     {% for l in listings %}
     <a class="dg-card" href="{{ dsw_origin }}/wallet/#buy={{ l.id }}">
       {% if l.content_type.startswith('image/') %}<img src="{{ url_for('market.content', iid=l.inscription) }}" alt="Doginal {{ l.inscription[:8] }}" loading="lazy">
       {% else %}<span class="dg-file">{{ l.content_type or 'file' }}</span>{% endif %}
-      <span class="dg-price">Ð {{ '{:,.8f}'.format(l.price_koinu / 100000000).rstrip('0').rstrip('.') }}</span>
+      {% if l.kind == 'english' %}
+      <span class="dg-price">{{ d(l.top_bid_koinu or l.reserve_koinu) }}</span>
+      <span class="dg-kind small">{{ 'Top bid' if l.top_bid_koinu else 'Starting bid' }} · {% if l.ended %}ended{% else %}{% set left = l.ends_at - now %}{{ (left // 3600) ~ 'h ' if left >= 3600 else '' }}{{ (left % 3600) // 60 }}m left{% endif %}</span>
+      {% elif l.kind == 'dutch' %}
+      <span class="dg-price">{{ d(l.price_koinu) }}</span>
+      <span class="dg-kind small">Falling{% if l.next %} · next {{ d(l.next.price_koinu) }}{% else %} · lowest{% endif %}</span>
+      {% else %}
+      <span class="dg-price">{{ d(l.price_koinu) }}</span>
+      {% endif %}
+      {% if l.collection %}<span class="dg-verified small">✓ {{ l.collection }}</span>{% endif %}
       <span class="dg-id small muted">{{ l.inscription[:10] }}…</span>
     </a>
     {% endfor %}

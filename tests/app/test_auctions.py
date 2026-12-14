@@ -76,3 +76,15 @@ def test_late_bid_extends_the_auction(app, client, monkeypatch):
     clock["t"] = A["ends_at"] - 60
     assert _post(client, f"/wallet/api/listings/{lst['id']}/bid", {"hex": A["bid_hex"]}).status_code == 200
     assert client.get(f"/wallet/api/listing/{lst['id']}").json["listing"]["ends_at"] == A["ends_at"] - 60 + 300
+
+
+def test_market_page_shows_auction_and_verified_collection(app, client, monkeypatch):
+    _setup(app, monkeypatch)
+    lst = _auction(client)
+    with app.app_context():
+        from store import collections
+        collections.save_collection("execs", "Dogexecutives", "", "{}", A["inscription"])
+    page = client.get("/doginals/").data.decode()
+    assert "Starting bid" in page and "✓ Dogexecutives" in page and f"#buy={lst['id']}" in page
+    assert "Starting bid" in client.get("/doginals/?kind=english").data.decode()
+    assert f"#buy={lst['id']}" not in client.get("/doginals/?kind=fixed").data.decode()

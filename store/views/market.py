@@ -1,7 +1,7 @@
 """Doginals marketplace pages on the main store, and Doginal content for display (sandboxed)."""
 import re
 
-from flask import Blueprint, Response, abort, current_app, render_template
+from flask import Blueprint, Response, abort, current_app, render_template, request
 
 from .. import doginals, settings, walletchain
 from ..security import current_user
@@ -19,7 +19,15 @@ def _open():
 def home():
     if not _open():
         abort(404)
-    return render_template("market/home.html", listings=doginals.active(), fee_bps=doginals.fee_bps())
+    from .. import collections
+    listings = doginals.active()
+    verified = collections.verified_ids([l["inscription"] for l in listings])
+    for l in listings:
+        l["collection"] = verified.get(l["inscription"])
+    kind = request.args.get("kind")
+    if kind in ("fixed", "dutch", "english"):
+        listings = [l for l in listings if l["kind"] == kind]
+    return render_template("market/home.html", listings=listings, fee_bps=doginals.fee_bps(), kind=kind, now=doginals.now())
 
 
 @bp.get("/content/<iid>")
