@@ -101,3 +101,6 @@ export const myDrops = (addr) => api(`/wallet/api/drops?creator=${encodeURICompo
 export const getDrop = (slug) => api(`/wallet/api/drops/${encodeURIComponent(slug)}`);
 export const dropListings = (slug, listings) => post(`/wallet/api/drops/${encodeURIComponent(slug)}/listings`, { listings });
 export const cancelDrop = (slug, body) => post(`/wallet/api/drops/${encodeURIComponent(slug)}/cancel`, body);
+
+export const studioItems = (pid, t) => api(`/wallet/api/studio/${encodeURIComponent(pid)}?t=${encodeURIComponent(t)}`);
+export const studioInscribed = (pid, t, n, inscription) => post(`/wallet/api/studio/${encodeURIComponent(pid)}/inscribed`, { t, n, inscription });

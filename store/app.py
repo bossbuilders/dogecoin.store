@@ -61,7 +61,7 @@ def create_app(env=None, overrides=None):
     _register_errors(app)
     _register_cli(app)
 
-    from .views import account, act, admin, ads as ads_views, api, dogeai as dogeai_views, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views, wallet as wallet_views, market as market_views, network as network_views
+    from .views import account, act, admin, ads as ads_views, api, dogeai as dogeai_views, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views, wallet as wallet_views, market as market_views, network as network_views, studio as studio_views
     app.register_blueprint(shop.bp)
     app.register_blueprint(checkout.bp)
     app.register_blueprint(account.bp)
@@ -77,6 +77,7 @@ def create_app(env=None, overrides=None):
     app.register_blueprint(market_views.bp)
     app.register_blueprint(market_views.drops_bp)
     app.register_blueprint(network_views.bp)
+    app.register_blueprint(studio_views.bp)
 
     @app.get("/media/<path:name>")
     def media(name):
@@ -152,6 +153,12 @@ def _register_filters(app):
 
 
 def _register_context(app):
+    def _network_open():
+        try:
+            return bool(settings.get("network_enabled")) and bool(app.config.get("NETWORK_HUB_SECRET"))
+        except Exception:
+            return False
+
     def _dsw_origin():
         # Where the Dogecoin.Store Wallet lives, when it's open to this visitor (everyone, or admins while testing).
         me = current_user()
@@ -167,6 +174,7 @@ def _register_context(app):
             "csrf_token": csrf_token,
             "me": current_user(),
             "dsw_origin": _dsw_origin(),
+            "network_open": _network_open(),
             "market_open": _dsw_origin() is not None and (settings.get("market_enabled") or (current_user() and current_user()["role"] == "admin")),
             "cart_count": sum(int(i.get("quantity", 0)) for i in cart),
             "S": settings.all_settings(),

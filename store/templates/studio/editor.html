@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}{{ p.name }} · Studio · {{ S.store_name }}{% endblock %}
+{% block main %}
+<section class="wrap section studio" id="studio" data-pid="{{ p.public_id }}" data-size="{{ p.size }}" data-count="{{ count }}">
+  <p class="small muted"><a href="{{ url_for('studio.home') }}">Studio</a></p>
+  <div class="st-head"><input id="st-name" value="{{ p.name }}" maxlength="60" aria-label="Collection name"><button class="btn sm" id="st-save" type="button">Save</button><span class="small muted" id="st-msg" role="status"></span></div>
+
+  <div class="st-grid">
+    <div class="st-layers">
+      <div class="st-row"><b>Layers</b><button class="btn sm ghost" id="st-add-layer" type="button">+ Layer</button></div>
+      <p class="small muted">Bottom to top. Each layer picks one trait per piece.</p>
+      <div id="st-layer-list"></div>
+    </div>
+    <div class="st-canvas">
+      <div class="st-row"><b id="st-editing">Pick or add a trait</b></div>
+      <canvas id="st-cv" width="320" height="320" aria-label="Pixel editor"></canvas>
+      <div class="st-tools" role="toolbar" aria-label="Tools">
+        <button type="button" class="btn sm ghost on" data-tool="pen">Pen</button>
+        <button type="button" class="btn sm ghost" data-tool="erase">Eraser</button>
+        <button type="button" class="btn sm ghost" data-tool="fill">Fill</button>
+        <button type="button" class="btn sm ghost" data-tool="pick">Picker</button>
+        <input type="color" id="st-color" value="#d9a441" aria-label="Colour">
+        <label class="small"><input type="checkbox" id="st-onion" checked> Show layers below</label>
+      </div>
+      <div class="st-swatches" id="st-swatches"></div>
+      <div class="st-row">
+        <label class="small">Trait name <input id="st-tname" maxlength="40"></label>
+        <label class="small">Rarity weight <input id="st-tweight" inputmode="numeric" size="5"></label>
+      </div>
+      <div class="st-row">
+        <label class="btn sm ghost">Upload picture<input type="file" id="st-upload" accept="image/*" hidden></label>
+        <button class="btn sm ghost" id="st-clear" type="button">Clear</button>
+        <button class="btn sm ghost" id="st-del-trait" type="button">Delete trait</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card st-gen">
+    <h2>Generate</h2>
+    <p class="small muted">Each piece takes one trait from every layer (optional layers can be empty), picked by rarity weight. No two pieces are the same.</p>
+    <div class="st-row"><label>How many <input id="st-n" inputmode="numeric" value="100" size="6"></label><button class="btn" id="st-gen" type="button">Generate</button></div>
+    <p class="small" id="st-gen-msg"></p>
+    <div class="st-preview" id="st-preview"></div>
+    <div class="st-row">
+      <button class="btn hidden" id="st-keep" type="button">Save these pieces</button>
+      <button class="btn ghost hidden" id="st-inscribe" type="button">Inscribe in ÐWallet</button>
+    </div>
+  </div>
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <script type="application/json" id="st-data">{{ layers_json | safe }}</script>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ asset('js/studio.js') }}"></script>{% endblock %}
