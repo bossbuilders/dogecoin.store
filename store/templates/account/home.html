@@ -31,6 +31,7 @@
         <h3>OG Wallet</h3>
         {% if me.wallet_address %}<p><span class="pill">Connected</span></p><p class="small"><code>{{ me.wallet_address }}</code></p>
         <p class="note">Connected means you've proven you own this address, so you can sign in with it. The store never has access to your wallet.</p>
+        {% if dsw_origin %}<p><a class="btn sm" href="{{ dsw_origin }}/wallet/">Open ÐWallet</a></p>{% endif %}
         {% else %}
         <p class="muted small">Link a Dogecoin address so you can sign in with your wallet.</p>
         <form method="post" action="{{ url_for('account.wallet_challenge') }}">{{ m.csrf() }}<input type="hidden" name="purpose" value="link">

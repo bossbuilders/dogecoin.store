@@ -48,6 +48,7 @@
         <a href="{{ url_for('shop.collections') }}">Collections</a>
         <a class="accent" href="{{ url_for('shop.info', page='design-your-own') }}">Design your own</a>
         <a class="accent" href="{{ url_for('dogeworld.world') }}" {% if request.blueprint == 'dogeworld' %}aria-current="page"{% endif %}>DogeWorld</a>
+        {% if dsw_origin %}<a class="accent" href="{{ dsw_origin }}/wallet/">ÐWallet</a>{% endif %}
         <a href="{{ url_for('tips.jar') }}" {% if request.endpoint == 'tips.jar' %}aria-current="page"{% endif %}>Tip jar</a>
         <a href="https://bossbuilders.ca" rel="noopener">BossOS</a>
       </div>
@@ -77,6 +78,7 @@
         </ul></div>
         <div><h4>Help</h4><ul>
           <li><a href="{{ url_for('shop.info', page='dogecoin-payments') }}">Paying with Dogecoin</a></li>
+          {% if dsw_origin %}<li><a href="{{ dsw_origin }}/wallet/">ÐWallet: your own Dogecoin wallet</a></li>{% endif %}
           <li><a href="{{ url_for('shop.info', page='shipping-returns') }}">Shipping and returns</a></li>
           <li><a href="{{ url_for('checkout.track') }}">Track an order</a></li>
           <li><a href="{{ url_for('shop.info', page='support') }}">Support</a></li>

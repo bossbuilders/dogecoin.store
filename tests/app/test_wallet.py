@@ -171,3 +171,10 @@ def test_wallet_api_refuses_plain_http_in_production(app, client):
     assert r.status_code == 403 and "https" in r.json["error"]
     r = client.get(f"/wallet/api/coins?address={ME}", base_url="https://localhost")
     assert r.status_code == 200
+
+
+def test_links_to_dwallet_once_it_is_open(app, client):
+    assert b">\xc3\x90Wallet</a>" not in client.get("/").data
+    _open(app)
+    page = client.get("/").data.decode()
+    assert '/wallet/">ÐWallet</a>' in page and "ÐWallet: your own Dogecoin wallet" in page

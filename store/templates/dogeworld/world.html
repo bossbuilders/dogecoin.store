@@ -27,7 +27,7 @@
     <button type="button" id="btn-games">Games</button>
     <button type="button" id="btn-fightclub">Fight Club</button>
     <a href="{{ url_for('shop.category', slug='dogeworld') }}">Shop</a>
-    <a href="{{ url_for('account.home') }}">Wallet</a>
+    <a href="{{ (dsw_origin ~ '/wallet/') if dsw_origin else url_for('account.home') }}"{% if dsw_origin %} target="_blank" rel="noopener"{% endif %}>{{ 'ÐWallet' if dsw_origin else 'Wallet' }}</a>
   </nav>
 
   <section class="dw-panel hidden" id="panel-wardrobe" role="dialog" aria-label="Wardrobe">
