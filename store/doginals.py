@@ -118,12 +118,6 @@ def fee_for(price_koinu):
     return max(1_000_000, price_koinu * fee_bps() // 10000)       # at least 0.01 DOGE so the output isn't dust
 
 
-def listing_message(inscription_id, outpoint, price_koinu, seller, ts):
-    body = json.dumps({"action": ACTION, "inscription": inscription_id, "outpoint": outpoint, "price_koinu": int(price_koinu),
-                       "seller": seller, "ts": int(ts)}, separators=(",", ":"), sort_keys=True)
-    return "DOGE-ACTION:v1\n" + body
-
-
 # ---------- listings ----------
 def _coin(outpoint):
     try:

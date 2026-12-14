@@ -339,18 +339,20 @@ export async function buildPrep({ key, utxos, count = 2, feePerKb = FEE_PER_KB }
   return { hex: hex(raw), txid: id, prep: Array.from({ length: count }, (_, i) => `${id}:${i}`) };
 }
 
-// Buyer: complete a listing. prep = one of the buyer's prep coins. The Doginal goes to `deliverTo` (the vault).
-export async function buildPurchase({ key, utxos, listing, prep, deliverTo, feePerKb = FEE_PER_KB }) {
-  if (!(await verifyListing(listing))) throw new Error('The seller’s signature on this listing doesn’t check out.');
-  const price = BigInt(listing.price_koinu), insV = BigInt(listing.value_koinu), mfee = BigInt(listing.fee_koinu || 0);
+// Buyer: complete a listing (or, for a bidding auction, sign a bid the seller completes later).
+// prep = one of the buyer's prep coins. The Doginal goes to `deliverTo` (the vault).
+export async function buildPurchase({ key, utxos, listing, prep, deliverTo, amount = null, bid = false, feePerKb = FEE_PER_KB }) {
+  if (!bid && !(await verifyListing(listing))) throw new Error('The seller’s signature on this listing doesn’t check out.');
+  const price = BigInt(amount ?? listing.price_koinu), insV = BigInt(listing.value_koinu), mfee = BigInt(bid ? marketFee(price, listing) : (listing.fee_koinu || 0));
   const [stx, svout] = listing.outpoint.split(':');
   const deliver = await scriptFor(deliverTo), seller = await scriptFor(listing.seller), mine = await scriptFor(key.address);
   const outs = [{ value: BigInt(prep.koinu) + insV, script: deliver }, { value: price, script: seller }];
   if (mfee > 0n) outs.push({ value: mfee, script: await scriptFor(listing.fee_address) });
   outs.push({ value: PREP, script: mine });                              // a fresh prep coin for next time
   const need = price + mfee + PREP;                                      // prep in == part of output 0
-  const sellerIn = unhex(listing.script_sig);
-  const { picked, have, fee } = await pickFees(utxos, need, (n) => estimateSize(2 + n, [...outs.map((o) => o.script), mine]) + (sellerIn.length - 106), feePerKb,
+  const sellerIn = bid ? new Uint8Array(0) : unhex(listing.script_sig);
+  const sellerSize = bid ? 107 : sellerIn.length;                        // a seller signature is added later for bids
+  const { picked, have, fee } = await pickFees(utxos, need, (n) => estimateSize(2 + n, [...outs.map((o) => o.script), mine]) + (sellerSize - 106), feePerKb,
     new Set([`${prep.txid}:${prep.vout}`, listing.outpoint]));
   const left = have - need - fee;
   const vout = [...outs];
@@ -360,5 +362,79 @@ export async function buildPurchase({ key, utxos, listing, prep, deliverTo, feeP
   await signInput(tx, 0, key);
   for (let i = 2; i < tx.vin.length; i++) await signInput(tx, i, key);
   const raw = serialize(tx);
-  return { hex: hex(raw), txid: await txid(raw), fee: have - need - (left >= DUST ? left : 0n), total: price + mfee };
+  return { hex: hex(raw), txid: await txid(raw), fee: have - need - (left >= DUST ? left : 0n), total: price + mfee, prepIndex: vout.length - (left >= DUST ? 2 : 1) };
+}
+
+export function marketFee(price, m) {
+  if (!m.fee_address || !m.fee_bps) return 0n;
+  const f = (BigInt(price) * BigInt(m.fee_bps)) / 10000n;
+  return f > DUST ? f : DUST;
+}
+
+// Falling-price sale: one signed listing per step, each a lower price at a later time.
+export async function signSteps({ key, ins, start, floor, hours, count }) {
+  start = BigInt(start); floor = BigInt(floor);
+  if (!(count >= 2 && count <= 48) || floor >= start || floor < DUST) throw new Error('Start above the floor; 2–48 steps; floor at least 0.01 DOGE.');
+  const t0 = Math.floor(Date.now() / 1000), span = Math.round(hours * 3600), steps = [];
+  for (let i = 0; i < count; i++) {
+    const price = start - ((start - floor) * BigInt(i)) / BigInt(count - 1);
+    steps.push({ price_koinu: Number(price), starts_at: t0 + Math.round((span * i) / (count - 1)), script_sig: await signListing({ key, ins, price }) });
+  }
+  return steps;
+}
+
+// Seller: accept a bid. Checks it pays this seller at least `amount` for this coin, then signs input 1.
+export async function acceptBid({ key, bidHex, outpoint, amount }) {
+  const t = parseTx(bidHex);
+  if (`${t.vin[1]?.txid}:${t.vin[1]?.vout}` !== outpoint) throw new Error('That bid is for another coin.');
+  if ((await addressOfScript(t.vout[1].script)) !== key.address || t.vout[1].value < BigInt(amount)) throw new Error('That bid doesn’t pay you what it says.');
+  await signInput(t, 1, key);
+  const raw = serialize(t);
+  return { hex: hex(raw), txid: await txid(raw) };
+}
+
+// ---------- trades ----------
+// The same transaction is built from the two offers by both wallets: Doginal coins first (each to the other side's
+// vault, same value, same position), then each side's DOGE coins; DOGE payments, then each side's change.
+// Each side pays half the network fee.
+export async function buildTrade(a, b, feePerKb = FEE_PER_KB) {
+  const dg = [...a.doginals.map((c) => ({ c, to: b.vault })), ...b.doginals.map((c) => ({ c, to: a.vault }))];
+  const fund = [...a.funding, ...b.funding];
+  const vin = [...dg.map((d) => d.c), ...fund].map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0), address: c.address }));
+  const vout = [];
+  for (const d of dg) vout.push({ value: BigInt(d.c.koinu), script: await scriptFor(d.to) });
+  if (a.doge_koinu > 0) vout.push({ value: BigInt(a.doge_koinu), script: await scriptFor(b.change) });
+  if (b.doge_koinu > 0) vout.push({ value: BigInt(b.doge_koinu), script: await scriptFor(a.change) });
+  for (const v of vout) if (v.value < INS_MIN) throw new Error('A payment in the trade is too small.');
+  const fee = feeFor(estimateSize(vin.length, [...vout.map((o) => o.script), new Uint8Array(25), new Uint8Array(25)]), feePerKb);
+  const half = (fee + 1n) / 2n;
+  const sum = (list) => list.reduce((x, c) => x + BigInt(c.koinu), 0n);
+  const changeA = sum(a.funding) - BigInt(a.doge_koinu) - half, changeB = sum(b.funding) - BigInt(b.doge_koinu) - half;
+  if (changeA < 0n) throw new Error('The first side’s DOGE coins don’t cover what it gives plus its half of the fee.');
+  if (changeB < 0n) throw new Error('The second side’s DOGE coins don’t cover what it gives plus its half of the fee.');
+  if (changeA >= DUST) vout.push({ value: changeA, script: await scriptFor(a.change) });
+  if (changeB >= DUST) vout.push({ value: changeB, script: await scriptFor(b.change) });
+  return { version: 1, locktime: 0, vin, vout };
+}
+export async function signTrade(tx, keys) {
+  for (let i = 0; i < tx.vin.length; i++) {
+    const k = keys.find((x) => x.address === tx.vin[i].address);
+    if (k && !tx.vin[i].script.length) await signInput(tx, i, k);
+  }
+  return hex(serialize(tx));
+}
+export const stripScripts = (h) => { const t = parseTx(h); return hex(serialize({ ...t, vin: t.vin.map((x) => ({ ...x, script: new Uint8Array(0) })) })); };
+
+// Same text Python makes with json.dumps(obj, separators=(",", ":"), sort_keys=True) for plain ASCII data.
+export function canon(v) {
+  if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
+  return JSON.stringify(v);
+}
+export const actionMessage = (obj) => 'DOGE-ACTION:v1\n' + canon(obj);
+export const sha256hex = async (s) => hex(await sha256(typeof s === 'string' ? new TextEncoder().encode(s) : s));
+export const offerHash = (o) => sha256hex(canon(o));
+export async function signAction(key, obj) {
+  const ts = Math.floor(Date.now() / 1000);
+  return { ts, sig: await signMessage(key, actionMessage({ ...obj, ts })) };
 }
