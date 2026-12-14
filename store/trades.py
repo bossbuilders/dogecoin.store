@@ -1,0 +1,156 @@
+"""Trade rooms: two people swap Doginals and/or DOGE in ONE transaction that both sign in ÐWallet.
+
+The store only relays: who's in the room, what each side offers, each side's "agree", and the transaction signed by
+whoever signs first. Each wallet rebuilds the transaction from the two offers itself and checks it before signing,
+so neither side (nor the store) can slip anything in. Nothing moves until both have signed and it's sent.
+"""
+import hashlib
+import json
+import secrets
+
+from . import walletchain
+from .db import execute, now, query
+from .doge import is_p2pkh
+from .dogecrypto import verify_message
+from .wallet import parse_tx
+
+MAX_ITEMS = 10
+
+
+class TradeError(Exception):
+    pass
+
+
+def _msg(obj):
+    return "DOGE-ACTION:v1\n" + json.dumps(obj, separators=(",", ":"), sort_keys=True)
+
+
+def _auth(address, obj, ts, sig):
+    if abs(now() - int(ts)) > 600 or not verify_message(address, _msg({**obj, "ts": int(ts)}), str(sig or "")):
+        raise TradeError("Couldn't confirm it's you.")
+
+
+def offer_hash(offer):
+    return hashlib.sha256(json.dumps(offer or {}, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
+
+
+def _row(pid):
+    r = query("SELECT * FROM trade_rooms WHERE public_id=?", (pid,), one=True)
+    if not r:
+        raise TradeError("That trade room doesn't exist.")
+    return r
+
+
+def _side(r, address):
+    if address == r["a_address"]:
+        return "a"
+    if address == r["b_address"]:
+        return "b"
+    raise TradeError("You're not in this trade.")
+
+
+def public(r):
+    a = json.loads(r["a_offer"]) if r["a_offer"] else None
+    b = json.loads(r["b_offer"]) if r["b_offer"] else None
+    return {"id": r["public_id"], "a": r["a_address"], "b": r["b_address"], "a_offer": a, "b_offer": b,
+            "a_hash": offer_hash(a) if a else None, "b_hash": offer_hash(b) if b else None,
+            "a_locked": bool(r["a_locked"]), "b_locked": bool(r["b_locked"]), "tx_hex": r["tx_hex"],
+            "status": r["status"], "txid": r["txid"], "updated_at": r["updated_at"]}
+
+
+def create(a, b, ts, sig):
+    if not (is_p2pkh(a) and is_p2pkh(b)) or a == b:
+        raise TradeError("Enter the other person's ÐWallet address.")
+    _auth(a, {"action": "trade.open", "with": b}, ts, sig)
+    pid = secrets.token_urlsafe(9)
+    execute("INSERT INTO trade_rooms(public_id, a_address, b_address, created_at, updated_at) VALUES (?,?,?,?,?)", (pid, a, b, now(), now()))
+    return pid
+
+
+def _valid_offer(o):
+    if not isinstance(o, dict):
+        raise TradeError("Bad offer.")
+    items = o.get("doginals") or []
+    funding = o.get("funding") or []
+    if not isinstance(items, list) or not isinstance(funding, list) or len(items) > MAX_ITEMS or not 1 <= len(funding) <= 20:
+        raise TradeError("An offer gives up to 10 Doginals and needs at least one DOGE coin for its share of the network fee.")
+    for c in items + funding:
+        if not (isinstance(c, dict) and isinstance(c.get("txid"), str) and len(c["txid"]) == 64 and isinstance(c.get("vout"), int)
+                and isinstance(c.get("koinu"), int) and c["koinu"] > 0 and is_p2pkh(str(c.get("address") or ""))):
+            raise TradeError("Bad coin in the offer.")
+    for k in ("vault", "change"):
+        if not is_p2pkh(str(o.get(k) or "")):
+            raise TradeError("Bad address in the offer.")
+    if not isinstance(o.get("doge_koinu", 0), int) or o.get("doge_koinu", 0) < 0:
+        raise TradeError("Bad DOGE amount.")
+    for it in items:                                 # the other side sees exactly what's on each coin
+        ids = walletchain.output_ids(it["txid"], it["vout"])
+        if ids is not None and it.get("id") not in ids:
+            raise TradeError("One of those Doginals isn't on that coin.")
+    return {"doginals": [{k: it[k] for k in ("id", "txid", "vout", "koinu", "address", "content_type") if k in it} for it in items],
+            "funding": [{k: c[k] for k in ("txid", "vout", "koinu", "address")} for c in funding],
+            "doge_koinu": int(o.get("doge_koinu") or 0), "vault": o["vault"], "change": o["change"]}
+
+
+def set_offer(pid, address, offer, ts, sig):
+    r = _row(pid)
+    if r["status"] != "open":
+        raise TradeError("This trade is finished.")
+    side = _side(r, address)
+    clean = _valid_offer(offer)
+    _auth(address, {"action": "trade.offer", "room": pid, "offer": offer_hash(clean)}, ts, sig)
+    execute(f"UPDATE trade_rooms SET {side}_offer=?, a_locked=0, b_locked=0, tx_hex=NULL, updated_at=? WHERE id=?",
+            (json.dumps(clean, sort_keys=True), now(), r["id"]))
+
+
+def lock(pid, address, a_hash, b_hash, ts, sig):
+    r = _row(pid)
+    side = _side(r, address)
+    pub = public(r)
+    if r["status"] != "open" or not pub["a_offer"] or not pub["b_offer"]:
+        raise TradeError("Both sides need an offer first.")
+    if a_hash != pub["a_hash"] or b_hash != pub["b_hash"]:
+        raise TradeError("The offers changed. Look again before agreeing.")
+    _auth(address, {"action": "trade.agree", "room": pid, "a": a_hash, "b": b_hash}, ts, sig)
+    execute(f"UPDATE trade_rooms SET {side}_locked=1, updated_at=? WHERE id=?", (now(), r["id"]))
+
+
+def coin_set(pub):
+    return sorted(f"{c['txid']}:{c['vout']}" for side in ("a_offer", "b_offer") for c in (pub[side]["doginals"] + pub[side]["funding"]))
+
+
+def post_signed(pid, address, tx_hex, ts, sig):
+    r = _row(pid)
+    _side(r, address)
+    pub = public(r)
+    if not (pub["a_locked"] and pub["b_locked"]):
+        raise TradeError("Both sides must agree first.")
+    try:
+        tx = parse_tx(bytes.fromhex(tx_hex))
+    except Exception:
+        raise TradeError("That isn't a transaction.")
+    if sorted(f"{v['txid']}:{v['vout']}" for v in tx["vin"]) != coin_set(pub):
+        raise TradeError("That transaction doesn't match the agreed offers.")
+    _auth(address, {"action": "trade.sign", "room": pid, "tx": hashlib.sha256(bytes.fromhex(tx_hex)).hexdigest()}, ts, sig)
+    execute("UPDATE trade_rooms SET tx_hex=?, updated_at=? WHERE id=?", (tx_hex, now(), r["id"]))
+
+
+def close(pid, address, ts, sig):
+    r = _row(pid)
+    _side(r, address)
+    _auth(address, {"action": "trade.close", "room": pid}, ts, sig)
+    execute("UPDATE trade_rooms SET status='closed', updated_at=? WHERE id=? AND status='open'", (now(), r["id"]))
+
+
+def match_completion(raw_hex):
+    """If a transaction completes an agreed trade, return the room (to mark it done after sending)."""
+    tx = parse_tx(bytes.fromhex(raw_hex))
+    coins = sorted(f"{v['txid']}:{v['vout']}" for v in tx["vin"])
+    for r in query("SELECT * FROM trade_rooms WHERE status='open' AND a_locked=1 AND b_locked=1"):
+        if coin_set(public(r)) == coins:
+            return r
+    return None
+
+
+def mark_done(r, txid):
+    execute("UPDATE trade_rooms SET status='done', txid=?, updated_at=? WHERE id=?", (txid, now(), r["id"]))

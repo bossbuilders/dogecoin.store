@@ -349,13 +349,30 @@ def _pays_seller_and_fee(tx, row, amount):
         raise MarketError("That purchase wouldn't deliver the Doginal.")
 
 
+def _sale_sigs(r):
+    if r["kind"] == "dutch":
+        return {s["script_sig"] for s in json.loads(r["steps"] or "[]")}
+    return {r["script_sig"]} if r["script_sig"] else set()
+
+
 def check_purchase(raw_hex):
-    """If a transaction spends a listed Doginal, make sure it's a fair purchase of that listing. Returns the row or None."""
+    """If a transaction spends a listed Doginal: either it's a fair purchase of that listing (returns (row, 'sold')),
+    or the owner is moving it with their own signature, which ends the listing (returns (row, 'gone')). None otherwise."""
     tx = parse_tx(bytes.fromhex(raw_hex))
     for i, vin in enumerate(tx["vin"]):
         r = query("SELECT * FROM doginal_listings WHERE outpoint=? AND status='active'", (f"{vin['txid']}:{vin['vout']}",), one=True)
         if not r:
             continue
+        uses_listing = vin["script"].hex() in _sale_sigs(r)
+        if r["kind"] == "english":
+            uses_listing = i == 1 and _matching_bid(r, tx) is not None
+        if not uses_listing:
+            sg = p2pkh_signer(vin["script"])
+            if sg and sg[3] == r["seller_address"] and sg[1] == 1:
+                return r, "gone"                      # the owner moving their own Doginal
+            if r["kind"] == "english":
+                raise MarketError("That isn't one of this auction's bids.")
+            raise MarketError("That purchase isn't put together the right way.")
         if i != 1 or len(tx["vout"]) < 2:
             raise MarketError("That purchase isn't put together the right way.")
         if r["kind"] == "fixed":
@@ -372,7 +389,7 @@ def check_purchase(raw_hex):
             if not bid:
                 raise MarketError("That isn't one of this auction's bids.")
             _pays_seller_and_fee(tx, r, bid["amount_koinu"])
-        return r
+        return r, "sold"
     return None
 
 
@@ -468,6 +485,10 @@ def withdraw_bid(bid_id, bidder, ts, sig):
     if not b or b["bidder_address"] != bidder or abs(now() - int(ts)) > 600 or not verify_message(bidder, msg, sig):
         raise MarketError("Couldn't withdraw that bid.")
     execute("UPDATE doginal_bids SET status='withdrawn' WHERE id=?", (bid_id,))
+
+
+def mark_gone(row):
+    execute("UPDATE doginal_listings SET status='gone', updated_at=? WHERE id=?", (now(), row["id"]))
 
 
 def mark_sold(row, txid, raw_hex=None):

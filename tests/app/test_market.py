@@ -64,7 +64,8 @@ def _purchase(seller_value, fee=None, vin1=True):
     outs = [("ME", 0)]
     b = (1).to_bytes(4, "little") + b"\x02"
     b += bytes(32) + (0).to_bytes(4, "little") + b"\x00" + b"\xff\xff\xff\xff"
-    b += (bytes.fromhex(TXID)[::-1] if vin1 else bytes(32)) + (0).to_bytes(4, "little") + b"\x00" + b"\xff\xff\xff\xff"
+    ss = bytes.fromhex(L["script_sig"])
+    b += (bytes.fromhex(TXID)[::-1] if vin1 else bytes(32)) + (0).to_bytes(4, "little") + bytes([len(ss)]) + ss + b"\xff\xff\xff\xff"
     def p2pkh(a): return b"\x76\xa9\x14" + _b58decode(a)[1:21] + b"\x88\xac"
     from test_wallet import VAULT, ME
     vo = [(VAULT, 1100000), (L["seller"], seller_value)] + ([(fee[0], fee[1])] if fee else [])

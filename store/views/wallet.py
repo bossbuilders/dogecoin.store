@@ -9,7 +9,7 @@ import hmac
 
 from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for)
 
-from .. import doginals, settings, walletchain
+from .. import doginals, settings, trades, walletchain
 from .. import wallet as W
 from ..chain import ChainError
 from ..doge import is_p2pkh
@@ -236,11 +236,13 @@ def api_send():
     except W.WalletError as e:
         return jsonify(ok=False, error=str(e)), 400
     try:
-        bought = doginals.check_purchase(body["hex"])
+        hit = doginals.check_purchase(body["hex"])
     except doginals.MarketError as e:
         return jsonify(ok=False, error=str(e)), 400
+    bought = hit[0] if hit and hit[1] == "sold" else None
     if bought and not _market_open():
         return jsonify(ok=False, error="The marketplace isn't open yet."), 403
+    room = trades.match_completion(body["hex"])
     try:
         txid = walletchain.broadcast(body["hex"])
     except ChainError as e:
@@ -252,5 +254,58 @@ def api_send():
     W.record(txid, body["own"][0], info["out_koinu"])
     if bought:
         doginals.mark_sold(bought, txid, body["hex"])
+    elif hit:
+        doginals.mark_gone(hit[0])
+    if room:
+        trades.mark_done(room, txid)
     audit("wallet.send", "wallet", txid, out_koinu=info["out_koinu"])
     return jsonify(ok=True, txid=txid, out_koinu=info["out_koinu"])
+
+
+# ---------- trade rooms ----------
+def _trade(fn):
+    b = request.get_json(silent=True) or {}
+    try:
+        return fn(b)
+    except (trades.TradeError, ValueError, TypeError, KeyError) as e:
+        return jsonify(ok=False, error=str(e) or "Bad request."), 400
+
+
+@bp.post("/api/trades")
+def api_trade_new():
+    if not _market_open():
+        return jsonify(ok=False, error="Trades open with the marketplace."), 403
+    rate_limit("wallet_send")
+    return _trade(lambda b: jsonify(ok=True, id=trades.create(str(b.get("a") or ""), str(b.get("b") or ""), int(b["ts"]), b.get("sig"))))
+
+
+@bp.get("/api/trades/<pid>")
+def api_trade_get(pid):
+    try:
+        return jsonify(ok=True, room=trades.public(trades._row(pid)))
+    except trades.TradeError as e:
+        return jsonify(ok=False, error=str(e)), 404
+
+
+@bp.post("/api/trades/<pid>/offer")
+def api_trade_offer(pid):
+    rate_limit("wallet_coins")
+    return _trade(lambda b: (trades.set_offer(pid, b["address"], b.get("offer"), int(b["ts"]), b.get("sig")),
+                             jsonify(ok=True, room=trades.public(trades._row(pid))))[1])
+
+
+@bp.post("/api/trades/<pid>/agree")
+def api_trade_agree(pid):
+    return _trade(lambda b: (trades.lock(pid, b["address"], b.get("a_hash"), b.get("b_hash"), int(b["ts"]), b.get("sig")),
+                             jsonify(ok=True, room=trades.public(trades._row(pid))))[1])
+
+
+@bp.post("/api/trades/<pid>/signed")
+def api_trade_signed(pid):
+    return _trade(lambda b: (trades.post_signed(pid, b["address"], str(b.get("tx_hex") or ""), int(b["ts"]), b.get("sig")),
+                             jsonify(ok=True, room=trades.public(trades._row(pid))))[1])
+
+
+@bp.post("/api/trades/<pid>/close")
+def api_trade_close(pid):
+    return _trade(lambda b: (trades.close(pid, b["address"], int(b["ts"]), b.get("sig")), jsonify(ok=True))[1])
