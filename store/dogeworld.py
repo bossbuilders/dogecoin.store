@@ -27,6 +27,7 @@ ZONES = {
     "genesis-plaza": {"name": "Genesis Plaza", "access": "public", "spawn": [0, 0, 18], "max_players": 60},
     "business-district": {"name": "Business District", "access": "public", "spawn": [0, 0, 10], "max_players": 60},
     "marketplace": {"name": "Marketplace", "access": "public", "spawn": [0, 0, 10], "max_players": 60},
+    "doge-city": {"name": "Doge City", "access": "public", "spawn": [0, 0, 14], "max_players": 80},
 }
 
 

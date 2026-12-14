@@ -109,6 +109,7 @@ export function buildGenesisPlaza(scene, { low = false } = {}) {
     storefront(g, { x: -30, z: 28, ry: Math.PI * 0.8, title: 'Sellers', sub: 'Dogecoin businesses', href: '/sellers', label: 'Meet the sellers' }),
     storefront(g, { x: 30, z: 28, ry: -Math.PI * 0.8, title: 'Studio', sub: 'Design your own', href: '/design-your-own', label: 'Open the design studio' }),
     storefront(g, { x: ARCADE.x, z: ARCADE.z, ry: Math.atan2(-ARCADE.x, -ARCADE.z), w: 16, h: 11, title: 'Doge Arcade', sub: 'Chess · Blocks · Poker', href: '#arcade', label: 'Enter the Doge Arcade' }),
+    storefront(g, { x: -ARCADE.x, z: ARCADE.z, ry: Math.atan2(ARCADE.x, -ARCADE.z), w: 16, h: 11, title: 'Doge City', sub: 'Land · Build · Visit', href: '#city', label: 'Travel to Doge City' }),
     storefront(g, { x: 0, z: 54, ry: Math.PI, w: 18, h: 12, title: 'Doge Fight Club', sub: 'Spar free · Ranked with a Game Pass', href: '#fightclub', label: 'Enter the Doge Fight Club' }),
   ];
   const octagon = buildOctagon(g);
@@ -139,7 +140,109 @@ export function buildSimpleZone(scene, title) {
   return { group: g, spawn: new THREE.Vector3(0, 0, 10), radius: 55, spots: [], colliders: [], update() {} };
 }
 
+// ---------------- Doge City: land parcels from the land drop ----------------
+export const CITY = { pitch: 10, plot: 8 };
+const PLOT_COLORS = { open: 0x2f5a34, sale: 0x6b5a1e, owned: 0x2a3550, mine: 0x23503f, premium: 0x3a3320 };
+
+function nameTexture(text, sub) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 96; const g = c.getContext('2d');
+  g.fillStyle = 'rgba(11,11,11,.85)'; g.fillRect(0, 0, 256, 96); g.strokeStyle = '#F5C242'; g.lineWidth = 3; g.strokeRect(3, 3, 250, 90);
+  g.fillStyle = '#F5C242'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '600 30px "DM Sans", system-ui, sans-serif';
+  g.fillText(text, 128, sub ? 36 : 48, 236);
+  if (sub) { g.fillStyle = '#ECE7DC'; g.font = '400 22px "DM Sans", system-ui, sans-serif'; g.fillText(sub, 128, 70, 236); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+function building(parent, style, color) {
+  const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(color), roughness: 0.7 });
+  const roof = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.6 });
+  if (style === 'garden') {
+    for (const [x, z] of [[-2, -2], [2, -1.5], [-1.5, 2], [2, 2]]) tree(parent, x, z, 0.8);
+    box(parent, 3, 0.4, 3, m, 0, 0.2, 0);
+  } else if (style === 'tower') {
+    box(parent, 4.2, 11, 4.2, m, 0, 5.5, 0); box(parent, 4.6, 0.4, 4.6, M.gold, 0, 11.2, 0);
+    box(parent, 1.2, 2, 0.2, M.glass, 0, 1, 2.15);
+  } else if (style === 'shop') {
+    box(parent, 6.4, 4.4, 5, m, 0, 2.2, 0); box(parent, 6.8, 0.3, 5.4, M.gold, 0, 4.55, 0);
+    box(parent, 4.6, 1.8, 0.15, M.glass, 0, 1.6, 2.55); box(parent, 6.4, 0.2, 1.4, roof, 0, 3.2, 3.1);
+  } else {
+    box(parent, 5, 3.4, 4.4, m, 0, 1.7, 0);
+    const r = new THREE.Mesh(new THREE.ConeGeometry(4.1, 2.4, 4), roof); r.rotation.y = Math.PI / 4; r.position.y = 4.6; r.castShadow = true; parent.add(r);
+    box(parent, 1.1, 2, 0.15, M.glass, 0, 1, 2.25);
+  }
+}
+
+export function buildDogeCity(scene, { low = false } = {}) {
+  const g = new THREE.Group(); g.name = 'doge-city'; scene.add(g);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(360, 360), new THREE.MeshStandardMaterial({ color: 0x1c1c1c, roughness: 0.95 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; g.add(ground);
+  const portal = storefront(g, { x: 0, z: 30, ry: Math.PI, w: 14, h: 9, title: 'Genesis Plaza', sub: 'Back to the plaza', href: '#plaza', label: 'Go back to Genesis Plaza' });
+  const monG = new THREE.Group(); g.add(monG); const mon = monument(monG);
+  const lots = new THREE.Group(); g.add(lots);
+  let tiles = null, parcelSpots = [], byId = new Map();
+  const zoneObj = {
+    group: g, spawn: new THREE.Vector3(0, 0, 14), radius: 170, spots: [portal], colliders: [],
+    parcels: [], center: { x: 0, y: 0 },
+    update(t, reduced) { if (!reduced) { mon.D.rotation.y = t * 0.4; } portal.pad.material.opacity = 0.55 + Math.sin(t * 2.5) * (reduced ? 0 : 0.25); },
+    worldOf(p) { return { x: (p.x - this.center.x) * CITY.pitch, z: (p.y - this.center.y) * CITY.pitch }; },
+    parcelAt(x, z) {
+      const px = Math.round(x / CITY.pitch + this.center.x), py = Math.round(z / CITY.pitch + this.center.y);
+      return this.parcels.find((p) => p.x === px && p.y === py) || null;
+    },
+    setParcels(list, { buyUrl } = {}) {
+      this.parcels = list;
+      while (lots.children.length) { const o = lots.children.pop(); o.traverse?.((m) => { m.geometry?.dispose?.(); }); }
+      if (tiles) { g.remove(tiles); tiles.geometry.dispose(); }
+      byId = new Map(list.map((p) => [p.id, p]));
+      if (!list.length) { this.spots = [portal]; return; }
+      const xs = list.map((p) => p.x), ys = list.map((p) => p.y);
+      this.center = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+      // the plaza (premium centre) stays walkable: move the portal and monument just south of the grid
+      const south = (Math.max(...ys) - this.center.y) * CITY.pitch + 16;
+      tiles = new THREE.InstancedMesh(new THREE.BoxGeometry(CITY.plot, 0.2, CITY.plot), new THREE.MeshStandardMaterial({ roughness: 0.85 }), list.length);
+      tiles.receiveShadow = true;
+      const mtx = new THREE.Matrix4(), col = new THREE.Color();
+      parcelSpots = [];
+      list.forEach((p, i) => {
+        const w = this.worldOf(p);
+        mtx.makeTranslation(w.x, 0.1, w.z); tiles.setMatrixAt(i, mtx);
+        const kind = p.owner ? (p.owner.me ? 'mine' : 'owned') : p.sale ? 'sale' : 'open';
+        col.setHex(PLOT_COLORS[kind]); if (p.tier !== 'regular' && !p.owner) col.lerp(new THREE.Color(0xc2a633), 0.25); tiles.setColorAt(i, col);
+        if (p.build) {
+          const b = new THREE.Group(); b.position.set(w.x, 0.2, w.z); lots.add(b); building(b, p.build.style, p.build.color);
+          if (p.build.title) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTexture(p.build.title, p.owner?.name || '') })); s.scale.set(5, 1.9, 1); s.position.set(w.x, p.build.style === 'tower' ? 13 : 7.5, w.z); lots.add(s); }
+        } else if (p.owner) {
+          const post = cyl(lots, 0.08, 0.08, 1.4, M.black, w.x, 0.7, w.z + 3, 6);
+          const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTexture(p.owner.name, p.owner.me ? 'Your plot' : '') })); s.scale.set(2.4, 0.9, 1); s.position.set(w.x, 1.75, w.z + 3); lots.add(s);
+        } else if (p.sale && !low) {
+          const post = cyl(lots, 0.12, 0.12, 2.2, M.gold, w.x + 3.2, 1.1, w.z + 3.2, 8);
+          glow(lots, post.position.x, 2.4, post.position.z, 1.2);
+        }
+        const label = p.owner ? (p.owner.me ? `Build on your plot (${p.x}, ${p.y})` : `${p.owner.name}'s plot (${p.x}, ${p.y})`)
+          : p.sale ? `${p.sale.kind === 'english' ? 'Bid on' : 'Buy'} plot (${p.x}, ${p.y})` : `Plot (${p.x}, ${p.y})`;
+        const href = p.owner?.me ? `#plot:${p.id}` : p.sale && buyUrl ? `${buyUrl}#buy=${p.sale.listing}` : null;
+        if (href) parcelSpots.push({ pos: new THREE.Vector3(w.x, 0, w.z + CITY.plot / 2 + 0.6), radius: 2.2, label, href, pad: { material: {} }, parcel: p });
+      });
+      tiles.instanceMatrix.needsUpdate = true; if (tiles.instanceColor) tiles.instanceColor.needsUpdate = true;
+      g.add(tiles);
+      // the gate back to the plaza and the fountain sit just south of the grid
+      portal.pad.parent.remove(portal.pad); g.add(portal.pad);
+      const gate = g.children.find((o) => o.isGroup && o !== lots && o !== monG && o.position.z === 30);
+      if (gate) gate.position.z = south + 6;
+      portal.pos.set(0, 0, south + 6 - 5.2); portal.center.set(0, 0, south + 6); portal.pad.position.set(0, 0.04, portal.pos.z);
+      monG.position.set(0, 0, south + 22);
+      this.colliders = [{ x: 0, z: south + 22, r: 8 }, { x: 0, z: south + 6, r: 4.6 }];
+      this.spots = [portal, ...parcelSpots];
+      this.radius = Math.max(60, Math.hypot((Math.max(...xs) - this.center.x + 1) * CITY.pitch, (Math.max(...ys) - this.center.y + 2) * CITY.pitch) + 20);
+      this.spawn.set(0, 0, south - 4);
+    },
+    byId: (id) => byId.get(id),
+  };
+  return zoneObj;
+}
+
 export const ZONES = {
+  'doge-city': (scene, o) => buildDogeCity(scene, o),
   'genesis-plaza': (scene, o) => buildGenesisPlaza(scene, o),
   'business-district': (scene) => buildSimpleZone(scene, 'Business District'),
   marketplace: (scene) => buildSimpleZone(scene, 'Marketplace'),

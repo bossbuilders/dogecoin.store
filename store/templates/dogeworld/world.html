@@ -22,6 +22,7 @@
   </header>
 
   <nav class="dw-modes" aria-label="DogeWorld modes">
+    <button type="button" data-panel="travel">Travel</button>
     <button type="button" data-panel="wardrobe">Wardrobe</button>
     <button type="button" data-panel="players">Players <span id="player-count">0</span></button>
     <button type="button" id="btn-dogeai" class="dw-gold">DogeAI</button>
@@ -30,6 +31,26 @@
     <a href="{{ url_for('shop.category', slug='dogeworld') }}">Shop</a>
     <a href="{{ (dsw_origin ~ '/wallet/') if dsw_origin else url_for('account.home') }}"{% if dsw_origin %} target="_blank" rel="noopener"{% endif %}>{{ 'ÐWallet' if dsw_origin else 'Wallet' }}</a>
   </nav>
+
+  <section class="dw-panel hidden" id="panel-travel" role="dialog" aria-label="Travel">
+    <div class="dw-panel-head"><h2>Travel</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
+    <div class="dw-items">
+      <button type="button" class="dw-item" data-travel="genesis-plaza">Genesis Plaza</button>
+      <button type="button" class="dw-item" data-travel="doge-city">Doge City</button>
+    </div>
+    <h3>Your plots in Doge City</h3>
+    <div class="dw-items" id="plot-list"></div>
+    <p class="dw-note" id="plot-none">You don't own land yet. Land comes from the Doge City drop{% if dsw_origin %} (<a href="{{ url_for('drops.drops_home') }}">Drops</a>){% endif %}. Link the ÐWallet that holds it in your wardrobe.</p>
+  </section>
+
+  <section class="dw-panel hidden" id="panel-plot" role="dialog" aria-label="Build on your plot">
+    <div class="dw-panel-head"><h2 id="plot-title-h">Your plot</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
+    <label class="dw-field">Building <select id="plot-style"><option value="cottage">Cottage</option><option value="shop">Shop</option><option value="tower">Tower</option><option value="garden">Garden</option></select></label>
+    <label class="dw-field">Colour <input type="color" id="plot-color" value="#c98a3a"></label>
+    <label class="dw-field">Sign <input id="plot-name" maxlength="32" placeholder="e.g. Much Coffee"></label>
+    <button type="button" class="dw-btn" id="plot-save">Build</button>
+    <p class="dw-note">Your plot is the Doginal in your wallet. If you sell it, the new owner gets the plot and what's on it.</p>
+  </section>
 
   <section class="dw-panel hidden" id="panel-wardrobe" role="dialog" aria-label="Wardrobe">
     <div class="dw-panel-head"><h2>Wardrobe</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
