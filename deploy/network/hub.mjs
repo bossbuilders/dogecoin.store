@@ -1,4 +1,4 @@
-// Boss Node Network hub: relays the store's read-only questions to people's nodes.
+// Ðnode hub: relays the store's read-only questions to people's nodes.
 //
 // Zero dependencies (Node 18+). Runs next to the store on 127.0.0.1:5082; nginx forwards only /network/hub/*.
 //   * Nodes connect OUTWARD with long-polls (POST /network/hub/poll), so their owners never open a port.

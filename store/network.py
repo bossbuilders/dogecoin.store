@@ -1,7 +1,7 @@
-"""Boss Node Network, phase 1: people connect their own Dogecoin node (and Doginals indexer) to the ecosystem.
+"""Ðnode, phase 1: people connect their own Dogecoin node (and Doginals indexer) to the ecosystem.
 
 How it fits together
-  * A node runs the agent (deploy/node/boss_node.py). The agent only makes OUTGOING connections to the hub, so the
+  * A node runs the agent (deploy/node/dnode.py). The agent only makes OUTGOING connections to the hub, so the
     owner never opens a port on their router.
   * Pairing: the agent asks for a pairing code, the owner approves it on /network/join by signing with their
     Dogecoin address (ÐWallet or any wallet that signs messages). That address is the node's owner and reward address.
@@ -75,7 +75,7 @@ def check_token(token):
 
 # ---------- pairing ----------
 def join_message(name, code):
-    return f"Add my node to the Boss Node Network.\nNode: {name}\nCode: {code}\nRewards go to this address."
+    return f"Add my node to Ðnode.\nNode: {name}\nCode: {code}\nRewards go to this address."
 
 
 def clean_name(name):

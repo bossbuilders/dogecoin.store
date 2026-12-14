@@ -1,4 +1,4 @@
-"""Boss Node Network pages: run a node, approve a node, the agent's pairing API and the hub's internal sync."""
+"""Ðnode pages: run a node, approve a node, the agent's pairing API and the hub's internal sync."""
 import hashlib
 import hmac
 import json
@@ -53,10 +53,10 @@ def join():
 
 # ---------- installer and agent ----------
 def _agent_bytes():
-    return (ROOT / "boss_node.py").read_bytes()
+    return (ROOT / "dnode.py").read_bytes()
 
 
-@bp.get("/boss_node.py")
+@bp.get("/dnode.py")
 def agent():
     return Response(_agent_bytes(), mimetype="text/x-python", headers={"Cache-Control": "no-cache"})
 

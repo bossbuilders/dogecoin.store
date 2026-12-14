@@ -71,7 +71,7 @@ def _get_json(path):
             return r.json(), 200
         except ValueError:
             continue
-    got = _network(path)                       # then the Boss Node Network (trusted nodes, or community quorum)
+    got = _network(path)                       # then Ðnode (trusted nodes, or community quorum)
     if got:
         if got[0] == 404:
             return None, 404

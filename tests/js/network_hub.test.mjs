@@ -1,4 +1,4 @@
-// Boss Node Network hub: tokens, long-polls, relaying the store's questions, and what it refuses.
+// Ðnode hub: tokens, long-polls, relaying the store's questions, and what it refuses.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';

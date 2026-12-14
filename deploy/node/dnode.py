@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Boss Node Network agent: connects your Dogecoin node (and Doginals indexer) to the Dogecoin.Store ecosystem.
+"""Ðnode agent: connects your Dogecoin node (and Doginals indexer) to the Dogecoin.Store ecosystem.
 
-  boss_node.py pair --store https://dogecoin.store --name "My node"   # shows a code; approve it with ÐWallet
-  boss_node.py run                                                     # keep connected (the installer makes this a service)
-  boss_node.py status
+  dnode.py pair --store https://dogecoin.store --name "My node"   # shows a code; approve it with ÐWallet
+  dnode.py run                                                     # keep connected (the installer makes this a service)
+  dnode.py status
 
 What it does and doesn't do
   * It only makes OUTGOING HTTPS connections to the store's hub (no open ports, no inbound connections).
@@ -29,7 +29,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 VERSION = "1.0.0"
-HOME = os.path.expanduser(os.environ.get("BOSS_NODE_HOME", "~/.boss-node"))
+HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
 PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|blockcount)$")
 MAX_BODY = 4 * 1024 * 1024
@@ -199,8 +199,8 @@ def answer(cfg, job):
 def cmd_run(a):
     cfg = load()
     if not cfg.get("token"):
-        sys.exit("Not paired yet. Run: boss_node.py pair --store https://dogecoin.store")
-    log(f"Boss node {cfg['node']} v{VERSION} connecting to {cfg['hub']}")
+        sys.exit("Not paired yet. Run: dnode.py pair --store https://dogecoin.store")
+    log(f"Ðnode {cfg['node']} v{VERSION} connecting to {cfg['hub']}")
     pool = ThreadPoolExecutor(max_workers=4)
     wait = 2
     while True:
@@ -242,7 +242,7 @@ def cmd_set(a):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Boss Node Network agent")
+    ap = argparse.ArgumentParser(description="Ðnode agent")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pair"); p.add_argument("--store", default="https://dogecoin.store"); p.add_argument("--name")
     sub.add_parser("run"); sub.add_parser("status")

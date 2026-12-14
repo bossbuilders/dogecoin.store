@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Boss Node Network · {{ S.store_name }}{% endblock %}
+{% block title %}Ðnode · {{ S.store_name }}{% endblock %}
 {% block main %}
 <section class="wrap section">
-  <h1 class="display">Boss Node Network</h1>
+  <h1 class="display">Ðnode</h1>
   <p class="lede">Run a Dogecoin node at home and connect it to the ecosystem. It backs up Dogecoin.Store and ÐWallet, and earns points paid in DOGE.</p>
   <div class="net-stats">
     <div><b>{{ stats.online }}</b><span class="muted small">nodes online</span></div>
@@ -23,7 +23,7 @@
       <li>Your Dogecoin node with its wallet turned off, the Doginals indexer (unless you choose node only), and a small agent.</li>
       <li>The agent only answers read-only questions about the blockchain and Doginals. It can't reach your files or move any coins.</li>
       <li>Points: one per second online, two with a working indexer. Nodes that give wrong answers stop earning.</li>
-      <li>The open-source scripts: <a href="{{ url_for('network.install') }}">install.sh</a> and <a href="{{ url_for('network.agent') }}">boss_node.py</a>.</li>
+      <li>The open-source scripts: <a href="{{ url_for('network.install') }}">install.sh</a> and <a href="{{ url_for('network.agent') }}">dnode.py</a>.</li>
     </ul>
   </details>
 

@@ -809,7 +809,7 @@ def doginal_collections():
     return render_template("admin/collections.html", collections=C.all_collections(), cur=cur)
 
 
-# ---------- Boss Node Network ----------
+# ---------- Ðnode ----------
 @bp.route("/network", methods=["GET", "POST"])
 @role_required("admin")
 def network_nodes():

@@ -55,7 +55,7 @@ class Config:
     DOGEWORLD_TICKET_SECRET = os.environ.get("DOGEWORLD_TICKET_SECRET")
     DOGEWORLD_REALTIME_URL = os.environ.get("DOGEWORLD_REALTIME_URL", "/dogeworld/ws")
 
-    # Boss Node Network: the hub (deploy/network/hub.mjs) relays requests to people's nodes, which connect outward,
+    # Ðnode: the hub (deploy/network/hub.mjs) relays requests to people's nodes, which connect outward,
     # so nobody opens a port. The secret is shared by the store and the hub only; it signs node tokens.
     NETWORK_HUB_SECRET = os.environ.get("NETWORK_HUB_SECRET")
     NETWORK_HUB_URL = os.environ.get("NETWORK_HUB_URL", "http://127.0.0.1:5082")

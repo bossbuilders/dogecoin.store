@@ -1,8 +1,8 @@
-{% extends "admin/base.html" %}{% block atitle %}Boss Node Network{% endblock %}
+{% extends "admin/base.html" %}{% block atitle %}Ðnode{% endblock %}
 {% block admin %}
-<h1>Boss Node Network</h1>
+<h1>Ðnode</h1>
 {% if not hub_ready %}<p class="err">The hub isn't set up on this server yet (NETWORK_HUB_SECRET). It's added on the next server update.</p>
-{% elif not enabled %}<p class="note">Closed. Open it in Payments and settings (Boss Node Network open) to show <a href="{{ url_for('network.home') }}">/network/</a>.</p>{% endif %}
+{% elif not enabled %}<p class="note">Closed. Open it in Payments and settings (Ðnode open) to show <a href="{{ url_for('network.home') }}">/network/</a>.</p>{% endif %}
 <p class="muted">{{ stats.online }} of {{ stats.nodes }} nodes online, {{ stats.indexers }} indexers. <b>Trusted</b> nodes (your own) are believed on their own; other nodes only count when enough of them agree, and are spot-checked against a trusted node.</p>
 <table class="table">
   <thead><tr><th>Node</th><th>Owner</th><th>Status</th><th>Block</th><th>Checks</th><th>Hours</th><th></th></tr></thead>
