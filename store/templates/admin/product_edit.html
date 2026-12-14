@@ -41,6 +41,9 @@
   {% if not merchant %}<div class="field"><label for="fc">Game Pass: ranked game entries included</label>
     <input id="fc" name="game_entries" inputmode="numeric" value="{{ p.game_entries if p and p.game_entries else '' }}" placeholder="e.g. 10">
     <div class="help">Makes this product a Game Pass: once the payment confirms, the buyer's DogeWorld account gets this many ranked entries, usable in any DogeWorld game (one per ranked match). Any number from 1 to 1000; make several passes for different sizes. Unused entries are taken back on refund.</div></div>{% endif %}
+  {% if not merchant %}<div class="field"><label for="ac">DogeAI Artist credits included</label>
+    <input id="ac" name="artist_credits" inputmode="numeric" value="{{ p.artist_credits if p and p.artist_credits else '' }}" placeholder="e.g. 10">
+    <div class="help">Makes this product a pack of Artist credits for AI design in the Studio. Delivered when the payment confirms; unused credits are taken back on refund. Set the cost of each design in Payments and settings.</div></div>{% endif %}
   <div class="field"><label for="w">Weight (grams, for carriers)</label><input id="w" name="weight_grams" value="{{ p.weight_grams if p and p.weight_grams else '' }}" inputmode="numeric"></div>
   <div class="btn-row"><button class="btn">Save product</button>
   {% if merchant and p and p.status != 'active' and not p.review_requested_at %}<button class="btn ghost" name="submit_review" value="1">Save and send for review</button>{% endif %}</div>
