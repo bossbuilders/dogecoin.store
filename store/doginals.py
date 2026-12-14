@@ -454,11 +454,11 @@ def place_bid(pid, raw_hex):
         raise MarketError("Couldn't check the bid's coins right now. Try again.")
     if not set(coins) <= have:
         raise MarketError("Some of the bid's coins are already spent.")
-    execute("INSERT INTO doginal_bids(listing_id, bidder_address, amount_koinu, tx_hex, created_at) VALUES (?,?,?,?,?)",
-            (row["id"], bidder, amount, _strip_seller(tx), now()))
+    bid_id = execute("INSERT INTO doginal_bids(listing_id, bidder_address, amount_koinu, tx_hex, created_at) VALUES (?,?,?,?,?)",
+                     (row["id"], bidder, amount, _strip_seller(tx), now())).lastrowid
     if row["ends_at"] - now() < SNIPE_WINDOW:
         execute("UPDATE doginal_listings SET ends_at=?, expires_at=? WHERE id=?", (now() + SNIPE_WINDOW, now() + SNIPE_WINDOW + 7 * 86400, row["id"]))
-    return amount
+    return amount, bid_id
 
 
 def bids_for_seller(pid, seller, ts, sig):

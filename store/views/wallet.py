@@ -189,11 +189,11 @@ def api_bid(pid):
         return jsonify(ok=False, error="The marketplace isn't open yet."), 403
     rate_limit("wallet_send")
     try:
-        amount = doginals.place_bid(pid, str((request.get_json(silent=True) or {}).get("hex") or ""))
+        amount, bid = doginals.place_bid(pid, str((request.get_json(silent=True) or {}).get("hex") or ""))
     except doginals.MarketError as e:
         return jsonify(ok=False, error=str(e)), 400
     audit("market.bid", "doginal_listing", pid, amount_koinu=amount)
-    return jsonify(ok=True, listing=doginals.get(pid))
+    return jsonify(ok=True, listing=doginals.get(pid), bid=bid)
 
 
 @bp.post("/api/listings/<pid>/bids")
@@ -231,18 +231,26 @@ def api_send():
         return jsonify(ok=False, error="The wallet isn't open yet."), 403
     rate_limit("wallet_send")
     body = request.get_json(silent=True) or {}
+    raw, own = str(body.get("hex") or ""), [a for a in (body.get("own") or []) if isinstance(a, str)]
     try:
-        info = W.check(str(body.get("hex") or ""), body.get("own"))
-    except W.WalletError as e:
-        return jsonify(ok=False, error=str(e)), 400
-    try:
-        hit = doginals.check_purchase(body["hex"])
+        hit = doginals.check_purchase(raw)
+        room = trades.match_completion(raw)
     except doginals.MarketError as e:
         return jsonify(ok=False, error=str(e)), 400
+    except Exception:
+        return jsonify(ok=False, error="That isn't a transaction."), 400
     bought = hit[0] if hit and hit[1] == "sold" else None
     if bought and not _market_open():
         return jsonify(ok=False, error="The marketplace isn't open yet."), 403
-    room = trades.match_completion(body["hex"])
+    counted = None
+    if bought and bought["kind"] == "english" and bought["seller_address"] in own:
+        counted = bought["value_koinu"]                       # the seller completing a bid gives only the Doginal
+    elif room:
+        counted = trades.given_by(room, own)
+    try:
+        info = W.check(raw, own, counted)
+    except W.WalletError as e:
+        return jsonify(ok=False, error=str(e)), 400
     try:
         txid = walletchain.broadcast(body["hex"])
     except ChainError as e:

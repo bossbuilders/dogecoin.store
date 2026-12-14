@@ -154,3 +154,13 @@ def match_completion(raw_hex):
 
 def mark_done(r, txid):
     execute("UPDATE trade_rooms SET status='done', txid=?, updated_at=? WHERE id=?", (txid, now(), r["id"]))
+
+
+def given_by(r, own):
+    """What the wallet with these addresses gives away in this trade (for the wallet's send limits)."""
+    pub = public(r)
+    for side in ("a", "b"):
+        o = pub[side + "_offer"] or {}
+        if pub[side] in own or o.get("change") in own or o.get("vault") in own:
+            return sum(c["koinu"] for c in o.get("doginals") or []) + int(o.get("doge_koinu") or 0)
+    return None
