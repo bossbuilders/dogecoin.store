@@ -34,7 +34,7 @@ def test_admin_approves_link_and_wear(app, client):
     assert _api(client, "/dogeworld/api/collectibles/equip", {"id": OTHER}).status_code == 400
     r = _api(client, "/dogeworld/api/collectibles/equip", {"id": IID})
     assert r.status_code == 200, r.json
-    spec = r.json["player"]["look"]["collectible"]["spec"]
+    spec = r.json["look"]["collectible"]["spec"]
     assert spec["fur"] == "#c98a3a" and spec["badge"] is True and "evil" not in spec and spec["image"].endswith(IID)
     assert client.get("/dogeworld/api/me").json["player"]["look"]["collectible"]["key"] == IID
 
