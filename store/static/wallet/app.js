@@ -330,7 +330,7 @@ $('#by-go').addEventListener('click', (e) => busy(e.target, async () => {
     if (!confirm(`Bid ${doge(amount)}? If you win, ${doge(b.total)} plus ${doge(b.fee)} network fee leaves your wallet.`)) return;
     const r = await V.placeBid(buying.id, b.hex);
     V.note((n) => { n.bids[buying.id] = r.bid; });
-    msg(`Bid placed: ${doge(amount)}.`); return openBuy(buying.id);
+    await openBuy(buying.id); msg(`Bid placed: ${doge(amount)}. The seller can accept it until the auction ends.`); return;
   }
   if (buying.kind === 'dutch') buying = (await V.listing(buying.id)).listing;   // the price may have dropped since
   const p = await W.buildPurchase({ key: keys.spend, utxos: c.coins, listing: buying, prep, deliverTo: keys.vault?.address || keys.spend.address });
