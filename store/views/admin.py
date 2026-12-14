@@ -780,3 +780,30 @@ def games():
     passes = query("SELECT id, title, status, game_entries, price_currency, price_minor FROM products WHERE game_entries IS NOT NULL ORDER BY game_entries")
     played = {r["game"]: r for r in query("SELECT game, COUNT(*) n, SUM(ranked) r FROM matches WHERE started_at>? GROUP BY game", (now() - 30 * 86400,))}
     return render_template("admin/games.html", games=g.all_games(), passes=passes, played=played)
+
+
+# ---------- Doginal collections (approved for DogeWorld and verified in the marketplace) ----------
+@bp.route("/collections", methods=["GET", "POST"])
+@role_required("admin")
+def collections():
+    from .. import collections as C
+    if request.method == "POST":
+        f = request.form
+        try:
+            cid, n = C.save_collection(f.get("slug"), f.get("name"), f.get("description"), f.get("recipe") or "{}",
+                                       f.get("ids"), active=bool(f.get("active")))
+        except C.CollectionError as e:
+            flash(str(e), "err")
+        else:
+            audit("collections.save", "nft_collection", cid, items=n)
+            flash(f"Saved: {n} Doginals approved. Holders can wear them in DogeWorld.", "ok")
+        return redirect(url_for("admin.collections"))
+    edit = request.args.get("edit")
+    cur = None
+    if edit:
+        r = query("SELECT * FROM nft_collections WHERE slug=?", (edit,), one=True)
+        if r:
+            cur = dict(r)
+            cur["ids"] = "\n".join(f"{i['inscription_id']} {i['name']}".strip() for i in
+                                   query("SELECT * FROM nft_collection_items WHERE collection_id=? ORDER BY rowid", (r["id"],)))
+    return render_template("admin/collections.html", collections=C.all_collections(), cur=cur)
