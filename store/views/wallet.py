@@ -183,6 +183,38 @@ def api_list():
     return jsonify(ok=True, id=pid, listing=doginals.get(pid))
 
 
+@bp.post("/api/listings/<pid>/bid")
+def api_bid(pid):
+    if not _market_open():
+        return jsonify(ok=False, error="The marketplace isn't open yet."), 403
+    rate_limit("wallet_send")
+    try:
+        amount = doginals.place_bid(pid, str((request.get_json(silent=True) or {}).get("hex") or ""))
+    except doginals.MarketError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    audit("market.bid", "doginal_listing", pid, amount_koinu=amount)
+    return jsonify(ok=True, listing=doginals.get(pid))
+
+
+@bp.post("/api/listings/<pid>/bids")
+def api_bids(pid):
+    b = request.get_json(silent=True) or {}
+    try:
+        return jsonify(ok=True, bids=doginals.bids_for_seller(pid, str(b.get("seller") or ""), int(b.get("ts") or 0), str(b.get("sig") or "")))
+    except (doginals.MarketError, ValueError) as e:
+        return jsonify(ok=False, error=str(e)), 400
+
+
+@bp.post("/api/bids/<int:bid_id>/withdraw")
+def api_withdraw(bid_id):
+    b = request.get_json(silent=True) or {}
+    try:
+        doginals.withdraw_bid(bid_id, str(b.get("bidder") or ""), int(b.get("ts") or 0), str(b.get("sig") or ""))
+    except (doginals.MarketError, ValueError) as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True)
+
+
 @bp.post("/api/listings/<pid>/hide")
 def api_hide(pid):
     b = request.get_json(silent=True) or {}
@@ -219,6 +251,6 @@ def api_send():
         return jsonify(ok=False, error=nice, detail=msg[:300]), 502
     W.record(txid, body["own"][0], info["out_koinu"])
     if bought:
-        doginals.mark_sold(bought, txid)
+        doginals.mark_sold(bought, txid, body["hex"])
     audit("wallet.send", "wallet", txid, out_koinu=info["out_koinu"])
     return jsonify(ok=True, txid=txid, out_koinu=info["out_koinu"])

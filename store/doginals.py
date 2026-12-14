@@ -125,7 +125,53 @@ def listing_message(inscription_id, outpoint, price_koinu, seller, ts):
 
 
 # ---------- listings ----------
+def _coin(outpoint):
+    try:
+        txid, vout = outpoint.split(":")
+        vout = int(vout)
+        bytes.fromhex(txid)
+        assert len(txid) == 64
+        return txid, vout
+    except (ValueError, AssertionError):
+        raise MarketError("Bad coin reference.")
+
+
+def _check_owner(iid, outpoint, seller):
+    txid, vout = _coin(outpoint)
+    st = walletchain.output_state(txid, vout)
+    if st is None:
+        raise MarketError("The Doginals indexer isn't answering, so listings are paused. Try again later.")
+    if st["spent"] or iid not in st["inscriptions"]:
+        raise MarketError("That Doginal isn't on that coin any more.")
+    if st["address"] and st["address"] != seller:
+        raise MarketError("That Doginal belongs to another address.")
+    return txid, vout
+
+
+def _check_sale_sig(script_sig, txid, vout, seller, price):
+    try:
+        der, pub = _split_script_sig(str(script_sig or ""))
+    except (ValueError, IndexError):
+        raise MarketError("Bad listing signature.")
+    if hash160(pub) != _b58decode(seller)[1:21]:
+        raise MarketError("The sale signature is from another key.")
+    if not ecdsa_verify(pub, sighash_single_acp(txid, vout, _p2pkh(seller), price, seller), der):
+        raise MarketError("The sale signature doesn't check out.")
+
+
+def listing_message(inscription_id, outpoint, price_koinu, seller, ts, kind="fixed", extra=None):
+    body = {"action": ACTION, "inscription": inscription_id, "outpoint": outpoint, "price_koinu": int(price_koinu),
+            "seller": seller, "ts": int(ts)}
+    if kind != "fixed":
+        body["kind"] = kind
+        body.update(extra or {})
+    return "DOGE-ACTION:v1\n" + json.dumps(body, separators=(",", ":"), sort_keys=True)
+
+
 def create_listing(body):
+    kind = str(body.get("kind") or "fixed")
+    if kind not in ("fixed", "dutch", "english"):
+        raise MarketError("Unknown sale type.")
     iid = str(body.get("inscription") or "")
     outpoint = str(body.get("outpoint") or "")
     seller = str(body.get("seller") or "")
@@ -140,22 +186,35 @@ def create_listing(body):
         raise MarketError("Prices go from 0.01 DOGE to 10,000,000 DOGE.")
     if abs(now() - ts) > 600:
         raise MarketError("That listing is too old. Try again.")
-    try:
-        txid, vout = outpoint.split(":")
-        vout = int(vout)
-        bytes.fromhex(txid)
-        assert len(txid) == 64
-    except (ValueError, AssertionError):
-        raise MarketError("Bad coin reference.")
-    if not verify_message(seller, listing_message(iid, outpoint, price, seller, ts), str(body.get("message_sig") or "")):
+    extra, steps, reserve, ends = {}, None, None, None
+    if kind == "dutch":
+        raw = body.get("steps")
+        if not isinstance(raw, list) or not 2 <= len(raw) <= 48:
+            raise MarketError("A falling-price sale has 2 to 48 price steps.")
+        steps = []
+        for st in raw:
+            try:
+                steps.append({"price_koinu": int(st["price_koinu"]), "starts_at": int(st["starts_at"]), "script_sig": str(st["script_sig"])})
+            except (KeyError, TypeError, ValueError):
+                raise MarketError("Bad price step.")
+        if steps[0]["price_koinu"] != price or any(b["price_koinu"] >= a["price_koinu"] or b["starts_at"] <= a["starts_at"] for a, b in zip(steps, steps[1:])):
+            raise MarketError("Steps must start at the price and go down over time.")
+        if steps[-1]["price_koinu"] < 1_000_000 or steps[-1]["starts_at"] - steps[0]["starts_at"] > 14 * 86400:
+            raise MarketError("A falling-price sale lasts up to 14 days and ends at 0.01 DOGE or more.")
+        ends = steps[-1]["starts_at"] + 86400
+        extra = {"steps": [[st["price_koinu"], st["starts_at"]] for st in steps]}
+    elif kind == "english":
+        try:
+            ends = int(body.get("ends_at"))
+        except (TypeError, ValueError):
+            raise MarketError("Missing end time.")
+        if not now() + 600 <= ends <= now() + 14 * 86400:
+            raise MarketError("Auctions run from 10 minutes to 14 days.")
+        reserve = price
+        extra = {"ends_at": ends}
+    if not verify_message(seller, listing_message(iid, outpoint, price, seller, ts, kind, extra), str(body.get("message_sig") or "")):
         raise MarketError("The listing isn't signed by that address.")
-    st = walletchain.output_state(txid, vout)
-    if st is None:
-        raise MarketError("The Doginals indexer isn't answering, so listings are paused. Try again later.")
-    if st["spent"] or iid not in st["inscriptions"]:
-        raise MarketError("That Doginal isn't on that coin any more.")
-    if st["address"] and st["address"] != seller:
-        raise MarketError("That Doginal belongs to another address.")
+    txid, vout = _check_owner(iid, outpoint, seller)
     meta = walletchain.inscription(iid) or {}
     try:
         value = int(body.get("value_koinu") or meta.get("value") or 0)
@@ -163,29 +222,57 @@ def create_listing(body):
         value = 0
     if value <= 0:
         raise MarketError("Couldn't read the Doginal's coin value.")
-    try:
-        der, pub = _split_script_sig(str(body.get("script_sig") or ""))
-    except (ValueError, IndexError):
-        raise MarketError("Bad listing signature.")
-    if hash160(pub) != _b58decode(seller)[1:21]:
-        raise MarketError("The sale signature is from another key.")
-    h = sighash_single_acp(txid, vout, _p2pkh(seller), price, seller)
-    if not ecdsa_verify(pub, h, der):
-        raise MarketError("The sale signature doesn't check out.")
+    if kind == "fixed":
+        _check_sale_sig(body.get("script_sig"), txid, vout, seller, price)
+        sig = body["script_sig"]
+    elif kind == "dutch":
+        for st in steps:
+            _check_sale_sig(st["script_sig"], txid, vout, seller, st["price_koinu"])
+        sig = ""                                    # step signatures are revealed one at a time, when each step starts
+    else:
+        sig = ""                                    # bidding: the seller signs the winning bid at the end
     execute("UPDATE doginal_listings SET status='replaced' WHERE outpoint=? AND status='active'", (outpoint,))
     pid = secrets.token_urlsafe(9)
     execute("INSERT INTO doginal_listings(public_id, inscription_id, outpoint, seller_address, price_koinu, value_koinu, "
-            "content_type, script_sig, status, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?, 'active', ?, ?)",
-            (pid, iid, outpoint, seller, price, value, str(meta.get("content_type") or "")[:80], body["script_sig"],
-             now(), now() + LISTING_DAYS * 86400))
+            "content_type, script_sig, status, created_at, expires_at, kind, steps, reserve_koinu, ends_at) "
+            "VALUES (?,?,?,?,?,?,?,?, 'active', ?, ?, ?, ?, ?, ?)",
+            (pid, iid, outpoint, seller, price, value, str(meta.get("content_type") or "")[:80], sig, now(),
+             (ends or now() + LISTING_DAYS * 86400) + (7 * 86400 if kind == "english" else 0), kind,
+             json.dumps(steps) if steps else None, reserve, ends))
     return pid
 
 
+def current_step(row, at=None):
+    """Dutch auction: the step whose time has come (the lowest price so far)."""
+    at = at or now()
+    steps = json.loads(row["steps"] or "[]")
+    live = [s for s in steps if s["starts_at"] <= at]
+    nxt = [s for s in steps if s["starts_at"] > at]
+    return (live[-1] if live else None), (nxt[0] if nxt else None)
+
+
 def public(row):
-    return {"id": row["public_id"], "inscription": row["inscription_id"], "outpoint": row["outpoint"], "seller": row["seller_address"],
-            "price_koinu": row["price_koinu"], "value_koinu": row["value_koinu"], "content_type": row["content_type"],
-            "script_sig": row["script_sig"], "status": row["status"], "fee_koinu": fee_for(row["price_koinu"]),
-            "fee_address": fee_address(), "created_at": row["created_at"], "expires_at": row["expires_at"], "txid": row["sold_txid"]}
+    out = {"id": row["public_id"], "kind": row["kind"], "inscription": row["inscription_id"], "outpoint": row["outpoint"],
+           "seller": row["seller_address"], "price_koinu": row["price_koinu"], "value_koinu": row["value_koinu"],
+           "content_type": row["content_type"], "script_sig": row["script_sig"], "status": row["status"],
+           "fee_koinu": fee_for(row["price_koinu"]), "fee_address": fee_address(), "created_at": row["created_at"],
+           "expires_at": row["expires_at"], "ends_at": row["ends_at"], "txid": row["sold_txid"]}
+    if row["kind"] == "dutch":
+        cur, nxt = current_step(row)
+        out["price_koinu"] = cur["price_koinu"] if cur else row["price_koinu"]
+        out["script_sig"] = cur["script_sig"] if cur else ""          # later (lower) prices stay sealed until their time
+        out["fee_koinu"] = fee_for(out["price_koinu"])
+        out["next"] = {"price_koinu": nxt["price_koinu"], "at": nxt["starts_at"]} if nxt else None
+        out["floor_koinu"] = json.loads(row["steps"])[-1]["price_koinu"]
+    if row["kind"] == "english":
+        top = query("SELECT amount_koinu, bidder_address, created_at FROM doginal_bids WHERE listing_id=? AND status='active' "
+                    "ORDER BY amount_koinu DESC LIMIT 1", (row["id"],), one=True)
+        out["reserve_koinu"] = row["reserve_koinu"]
+        out["top_bid_koinu"] = top["amount_koinu"] if top else None
+        out["min_bid_koinu"] = next_min_bid(row, top["amount_koinu"] if top else None)
+        out["bids"] = query("SELECT COUNT(*) n FROM doginal_bids WHERE listing_id=? AND status='active'", (row["id"],), one=True)["n"]
+        out["ended"] = now() >= row["ends_at"]
+    return out
 
 
 def get(pid):
@@ -219,8 +306,51 @@ def hide(pid, seller, ts, sig):
     execute("UPDATE doginal_listings SET status='hidden', updated_at=? WHERE id=?", (now(), r["id"]))
 
 
+# ---------- transactions (read-only checks) ----------
+def serialize(tx):
+    out = tx["version"].to_bytes(4, "little") + _vi(len(tx["vin"]))
+    for i in tx["vin"]:
+        out += bytes.fromhex(i["txid"])[::-1] + i["vout"].to_bytes(4, "little") + _vi(len(i["script"])) + i["script"] + i["sequence"].to_bytes(4, "little")
+    out += _vi(len(tx["vout"]))
+    for o in tx["vout"]:
+        out += (o["value"] % 2**64).to_bytes(8, "little") + _vi(len(o["script"])) + o["script"]
+    return out + tx["locktime"].to_bytes(4, "little")
+
+
+def sighash_all(tx, i, prev_script):
+    vin = [{**x, "script": prev_script if k == i else b""} for k, x in enumerate(tx["vin"])]
+    raw = serialize({**tx, "vin": vin}) + (1).to_bytes(4, "little")
+    return hashlib.sha256(hashlib.sha256(raw).digest()).digest()
+
+
+def p2pkh_signer(script_sig):
+    """(der, hashtype, pubkey, address) of a standard P2PKH input signature, or None."""
+    try:
+        n = script_sig[0]
+        sig = script_sig[1:1 + n]
+        m = script_sig[1 + n]
+        pub = script_sig[2 + n:2 + n + m]
+        if len(script_sig) != 2 + n + m or not sig:
+            return None
+        from .dogecrypto import b58check
+        return sig[:-1], sig[-1], pub, b58check(b"\x1e" + hash160(pub))
+    except IndexError:
+        return None
+
+
+def _pays_seller_and_fee(tx, row, amount):
+    o = tx["vout"][1]
+    if address_of_script(o["script"]) != row["seller_address"] or o["value"] < amount:
+        raise MarketError("That purchase doesn't pay the seller their price.")
+    fee, addr = fee_for(amount), fee_address()
+    if fee and not any(address_of_script(x["script"]) == addr and x["value"] >= fee for x in tx["vout"][2:]):
+        raise MarketError("That purchase is missing the marketplace fee.")
+    if tx["vout"][0]["value"] < row["value_koinu"]:
+        raise MarketError("That purchase wouldn't deliver the Doginal.")
+
+
 def check_purchase(raw_hex):
-    """If a transaction buys a listing, make sure it pays the seller and the marketplace fee. Returns the listing row or None."""
+    """If a transaction spends a listed Doginal, make sure it's a fair purchase of that listing. Returns the row or None."""
     tx = parse_tx(bytes.fromhex(raw_hex))
     for i, vin in enumerate(tx["vin"]):
         r = query("SELECT * FROM doginal_listings WHERE outpoint=? AND status='active'", (f"{vin['txid']}:{vin['vout']}",), one=True)
@@ -228,17 +358,121 @@ def check_purchase(raw_hex):
             continue
         if i != 1 or len(tx["vout"]) < 2:
             raise MarketError("That purchase isn't put together the right way.")
-        o = tx["vout"][1]
-        if address_of_script(o["script"]) != r["seller_address"] or o["value"] != r["price_koinu"]:
-            raise MarketError("That purchase doesn't pay the seller their price.")
-        fee, addr = fee_for(r["price_koinu"]), fee_address()
-        if fee and not any(address_of_script(x["script"]) == addr and x["value"] >= fee for x in tx["vout"][2:]):
-            raise MarketError("That purchase is missing the marketplace fee.")
-        if tx["vout"][0]["value"] < r["value_koinu"]:
-            raise MarketError("That purchase wouldn't deliver the Doginal.")
+        if r["kind"] == "fixed":
+            if tx["vout"][1]["value"] != r["price_koinu"]:
+                raise MarketError("That purchase doesn't pay the seller their price.")
+            _pays_seller_and_fee(tx, r, r["price_koinu"])
+        elif r["kind"] == "dutch":
+            cur, _ = current_step(r)
+            if not cur or tx["vout"][1]["value"] != cur["price_koinu"]:
+                raise MarketError("The price has changed. Refresh and try again.")
+            _pays_seller_and_fee(tx, r, cur["price_koinu"])
+        else:                                        # bidding: only the seller sending an accepted bid
+            bid = _matching_bid(r, tx)
+            if not bid:
+                raise MarketError("That isn't one of this auction's bids.")
+            _pays_seller_and_fee(tx, r, bid["amount_koinu"])
         return r
     return None
 
 
-def mark_sold(row, txid):
+# ---------- bidding auctions ----------
+MIN_RAISE_BPS = 500                                 # each bid at least 5% above the last
+SNIPE_WINDOW = 300                                  # a bid in the last 5 minutes extends the auction by 5 minutes
+
+
+def next_min_bid(row, top):
+    if not top:
+        return row["reserve_koinu"] or row["price_koinu"]
+    return top + max(1_000_000, top * MIN_RAISE_BPS // 10000)
+
+
+def _strip_seller(tx):
+    return serialize({**tx, "vin": [{**x, "script": b""} if k == 1 else x for k, x in enumerate(tx["vin"])]}).hex()
+
+
+def _matching_bid(row, tx):
+    key = _strip_seller(tx)
+    for b in query("SELECT * FROM doginal_bids WHERE listing_id=? AND status='active' ORDER BY amount_koinu DESC", (row["id"],)):
+        if b["tx_hex"] == key:
+            return b
+    return None
+
+
+def place_bid(pid, raw_hex):
+    row = query("SELECT * FROM doginal_listings WHERE public_id=? AND kind='english' AND status='active'", (pid,), one=True)
+    if not row:
+        raise MarketError("That auction isn't taking bids.")
+    if now() >= row["ends_at"]:
+        raise MarketError("This auction has ended.")
+    try:
+        tx = parse_tx(bytes.fromhex(raw_hex))
+    except Exception:
+        raise MarketError("That isn't a bid.")
+    if len(tx["vin"]) < 3 or len(tx["vout"]) < 3 or f"{tx['vin'][1]['txid']}:{tx['vin'][1]['vout']}" != row["outpoint"] or tx["vin"][1]["script"]:
+        raise MarketError("That bid isn't put together the right way.")
+    amount = tx["vout"][1]["value"]
+    top = query("SELECT MAX(amount_koinu) m FROM doginal_bids WHERE listing_id=? AND status='active'", (row["id"],), one=True)["m"]
+    if amount < next_min_bid(row, top):
+        raise MarketError(f"Bids must be at least {next_min_bid(row, top) / 100_000_000:,.8f}".rstrip("0").rstrip(".") + " DOGE now.")
+    _pays_seller_and_fee(tx, row, amount)
+    bidder = None
+    coins = {}
+    for k, vin in enumerate(tx["vin"]):
+        if k == 1:
+            continue
+        sg = p2pkh_signer(vin["script"])
+        if not sg or sg[1] != 1:
+            raise MarketError("Every coin in a bid must be signed by the bidder.")
+        der, _, pub, addr = sg
+        if bidder and addr != bidder:
+            raise MarketError("A bid's coins must all come from one address.")
+        bidder = addr
+        try:
+            ok = ecdsa_verify(pub, sighash_all(tx, k, _p2pkh(addr)), der)
+        except MarketError:
+            ok = False
+        if not ok:
+            raise MarketError("A bid signature doesn't check out.")
+        coins[f"{vin['txid']}:{vin['vout']}"] = True
+    if bidder == row["seller_address"]:
+        raise MarketError("You can't bid on your own auction.")
+    try:
+        have = {f"{u['txid']}:{u['vout']}" for u in walletchain.utxos(bidder)}
+    except Exception:
+        raise MarketError("Couldn't check the bid's coins right now. Try again.")
+    if not set(coins) <= have:
+        raise MarketError("Some of the bid's coins are already spent.")
+    execute("INSERT INTO doginal_bids(listing_id, bidder_address, amount_koinu, tx_hex, created_at) VALUES (?,?,?,?,?)",
+            (row["id"], bidder, amount, _strip_seller(tx), now()))
+    if row["ends_at"] - now() < SNIPE_WINDOW:
+        execute("UPDATE doginal_listings SET ends_at=?, expires_at=? WHERE id=?", (now() + SNIPE_WINDOW, now() + SNIPE_WINDOW + 7 * 86400, row["id"]))
+    return amount
+
+
+def bids_for_seller(pid, seller, ts, sig):
+    """The seller's view: every live bid, best first, with the transaction to sign."""
+    row = query("SELECT * FROM doginal_listings WHERE public_id=? AND kind='english'", (pid,), one=True)
+    if not row or row["seller_address"] != seller:
+        raise MarketError("Not your auction.")
+    msg = "DOGE-ACTION:v1\n" + json.dumps({"action": "market.auction.bids", "listing": pid, "ts": int(ts)}, separators=(",", ":"), sort_keys=True)
+    if abs(now() - int(ts)) > 600 or not verify_message(seller, msg, sig):
+        raise MarketError("Couldn't confirm it's you.")
+    return [{"id": b["id"], "amount_koinu": b["amount_koinu"], "bidder": b["bidder_address"], "tx_hex": b["tx_hex"], "at": b["created_at"]}
+            for b in query("SELECT * FROM doginal_bids WHERE listing_id=? AND status='active' ORDER BY amount_koinu DESC, created_at", (row["id"],))]
+
+
+def withdraw_bid(bid_id, bidder, ts, sig):
+    b = query("SELECT * FROM doginal_bids WHERE id=? AND status='active'", (bid_id,), one=True)
+    msg = "DOGE-ACTION:v1\n" + json.dumps({"action": "market.bid.withdraw", "bid": int(bid_id), "ts": int(ts)}, separators=(",", ":"), sort_keys=True)
+    if not b or b["bidder_address"] != bidder or abs(now() - int(ts)) > 600 or not verify_message(bidder, msg, sig):
+        raise MarketError("Couldn't withdraw that bid.")
+    execute("UPDATE doginal_bids SET status='withdrawn' WHERE id=?", (bid_id,))
+
+
+def mark_sold(row, txid, raw_hex=None):
     execute("UPDATE doginal_listings SET status='sold', sold_txid=?, updated_at=? WHERE id=?", (txid, now(), row["id"]))
+    if row["kind"] == "english" and raw_hex:
+        bid = _matching_bid(row, parse_tx(bytes.fromhex(raw_hex)))
+        if bid:
+            execute("UPDATE doginal_bids SET status='won' WHERE id=?", (bid["id"],))
