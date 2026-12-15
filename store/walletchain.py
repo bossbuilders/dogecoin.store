@@ -47,6 +47,26 @@ def utxos(address):
     return out
 
 
+def history(address, limit=50):
+    """Recent transactions touching one address: [{txid, delta_koinu, confirmations, time}] (newest first).
+    delta = what this address received minus what it spent in that transaction."""
+    if current_app.config["CHAIN_ADAPTERS"] == "fake":
+        if current_app.config.get("FAKE_CHAIN_DOWN"):
+            raise ChainError("fake chain down")
+        return [dict(t) for t in current_app.config.setdefault("FAKE_HISTORY", {}).get(address, [])]
+    d = _get(f"{BC}/addrs/{address}", limit=limit, includeScript="false")
+    txs = {}
+    for t in (d.get("unconfirmed_txrefs") or []) + (d.get("txrefs") or []):
+        h = t.get("tx_hash")
+        if not h:
+            continue
+        e = txs.setdefault(h, {"txid": h, "delta_koinu": 0, "confirmations": int(t.get("confirmations") or 0),
+                               "time": t.get("confirmed") or t.get("received")})
+        v = int(t.get("value") or 0)
+        e["delta_koinu"] += v if int(t.get("tx_input_n", -1)) < 0 else -v
+    return sorted(txs.values(), key=lambda e: (e["confirmations"] > 0, -(e["confirmations"] or 0)))[:limit]
+
+
 def indexers():
     """Doginals indexers to ask, in order (DOGINALS_INDEXER_URL may list several, comma-separated)."""
     return [u.strip().rstrip("/") for u in (current_app.config.get("DOGINALS_INDEXER_URL") or "").split(",") if u.strip()]

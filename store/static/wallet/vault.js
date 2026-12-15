@@ -47,7 +47,14 @@ async function api(path, opts = {}) {
   return j;
 }
 export const coins = (address) => api(`/wallet/api/coins?address=${encodeURIComponent(address)}`);
-export const send = (hex, own) => api('/wallet/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hex, own }) });
+export async function send(hex, own, label) {
+  const r = await api('/wallet/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hex, own }) });
+  if (label && r.txid) labelTx(r.txid, label);
+  return r;
+}
+// What a transaction was, remembered on this device for the activity list (the chain only knows amounts).
+export function labelTx(txid, label) { note((n) => { n.labels = { ...(n.labels || {}), [txid]: label }; const k = Object.keys(n.labels); if (k.length > 500) delete n.labels[k[0]]; }); }
+export const history = (addrs) => api(`/wallet/api/history?addresses=${encodeURIComponent(addrs.join(','))}`);
 
 export function summarize(list) {
   let total = 0n, free = 0n, prot = 0n, ins = 0;
