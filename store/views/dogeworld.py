@@ -238,6 +238,30 @@ def api_city_plot():
     return jsonify({"ok": True})
 
 
+@bp.get("/api/city/placeables")
+def api_city_placeables():
+    from .. import land
+    u = _api_player()
+    rate_limit("dogeworld_profile")
+    return jsonify({"ok": True, "items": land.placeables(u)})
+
+
+@bp.post("/api/city/place")
+def api_city_place():
+    from .. import land
+    u = _api_player()
+    rate_limit("dogeworld_profile")
+    b = request.get_json(silent=True) or {}
+    try:
+        if b.get("item"):
+            land.place(u, str(b.get("parcel") or ""), b.get("slot"), str(b["item"]), str(b.get("size") or "medium"), b.get("rot") or 0)
+        else:
+            land.unplace(u, str(b.get("parcel") or ""), b.get("slot") or 0)
+    except land.LandError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    return jsonify({"ok": True})
+
+
 # ---------- Doginal collectibles (approved collections) ----------
 @bp.get("/api/collectibles")
 def api_collectibles():
@@ -247,6 +271,8 @@ def api_collectibles():
     out = []
     for iid in collections.owned(u, fresh=request.args.get("fresh") == "1"):
         info = collections.item_info(iid) or {}
+        if info.get("use") != "wear":
+            continue
         out.append({"id": iid, "name": info.get("name") or info.get("collection"), "collection": info.get("collection"),
                     "image": url_for("market.content", iid=iid)})
     return jsonify({"ok": True, "items": out, "equipped": collections.equipped(u), "linked": collections.addresses(u),

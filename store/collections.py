@@ -41,7 +41,12 @@ def clean_recipe(raw):
     return out
 
 
-def save_collection(slug, name, description, recipe, ids_text, active=True):
+USES = ("wear", "place")
+
+
+def save_collection(slug, name, description, recipe, ids_text, active=True, use="wear"):
+    if use not in USES:
+        raise CollectionError("Pick how the collection is used in DogeWorld.")
     slug = re.sub(r"[^a-z0-9-]", "", (slug or "").lower())[:40]
     if not slug or not (name or "").strip():
         raise CollectionError("A collection needs a name and a short web name (letters, numbers, dashes).")
@@ -57,11 +62,11 @@ def save_collection(slug, name, description, recipe, ids_text, active=True):
     row = query("SELECT id FROM nft_collections WHERE slug=?", (slug,), one=True)
     if row:
         cid = row["id"]
-        execute("UPDATE nft_collections SET name=?, description=?, recipe=?, active=? WHERE id=?",
-                (name.strip()[:80], (description or "")[:400], json.dumps(rec), 1 if active else 0, cid))
+        execute("UPDATE nft_collections SET name=?, description=?, recipe=?, active=?, use=? WHERE id=?",
+                (name.strip()[:80], (description or "")[:400], json.dumps(rec), 1 if active else 0, use, cid))
     else:
-        cid = execute("INSERT INTO nft_collections(slug, name, description, recipe, active, created_at) VALUES (?,?,?,?,?,?)",
-                      (slug, name.strip()[:80], (description or "")[:400], json.dumps(rec), 1 if active else 0, now())).lastrowid
+        cid = execute("INSERT INTO nft_collections(slug, name, description, recipe, active, created_at, use) VALUES (?,?,?,?,?,?,?)",
+                      (slug, name.strip()[:80], (description or "")[:400], json.dumps(rec), 1 if active else 0, now(), use)).lastrowid
     execute("DELETE FROM nft_collection_items WHERE collection_id=?", (cid,))
     for iid, nm in items[:20000]:
         execute("INSERT OR REPLACE INTO nft_collection_items(inscription_id, collection_id, name) VALUES (?,?,?)", (iid, cid, nm))
@@ -75,7 +80,7 @@ def all_collections():
 
 
 def item_info(iid):
-    r = query("SELECT i.inscription_id, i.name, c.slug, c.name AS collection, c.recipe FROM nft_collection_items i "
+    r = query("SELECT i.inscription_id, i.name, c.slug, c.name AS collection, c.recipe, c.use FROM nft_collection_items i "
               "JOIN nft_collections c ON c.id=i.collection_id WHERE i.inscription_id=? AND c.active=1", (iid,), one=True)
     return dict(r) if r else None
 
@@ -149,7 +154,7 @@ def equipped(user):
 
 
 def equip(user, iid):
-    if iid is not None and iid not in owned(user, fresh=True):
+    if iid is not None and (iid not in owned(user, fresh=True) or (item_info(iid) or {}).get("use") != "wear"):
         raise CollectionError("You don't hold that Doginal (or its collection isn't approved for DogeWorld).")
     execute("INSERT INTO dogeworld_profiles(user_id, display_name, equipped, updated_at, collectible) VALUES (?, '', '{}', ?, ?) "
             "ON CONFLICT(user_id) DO UPDATE SET collectible=excluded.collectible, updated_at=excluded.updated_at", (user["id"], now(), iid))
@@ -161,7 +166,7 @@ def look_part(user):
     if not iid or iid not in owned(user):
         return None
     info = item_info(iid)
-    if not info:
+    if not info or info.get("use") != "wear":
         return None
     return {"key": iid, "spec": {**json.loads(info["recipe"] or "{}"), "image": f"/doginals/content/{iid}",
                                  "name": info["name"] or info["collection"]}}

@@ -2,13 +2,17 @@
 {% block admin %}
 <h1>Doginal collections</h1>
 <p class="muted">Approve a collection to show it as verified in the marketplace and let its holders wear it in DogeWorld. Players prove they hold an item by linking their ÐWallet; the store checks with the indexer each time they enter DogeWorld.</p>
-{% if collections %}<ul>{% for c in collections %}<li><a href="?edit={{ c.slug }}">{{ c.name }}</a> · {{ c.n }} Doginals · {{ 'on' if c.active else 'off' }}</li>{% endfor %}</ul>{% endif %}
+{% if collections %}<ul>{% for c in collections %}<li><a href="?edit={{ c.slug }}">{{ c.name }}</a> · {{ c.n }} Doginals · {{ 'placeable' if c.use == 'place' else 'wearable' }} · {{ 'on' if c.active else 'off' }}</li>{% endfor %}</ul>{% endif %}
 <form method="post" class="card">
   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
   <h2>{{ 'Edit ' ~ cur.name if cur else 'New collection' }}</h2>
   <div class="field"><label for="c-name">Name</label><input id="c-name" name="name" value="{{ cur.name if cur else '' }}" maxlength="80" required></div>
   <div class="field"><label for="c-slug">Web name</label><input id="c-slug" name="slug" value="{{ cur.slug if cur else '' }}" maxlength="40" placeholder="dogexecutives" required></div>
   <div class="field"><label for="c-desc">Description</label><input id="c-desc" name="description" value="{{ cur.description if cur else '' }}" maxlength="400"></div>
+  <div class="field"><label for="c-use">Used in DogeWorld as</label><select id="c-use" name="use">
+    <option value="wear" {% if not cur or cur.use == 'wear' %}selected{% endif %}>Wearable (outfit colours and a badge)</option>
+    <option value="place" {% if cur and cur.use == 'place' %}selected{% endif %}>Placeable on land (pictures, statues, 3D models)</option></select>
+    <div class="help">Placeable items are shown on their holder's Doge City plot: pictures as framed standees, small 3D models (.glb) as objects.</div></div>
   <div class="field"><label for="c-look">Look in DogeWorld (JSON)</label><input id="c-look" name="recipe" value="{{ cur.recipe if cur else '{"fur": "#c98a3a", "suit": "#111111", "badge": true}' }}">
     <div class="help">fur, belly and suit colours (like #c98a3a) and badge (the Doginal's picture worn as a pin). Leave a colour out to keep the player's own.</div></div>
   <div class="field"><label for="c-ids">Doginal ids, one per line (optional name after a space)</label><textarea id="c-ids" name="ids" rows="8" spellcheck="false">{{ cur.ids if cur else '' }}</textarea></div>

@@ -221,3 +221,7 @@ body.dw-gaming .dw-bottom,body.dw-gaming .dw-modes,body.dw-gaming .dw-target,bod
 .dw-item .dw-dg{width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:.4rem;image-rendering:pixelated}
 #collectibles{margin-top:.8rem}
 #panel-plot .dw-field input[type=color]{width:56px;height:34px;padding:2px}
+.dw-slots{display:grid;grid-template-columns:repeat(3,40px);gap:4px;margin:.4rem 0}
+.dw-slot-b{width:40px;height:40px;border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.04);color:#F5C242}
+.dw-slot-b.on{border-color:#F5C242;background:rgba(245,194,66,.18)}.dw-slot-b:disabled{opacity:.3}
+.dw-item.on{border-color:#F5C242}

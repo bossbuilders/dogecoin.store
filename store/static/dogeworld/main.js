@@ -172,9 +172,48 @@ function buildPlotList(parcels) {
     host.appendChild(b);
   }
 }
+let placing = null, placeSlot = 7;
+function slotButtons() {
+  const host = $('#place-slots'); host.textContent = '';
+  const used = new Map((editingPlot.items || []).map((i) => [i.slot, i]));
+  for (let s = 0; s < 9; s++) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'dw-slot-b' + (s === placeSlot ? ' on' : '');
+    const blocked = editingPlot.build && s < 6;
+    b.disabled = blocked; b.textContent = used.has(s) ? '■' : ''; b.setAttribute('aria-label', `Spot ${s + 1}${used.has(s) ? ' (taken)' : ''}${blocked ? ' (building)' : ''}`);
+    b.addEventListener('click', () => { placeSlot = s; slotButtons(); }); host.appendChild(b);
+  }
+}
+async function loadPlaceables() {
+  const host = $('#place-items'); host.textContent = ''; $('#place-form').classList.add('hidden');
+  let r; try { r = await api('/dogeworld/api/city/placeables'); } catch { return; }
+  $('#place-none').classList.toggle('hidden', r.items.length > 0);
+  for (const it of r.items) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'dw-item';
+    if (it.kind === 'image') { const im = document.createElement('img'); im.src = it.image; im.alt = ''; im.className = 'dw-dg'; b.appendChild(im); }
+    b.append(document.createTextNode((it.name || 'Doginal') + (it.placed ? (it.placed.parcel === editingPlot.id ? ' · here' : ' · elsewhere') : '')));
+    b.addEventListener('click', () => {
+      placing = it; placeSlot = it.placed && it.placed.parcel === editingPlot.id ? it.placed.slot : (editingPlot.build ? 7 : 4);
+      $('#place-form').classList.remove('hidden'); $('#place-remove').classList.toggle('hidden', !(it.placed && it.placed.parcel === editingPlot.id));
+      host.querySelectorAll('.dw-item').forEach((x) => x.classList.toggle('on', x === b)); slotButtons();
+    });
+    host.appendChild(b);
+  }
+}
+$('#place-go')?.addEventListener('click', async () => {
+  if (!placing || !editingPlot) return;
+  try {
+    await api('/dogeworld/api/city/place', { parcel: editingPlot.id, slot: placeSlot, item: placing.id, size: $('#place-size').value, rot: +$('#place-rot').value });
+    closePanels(); toast('Placed!'); loadCity({ keepPlace: true });
+  } catch (e) { toast(e.data?.error || e.message); }
+});
+$('#place-remove')?.addEventListener('click', async () => {
+  if (!placing?.placed) return;
+  try { await api('/dogeworld/api/city/place', { parcel: placing.placed.parcel, slot: placing.placed.slot }); closePanels(); toast('Removed.'); loadCity({ keepPlace: true }); }
+  catch (e) { toast(e.data?.error || e.message); }
+});
 function openPlot(id) {
   const p = zone.byId?.(id); if (!p) return;
-  editingPlot = p; openPanel('plot');
+  editingPlot = p; openPanel('plot'); loadPlaceables();
   $('#plot-title-h').textContent = `Your plot (${p.x}, ${p.y})${p.tier !== 'regular' ? ' · ' + p.tier : ''}`;
   $('#plot-style').value = p.build?.style || 'cottage'; $('#plot-color').value = p.build?.color || '#c98a3a'; $('#plot-name').value = p.build?.title || '';
 }
