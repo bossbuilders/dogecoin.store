@@ -10,7 +10,12 @@
   <div id="c-auth" class="hidden">
     <div class="field"><label for="c-pass">Wallet passphrase</label><input id="c-pass" type="password" autocomplete="current-password"></div>
     <button class="btn block" id="c-ok" type="button">Approve</button>
+    <button class="btn ghost block hidden" id="c-pk" type="button">Approve with passkey / Face ID</button>
     <button class="btn ghost block" id="c-no" type="button">Decline</button>
+  </div>
+  <div id="c-again" class="hidden">
+    <button class="btn ghost block" id="c-again-btn" type="button">Allow this site again</button>
+    <button class="btn ghost block" id="c-no2" type="button">Close</button>
   </div>
   <p id="c-none" class="hidden">There's no ÐWallet on this device yet. <a href="/wallet/" target="_blank" rel="noopener">Create or import one</a>, then try again.</p>
   <p class="dsw-msg" id="msg" role="status" aria-live="polite"></p>

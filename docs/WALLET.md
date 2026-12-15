@@ -66,3 +66,24 @@ The core already signs marketplace listings (SIGHASH_SINGLE|ANYONECANPAY); the m
   Players press **Link my ÐWallet** in the DogeWorld wardrobe (signs a one-time code with both addresses, which can't
   move anything); the store checks with the indexer which approved Doginals they hold, and they can wear one. If they
   sell it, it comes off within a few minutes.
+
+## Everyday safety and convenience
+
+- **Hide balances** (one tap, remembered on the device). **Auto-lock** after 10 idle minutes, and after one minute in the background on phones.
+- **Contacts** (on this device). Warns on a first-time address, and loudly on a look-alike: same first and last 4 characters as a contact but a different address (the "address poisoning" trick).
+- **CAD / USD values** next to DOGE, from the store's own rates (`/wallet/api/rates`, Admin → exchange rates; nothing shown if older than 24 h).
+- **Fee choice**: normal (0.01 DOGE/kB) or faster (0.05 DOGE/kB), shown in DOGE and dollars on the confirm screen.
+- **QR scan** (camera, where the browser has BarcodeDetector; camera allowed only on the wallet page) and **pay links**: `dogecoin:ADDRESS?amount=…&label=…` pasted in Send, or opened as `https://wallet.dogecoin.store/wallet/#pay=dogecoin:…`.
+- **Connected sites**: every site that asked to share an address, sign or pay is listed; Revoke makes the approval window refuse it until the user allows it again.
+- **Home Screen app**: manifest, icons and a service worker (offline page only; the wallet API is never cached).
+- **Passkey / Face ID unlock** (optional, per account, per device): the passkey's PRF secret encrypts the passphrase locally. Needs a browser with WebAuthn PRF (recent Chrome/Android, Safari 18+); otherwise the option says so and the passphrase keeps working.
+- **Several accounts** (e.g. personal and business): each has its own keys, backup file and passphrase. Older single-wallet data moves in automatically.
+- **Recovery check**: reminder every 90 days to test the backup file; the test runs offline and confirms both spending and vault keys.
+- **Move everything to a new key**: new keys + forced backup, then one transaction: coins that hold (or may hold) a Doginal go first, each whole, to the new vault (so inscriptions map 1:1); the rest goes to the new spending address. The old account stays as "(old, moved)".
+
+## Shared wallets (multisig treasuries)
+
+- M-of-N P2SH (keys sorted, BIP67), e.g. 2 of 3 for DOGExecutive or business funds. Members share their "key for shared wallets" (public key), never a private key.
+- The store keeps only public data (`store/treasury.py`, tables `treasuries`, `treasury_members`, `treasury_proposals`, `treasury_sigs`): creation and proposals are signed DOGE-ACTIONs by a member key; every partial signature is verified against the transaction before it's stored.
+- Each member's ÐWallet reads the proposal from the transaction itself (not the server's summary), checks the coins belong to the shared wallet and computes the fee before signing; a fee over 1 DOGE is flagged.
+- Sending: any member combines M valid signatures; the store checks it's exactly the proposal, applies the send limits and broadcasts.

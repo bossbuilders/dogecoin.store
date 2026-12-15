@@ -8,7 +8,7 @@ import hashlib
 
 from . import settings
 from .db import execute, now, query
-from .doge import is_p2pkh
+from .doge import is_address, is_p2pkh
 from .dogecrypto import b58check
 
 KOINU = 100_000_000
@@ -89,7 +89,7 @@ def check(raw_hex, own, counted=None):
         raise WalletError("That isn't a transaction.")
     if not 60 <= len(raw) <= MAX_TX_BYTES:
         raise WalletError("That transaction is too large.")
-    own = [a for a in (own or []) if isinstance(a, str) and is_p2pkh(a)][:4]
+    own = [a for a in (own or []) if isinstance(a, str) and is_address(a)][:4]
     if not own:
         raise WalletError("Missing the wallet's address.")
     tx = parse_tx(raw)
