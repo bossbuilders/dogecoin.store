@@ -63,10 +63,10 @@ export function summarize(list) {
 }
 
 // Build, sign and send a payment from the spending key, with the server's limits checked first.
-export async function pay(keys, { to, koinu, opReturn = null }) {
+export async function pay(keys, { to, koinu, opReturn = null, feePerKb = W.FEE_PER_KB }) {
   const c = await coins(keys.spend.address);
   const own = [keys.spend.address, keys.vault?.address].filter(Boolean);
-  const built = await W.buildPayment({ key: keys.spend, utxos: c.coins, to: [{ address: to, koinu }], opReturn });
+  const built = await W.buildPayment({ key: keys.spend, utxos: c.coins, to: [{ address: to, koinu }], opReturn, feePerKb });
   return { built, limits: c.limits, sentToday: c.sent_today, own };
 }
 export const explorer = (txid) => `https://blockchair.com/dogecoin/transaction/${txid}`;
@@ -111,3 +111,33 @@ export const cancelDrop = (slug, body) => post(`/wallet/api/drops/${encodeURICom
 
 export const studioItems = (pid, t) => api(`/wallet/api/studio/${encodeURIComponent(pid)}?t=${encodeURIComponent(t)}`);
 export const studioInscribed = (pid, t, n, inscription) => post(`/wallet/api/studio/${encodeURIComponent(pid)}/inscribed`, { t, n, inscription });
+
+export const rates = () => api('/wallet/api/rates');
+
+// ---------- preferences (this device) ----------
+const PREFS = 'dsw.prefs.v1';
+export function prefs() { try { return { fiat: 'CAD', hide: false, ...JSON.parse(localStorage.getItem(PREFS) || '{}') }; } catch { return { fiat: 'CAD', hide: false }; } }
+export function setPref(k, v) { const p = prefs(); p[k] = v; try { localStorage.setItem(PREFS, JSON.stringify(p)); } catch { /* storage blocked */ } return p; }
+
+// ---------- address book ----------
+export const contacts = () => notes().contacts || [];
+export function saveContact(name, address) {
+  note((n) => { n.contacts = [...(n.contacts || []).filter((c) => c.address !== address), { name: String(name).slice(0, 40), address }].slice(-200); });
+}
+export function removeContact(address) { note((n) => { n.contacts = (n.contacts || []).filter((c) => c.address !== address); }); }
+// An address that starts and ends like a saved one but isn't it: the classic "address poisoning" trick.
+export function lookalike(address) {
+  return contacts().find((c) => c.address !== address && c.address.slice(0, 4) === address.slice(0, 4) && c.address.slice(-4) === address.slice(-4)) || null;
+}
+export const sentBefore = (address) => !!(notes().sentTo || {})[address];
+export function markSent(address) { note((n) => { n.sentTo = { ...(n.sentTo || {}), [address]: Date.now() }; }); }
+
+// dogecoin:ADDRESS?amount=12.5&label=...  (also plain addresses)
+export function parsePayUri(text) {
+  const t = String(text || '').trim();
+  const m = t.match(/^(?:dogecoin:)?([A-Za-z0-9]{25,40})(?:\?(.*))?$/i);
+  if (!m) return null;
+  const q = new URLSearchParams(m[2] || '');
+  const amount = q.get('amount');
+  return { address: m[1], amount: amount && /^\d+(\.\d{1,8})?$/.test(amount) ? amount : null, label: (q.get('label') || q.get('message') || '').slice(0, 60) };
+}

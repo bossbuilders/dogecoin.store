@@ -62,15 +62,16 @@
 
   <section id="v-home" class="hidden">
     <div class="dsw-card dsw-bal">
-      <span class="muted small">Spending</span>
-      <b id="h-bal">…</b>
+      <div class="dsw-row"><span class="muted small">Spending</span><button class="btn sm ghost" id="h-eye" type="button" aria-pressed="false" aria-label="Hide balances">Hide</button></div>
+      <b id="h-bal" class="amt">…</b>
+      <span class="small muted amt" id="h-fiat"></span>
       <span class="muted small" id="h-prot"></span>
       <div class="dsw-addr"><code id="h-addr"></code><button class="btn sm ghost" type="button" data-copy="h-addr">Copy</button></div>
       <div class="dsw-actions"><button class="btn" id="h-send" type="button">Send</button><button class="btn ghost" id="h-recv" type="button">Receive</button><button class="btn ghost" id="h-refresh" type="button" aria-label="Refresh">↻</button></div>
     </div>
     <div class="dsw-card">
       <span class="muted small">Vault: for Doginals and NFTs. Never used to pay.</span>
-      <b id="v-bal">…</b>
+      <b id="v-bal" class="amt">…</b>
       <div class="dsw-addr"><code id="v-addr"></code><button class="btn sm ghost" type="button" data-copy="v-addr">Copy</button></div>
       <p class="small muted" id="v-ins"></p>
     </div>
@@ -89,6 +90,7 @@
     <div class="dsw-recv hidden" id="h-qr-box"><img id="h-qr" alt="QR code for your spending address"><p class="small muted">Send DOGE to this address. Send Doginals to your vault address.</p></div>
     <div class="dsw-actions">
       <button class="btn sm ghost" id="h-sign" type="button">Sign / verify</button>
+      <label class="small">Show value in <select id="h-fiat-sel"><option value="CAD">CAD</option><option value="USD">USD</option><option value="">Off</option></select></label>
       <button class="btn sm ghost" id="h-backup" type="button">Download backup</button>
       <button class="btn sm ghost" id="h-lock" type="button">Lock</button>
     </div>
@@ -97,8 +99,18 @@
 
   <section id="v-send" class="hidden">
     <h1>Send DOGE</h1>
-    <div class="field"><label for="s-to">To (Dogecoin address)</label><input id="s-to" autocomplete="off" spellcheck="false"></div>
-    <div class="field"><label for="s-amt">Amount (DOGE)</label><input id="s-amt" inputmode="decimal" autocomplete="off"></div>
+    <div class="field"><label for="s-to">To (Dogecoin address or payment link)</label><input id="s-to" autocomplete="off" spellcheck="false">
+      <div class="dsw-row">
+        <select id="s-contacts" aria-label="Choose a saved contact"><option value="">Contacts…</option></select>
+        <button class="btn sm ghost hidden" id="s-scan" type="button">Scan QR</button>
+      </div>
+      <p class="small" id="s-to-note" role="status"></p></div>
+    <video id="s-video" class="dsw-video hidden" playsinline muted></video>
+    <div class="field"><label for="s-amt">Amount (DOGE)</label><input id="s-amt" inputmode="decimal" autocomplete="off">
+      <span class="small muted" id="s-fiat"></span></div>
+    <div class="field"><label for="s-fee">Network fee</label><select id="s-fee">
+      <option value="1000000">Normal (0.01 DOGE per KB): usually the next block or two</option>
+      <option value="5000000">Faster (0.05 DOGE per KB): first in line when the network is busy</option></select></div>
     <button class="btn block" id="s-review" type="button">Review</button>
     <button class="btn ghost block" id="s-cancel" type="button">Cancel</button>
   </section>
@@ -106,6 +118,7 @@
   <section id="v-confirm" class="hidden">
     <h1>Confirm</h1>
     <dl class="dsw-sum" id="cf-sum"></dl>
+    <p class="small dsw-warn hidden" id="cf-warn" role="alert"></p>
     <p class="small muted">Dogecoin payments can't be undone. Check the address.</p>
     <button class="btn block" id="cf-go" type="button">Send now</button>
     <button class="btn ghost block" id="cf-back" type="button">Back</button>

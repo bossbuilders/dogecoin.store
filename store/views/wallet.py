@@ -78,6 +78,7 @@ def _headers(resp):
     # wallet page cuts ties with other windows.
     if request.endpoint == "wallet.app_page":
         resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        resp.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"   # QR scanning in the wallet only
     resp.headers["Referrer-Policy"] = "no-referrer"
     return resp
 
@@ -100,6 +101,18 @@ def app_page():
 @bp.get("/connect")
 def connect():
     return render_template("wallet/connect.html", **_ctx())
+
+
+@bp.get("/api/rates")
+def api_rates():
+    """What 1 DOGE is worth in CAD and USD (the store's own rates, with source and time; none if too old)."""
+    from .. import fx
+    out = {}
+    for c in fx.SUPPORTED:
+        r = fx.latest(c, max_age_minutes=24 * 60)
+        if r:
+            out[c] = {"micro": r["rate_micro"], "source": r["source"], "at": r["fetched_at"]}
+    return jsonify(ok=True, rates=out)
 
 
 @bp.get("/api/history")

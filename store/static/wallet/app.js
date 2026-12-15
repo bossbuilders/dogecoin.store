@@ -79,6 +79,12 @@ function lock() { keys = null; start(); }
 $('#h-lock').addEventListener('click', lock);
 for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, () => { idle = Date.now(); });
 setInterval(() => { if (keys && Date.now() - idle > 10 * 60 * 1000) lock(); }, 15000);
+// Phones: lock when ÐWallet has been in the background for a minute (another app, or the screen turned off).
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (keys && hiddenAt && Date.now() - hiddenAt > 60 * 1000) lock();
+});
 idle = Date.now();
 
 // ---------- home ----------
@@ -97,6 +103,7 @@ async function home() {
   try {
     const s = V.summarize((await V.coins(keys.spend.address)).coins);
     $('#h-bal').textContent = doge(s.free);
+    showFiat('#h-fiat', s.total);
     $('#h-prot').textContent = s.prot ? `${doge(s.prot)} kept aside because ${s.ins ? 'it holds Doginals' : 'it may hold Doginals'}` : '';
     if (keys.vault) {
       const sv = V.summarize((await V.coins(keys.vault.address)).coins);
@@ -119,17 +126,23 @@ for (const b of document.querySelectorAll('[data-copy]')) b.addEventListener('cl
 $('#h-send').addEventListener('click', () => { show('send'); $('#s-to').focus(); });
 $('#s-cancel').addEventListener('click', () => { show('home'); });
 $('#s-review').addEventListener('click', (e) => busy(e.target, async () => {
+  const link = V.parsePayUri($('#s-to').value); if (link) { $('#s-to').value = link.address; if (link.amount && !$('#s-amt').value) $('#s-amt').value = link.amount; }
   const to = $('#s-to').value.trim();
   if (!(await W.isAddress(to))) throw new Error('That isn’t a Dogecoin address.');
   if (to === keys.spend.address) throw new Error('That’s this wallet’s own address.');
   const koinu = W.toKoinu($('#s-amt').value);
-  const p = await V.pay(keys, { to, koinu });
+  const p = await V.pay(keys, { to, koinu, feePerKb: BigInt($('#s-fee').value) });
   const max = BigInt(p.limits.max_send_koinu || 0), daily = BigInt(p.limits.daily_koinu || 0);
   if (max && koinu > max) throw new Error(`Payments are limited to ${doge(max)} for now.`);
   if (daily && BigInt(p.sentToday) + koinu > daily) throw new Error(`Daily limit: ${doge(daily)}.`);
   pending = p;
   $('#cf-sum').innerHTML = '';
-  for (const [k, v] of [['To', to], ['Amount', doge(koinu)], ['Network fee', doge(p.built.fee)], ['Total', doge(koinu + p.built.fee)]]) {
+  const who = V.contacts().find((c) => c.address === to);
+  const look = V.lookalike(to);
+  const warn = look ? `Careful: this address looks like your contact “${look.name}” but it is NOT the same. Scammers send tiny amounts from look-alike addresses hoping you copy the wrong one.`
+    : !who && !V.sentBefore(to) ? 'You haven’t sent to this address before. Check every character.' : '';
+  $('#cf-warn').textContent = warn; $('#cf-warn').classList.toggle('hidden', !warn); $('#cf-warn').classList.toggle('bad', !!look);
+  for (const [k, v] of [['To', who ? `${who.name} (${to})` : to], ['Amount', doge(koinu) + fiatText(koinu, ' ≈ ')], ['Network fee', doge(p.built.fee) + fiatText(p.built.fee, ' ≈ ')], ['Total', doge(koinu + p.built.fee) + fiatText(koinu + p.built.fee, ' ≈ ')]]) {
     const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#cf-sum').append(dt, dd);
   }
   show('confirm');
@@ -138,7 +151,10 @@ $('#cf-back').addEventListener('click', () => { pending = null; show('send'); })
 $('#cf-go').addEventListener('click', (e) => busy(e.target, async () => {
   if (!pending) return;
   const r = await V.send(pending.built.hex, pending.own, 'Sent DOGE');
+  const to = $('#s-to').value.trim();
+  V.markSent(to);
   pending = null; $('#s-to').value = $('#s-amt').value = '';
+  if (!V.contacts().some((c) => c.address === to)) { const name = prompt('Save this address as a contact? Type a name, or leave empty.'); if (name && name.trim()) V.saveContact(name.trim(), to); }
   $('#d-txid').textContent = r.txid; $('#d-link').href = V.explorer(r.txid);
   show('done');
 }));
@@ -160,6 +176,7 @@ function afterUnlock() {
   const t = location.hash.match(/^#trade=([\w-]{6,40})$/);
   if (t) return openTrade(t[1] === 'new' ? null : t[1]);
   show('home'); home();
+  openPayLink();
 }
 
 async function loadDoginals() {
@@ -776,6 +793,7 @@ function txRow(t, labels) {
   left.append(b, s);
   const amt = document.createElement('span'); amt.className = 'dsw-tx-a ' + (d > 0n ? 'in' : 'out');
   amt.textContent = (d > 0n ? '+' : d < 0n ? '−' : '') + doge(d < 0n ? -d : d);
+  const fv = fiatText(d < 0n ? -d : d); if (fv) { const f = document.createElement('span'); f.className = 'small muted'; f.textContent = fv; amt.append(document.createElement('br'), f); }
   a.append(left, amt); li.appendChild(a);
   return li;
 }
@@ -812,5 +830,72 @@ $('#vf-go').addEventListener('click', (e) => busy(e.target, async () => {
   $('#vf-out').textContent = ok ? '✓ Valid: this address signed exactly this message.' : '✗ Not valid for this address and message.';
 }));
 $('#sg-back').addEventListener('click', () => { show('home'); home(); });
+
+// ---------- value in CAD / USD ----------
+let rates = {};
+V.rates().then((r) => { rates = r.rates || {}; if (keys) home(); }).catch(() => {});
+function fiatText(koinu, prefix = '') {
+  const cur = V.prefs().fiat, r = rates[cur]; if (!cur || !r) return '';
+  const v = Number(BigInt(koinu) * BigInt(r.micro) / 1000000n) / 1e8;
+  return `${prefix}${v.toLocaleString(undefined, { style: 'currency', currency: cur, maximumFractionDigits: v < 1 ? 4 : 2 })}`;
+}
+function showFiat(sel, koinu) { $(sel).textContent = fiatText(koinu); }
+$('#s-amt').addEventListener('input', () => { try { $('#s-fiat').textContent = fiatText(W.toKoinu($('#s-amt').value || '0'), '≈ '); } catch { $('#s-fiat').textContent = ''; } });
+$('#h-fiat-sel').value = V.prefs().fiat;
+$('#h-fiat-sel').addEventListener('change', (e) => { V.setPref('fiat', e.target.value); home(); });
+
+// ---------- hide balances ----------
+function applyHide() {
+  const on = V.prefs().hide; document.body.classList.toggle('dsw-hidden', on);
+  $('#h-eye').textContent = on ? 'Show' : 'Hide'; $('#h-eye').setAttribute('aria-pressed', String(on));
+}
+$('#h-eye').addEventListener('click', () => { V.setPref('hide', !V.prefs().hide); applyHide(); });
+applyHide();
+
+// ---------- contacts, payment links, QR ----------
+function fillContacts() {
+  const sel = $('#s-contacts'); sel.length = 1;
+  for (const c of V.contacts().sort((a, b) => a.name.localeCompare(b.name))) { const o = document.createElement('option'); o.value = c.address; o.textContent = c.name; sel.appendChild(o); }
+  sel.classList.toggle('hidden', sel.length < 2);
+}
+$('#h-send').addEventListener('click', () => { fillContacts(); $('#s-to-note').textContent = ''; });
+$('#s-contacts').addEventListener('change', (e) => { if (e.target.value) { $('#s-to').value = e.target.value; $('#s-to').dispatchEvent(new Event('input')); } });
+$('#s-to').addEventListener('input', () => {
+  const link = V.parsePayUri($('#s-to').value), a = link?.address || '';
+  const who = V.contacts().find((c) => c.address === a), look = a && V.lookalike(a);
+  $('#s-to-note').textContent = who ? `Contact: ${who.name}` : look ? `⚠ Looks like “${look.name}” but isn’t the same address.` : link?.label ? `Payment request: ${link.label}` : '';
+  if (link && link.amount && !$('#s-amt').value) { $('#s-amt').value = link.amount; $('#s-amt').dispatchEvent(new Event('input')); }
+  if (link && $('#s-to').value.trim() !== a) $('#s-to').value = a;   // keep just the address in the box
+});
+let scanStream = null;
+async function stopScan() { scanStream?.getTracks().forEach((t) => t.stop()); scanStream = null; $('#s-video').classList.add('hidden'); }
+if ('BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia) $('#s-scan').classList.remove('hidden');
+$('#s-scan').addEventListener('click', async () => {
+  if (scanStream) return stopScan();
+  try {
+    const det = new window.BarcodeDetector({ formats: ['qr_code'] });
+    scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    const v = $('#s-video'); v.srcObject = scanStream; v.classList.remove('hidden'); await v.play();
+    const tick = async () => {
+      if (!scanStream) return;
+      const found = await det.detect(v).catch(() => []);
+      const link = found.length ? V.parsePayUri(found[0].rawValue) : null;
+      if (link) { $('#s-to').value = found[0].rawValue; $('#s-to').dispatchEvent(new Event('input')); stopScan(); return; }
+      setTimeout(tick, 250);
+    };
+    tick();
+  } catch { msg('The camera isn’t available. Paste the address instead.', true); stopScan(); }
+});
+$('#s-cancel').addEventListener('click', stopScan);
+// A payment link opened as …/wallet/#pay=dogecoin:ADDRESS?amount=…  (from a shop, a QR on a phone, a chat)
+let payLink = null;
+function readPayHash() { const m = location.hash.match(/^#pay=(.+)$/); if (m) { payLink = V.parsePayUri(decodeURIComponent(m[1])); history.replaceState(null, '', location.pathname); } }
+readPayHash();
+window.addEventListener('hashchange', () => { readPayHash(); if (keys) openPayLink(); });
+function openPayLink() {
+  if (!payLink) return false;
+  show('send'); fillContacts(); $('#s-to').value = payLink.address; if (payLink.amount) $('#s-amt').value = payLink.amount;
+  $('#s-to').dispatchEvent(new Event('input')); $('#s-amt').dispatchEvent(new Event('input')); payLink = null; return true;
+}
 
 start();

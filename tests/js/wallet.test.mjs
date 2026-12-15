@@ -192,3 +192,20 @@ test('land parcels and coin splitting for big inscription batches', async () => 
   assert.equal(t.vout.filter((o) => o.value === 5_000_000n).length, 420);
   assert.ok(s.fee > 0n && s.fee < W.KOINU);
 });
+
+test('pay links, contacts and look-alike warnings', async () => {
+  const store = {};
+  globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } };
+  const V = await import('../../store/static/wallet/vault.js');
+  const a = 'DDCyH9UkeJ6Kv8Jgz3eNhqZeud196bkGTL';
+  assert.deepEqual(V.parsePayUri(`dogecoin:${a}?amount=12.5&label=Coffee`), { address: a, amount: '12.5', label: 'Coffee' });
+  assert.equal(V.parsePayUri(a).amount, null);
+  assert.equal(V.parsePayUri(`dogecoin:${a}?amount=1e9`).amount, null);
+  assert.equal(V.parsePayUri('hello world'), null);
+  V.saveContact('Alice', a);
+  const fake = a.slice(0, 4) + 'X'.repeat(a.length - 8) + a.slice(-4);
+  assert.equal(V.lookalike(fake).name, 'Alice');
+  assert.equal(V.lookalike(a), null);
+  assert.equal(V.sentBefore(fake), false); V.markSent(fake); assert.equal(V.sentBefore(fake), true);
+  assert.equal(V.prefs().fiat, 'CAD'); V.setPref('hide', true); assert.equal(V.prefs().hide, true);
+});
