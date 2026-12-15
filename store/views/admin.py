@@ -793,7 +793,7 @@ def doginal_collections():
         f = request.form
         try:
             cid, n = C.save_collection(f.get("slug"), f.get("name"), f.get("description"), f.get("recipe") or "{}",
-                                       f.get("ids"), active=bool(f.get("active")))
+                                       f.get("ids"), active=bool(f.get("active")), use=f.get("use") or "wear")
         except C.CollectionError as e:
             flash(str(e), "err")
         else:

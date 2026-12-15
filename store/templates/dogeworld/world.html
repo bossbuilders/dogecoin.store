@@ -49,7 +49,17 @@
     <label class="dw-field">Colour <input type="color" id="plot-color" value="#c98a3a"></label>
     <label class="dw-field">Sign <input id="plot-name" maxlength="32" placeholder="e.g. Much Coffee"></label>
     <button type="button" class="dw-btn" id="plot-save">Build</button>
-    <p class="dw-note">Your plot is the Doginal in your wallet. If you sell it, the new owner gets the plot and what's on it.</p>
+    <h3>Place your Doginals</h3>
+    <p class="dw-note" id="place-none">Pictures and 3D models from approved collections you hold can stand on your plot.</p>
+    <div class="dw-items" id="place-items"></div>
+    <div class="dw-place hidden" id="place-form">
+      <div class="dw-slots" id="place-slots" role="group" aria-label="Spot on the plot (top = back, bottom = street)"></div>
+      <label class="dw-field">Size <select id="place-size"><option value="small">Small</option><option value="medium" selected>Medium</option><option value="large">Large</option></select></label>
+      <label class="dw-field">Facing <select id="place-rot"><option value="0">Street</option><option value="1">Right</option><option value="2">Back</option><option value="3">Left</option></select></label>
+      <button type="button" class="dw-btn" id="place-go">Place it</button>
+      <button type="button" class="dw-btn ghost hidden" id="place-remove">Take it off the plot</button>
+    </div>
+    <p class="dw-note">Your plot is the Doginal in your wallet. If you sell it, the new owner gets the plot and the building; placed items stay with whoever holds them.</p>
   </section>
 
   <section class="dw-panel hidden" id="panel-wardrobe" role="dialog" aria-label="Wardrobe">

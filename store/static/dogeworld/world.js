@@ -140,6 +140,47 @@ export function buildSimpleZone(scene, title) {
   return { group: g, spawn: new THREE.Vector3(0, 0, 10), radius: 55, spots: [], colliders: [], update() {} };
 }
 
+// ---------------- placed Doginals (pictures and small 3D models on plots) ----------------
+const ITEM_SIZE = { small: 1.2, medium: 2, large: 3.2 };
+const MAX_TRIS = 40000;
+const texCache = new Map();
+function itemTexture(src) {
+  if (!texCache.has(src)) texCache.set(src, new Promise((ok) => new THREE.TextureLoader().load(src, (t) => {
+    t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; ok(t);
+  }, undefined, () => ok(null))));
+  return texCache.get(src);
+}
+let gltf = null;
+async function itemModel(src) {
+  if (!gltf) { const m = await import('./vendor/GLTFLoader.js'); gltf = new m.GLTFLoader(); }
+  return new Promise((ok) => gltf.load(src, (g) => ok(g.scene), undefined, () => ok(null)));
+}
+function slotXZ(slot) { return { x: ((slot % 3) - 1) * 2.5, z: (Math.floor(slot / 3) - 1) * 2.5 }; }
+function placeItem(parent, it, w) {
+  const s = slotXZ(it.slot), h = ITEM_SIZE[it.size] || 2;
+  const g = new THREE.Group(); g.position.set(w.x + s.x, 0.2, w.z + s.z); g.rotation.y = -it.rot * Math.PI / 2; parent.add(g);
+  if (it.kind === 'model') {
+    itemModel(it.src).then((m) => {
+      if (!m) return;
+      let tris = 0; m.traverse((o) => { if (o.isMesh) { tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; o.castShadow = true; } });
+      if (tris > MAX_TRIS) return;                       // too heavy for everyone's phone: leave it out
+      const box = new THREE.Box3().setFromObject(m), size = box.getSize(new THREE.Vector3());
+      const k = h / Math.max(size.x, size.y, size.z, 0.001);
+      m.scale.setScalar(k); m.position.set(-(box.min.x + size.x / 2) * k, -box.min.y * k, -(box.min.z + size.z / 2) * k);
+      g.add(m);
+    });
+    return;
+  }
+  // a picture: framed standee on two little legs
+  const frame = new THREE.MeshStandardMaterial({ color: GOLD2, roughness: 0.4, metalness: 0.6 });
+  box(g, h + 0.16, h + 0.16, 0.12, frame, 0, h / 2 + 0.35, 0);
+  for (const sx of [-1, 1]) box(g, 0.08, 0.4, 0.08, frame, sx * h * 0.35, 0.2, 0);
+  const face = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8 });
+  const pic = new THREE.Mesh(new THREE.PlaneGeometry(h, h), face); pic.position.set(0, h / 2 + 0.35, 0.065); g.add(pic);
+  const back = pic.clone(); back.rotation.y = Math.PI; back.position.z = -0.065; g.add(back);
+  itemTexture(it.src).then((t) => { if (t) { face.map = t; face.needsUpdate = true; } });
+}
+
 // ---------------- Doge City: land parcels from the land drop ----------------
 export const CITY = { pitch: 10, plot: 8 };
 const PLOT_COLORS = { open: 0x2f5a34, sale: 0x6b5a1e, owned: 0x2a3550, mine: 0x23503f, premium: 0x3a3320 };
@@ -208,6 +249,7 @@ export function buildDogeCity(scene, { low = false } = {}) {
         mtx.makeTranslation(w.x, 0.1, w.z); tiles.setMatrixAt(i, mtx);
         const kind = p.owner ? (p.owner.me ? 'mine' : 'owned') : p.sale ? 'sale' : 'open';
         col.setHex(PLOT_COLORS[kind]); if (p.tier !== 'regular' && !p.owner) col.lerp(new THREE.Color(0xc2a633), 0.25); tiles.setColorAt(i, col);
+        for (const it of p.items || []) placeItem(lots, it, w);
         if (p.build) {
           const b = new THREE.Group(); b.position.set(w.x, 0.2, w.z); lots.add(b); building(b, p.build.style, p.build.color);
           if (p.build.title) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTexture(p.build.title, p.owner?.name || '') })); s.scale.set(5, 1.9, 1); s.position.set(w.x, p.build.style === 'tower' ? 13 : 7.5, w.z); lots.add(s); }
