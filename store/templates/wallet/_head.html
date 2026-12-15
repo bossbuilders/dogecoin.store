@@ -4,5 +4,11 @@
 <meta name="robots" content="noindex">
 <meta name="csrf" content="{{ csrf }}">
 <link rel="icon" href="{{ url_for('static', filename='img/mark.svg') }}" type="image/svg+xml">
+<link rel="manifest" href="{{ url_for('wallet.manifest') }}">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='wallet/icons/icon-180.png') }}">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="ÐWallet">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/store.css') }}">
 <link rel="stylesheet" href="{{ asset('wallet/wallet.css') }}">

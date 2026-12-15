@@ -211,3 +211,26 @@ def test_history_merges_the_wallets_addresses(app, client):
     assert client.get("/wallet/api/history?addresses=nope").status_code == 400
     app.config["FAKE_CHAIN_DOWN"] = True
     assert client.get(f"/wallet/api/history?addresses={spend}").status_code == 503
+
+
+def test_rates_and_camera_policy(app, client):
+    _open(app)
+    with app.app_context():
+        from store import fx
+        fx.record("CAD", "0.25", "manual")
+    r = client.get("/wallet/api/rates").json
+    assert r["rates"]["CAD"]["micro"] == 250_000
+    page = client.get("/wallet/")
+    assert "camera=(self)" in page.headers["Permissions-Policy"]
+    assert "camera=()" in client.get("/wallet/api/rates").headers.get("Permissions-Policy", "camera=()")
+
+
+def test_home_screen_app_files(app, client):
+    _open(app)
+    m = client.get("/wallet/manifest.webmanifest")
+    assert m.status_code == 200 and m.json["display"] == "standalone" and m.json["scope"] == "/wallet/"
+    sw = client.get("/wallet/sw.js")
+    assert sw.status_code == 200 and sw.headers["Service-Worker-Allowed"] == "/wallet/" and b"/wallet/api/" in sw.data
+    assert client.get("/wallet/offline").status_code == 200
+    csp = client.get("/wallet/").headers["Content-Security-Policy"]
+    assert "worker-src 'self'" in csp and "manifest-src 'self'" in csp

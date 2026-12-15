@@ -563,3 +563,95 @@ export function readInscription(hexes) {
   for (let i = 3; i < items.length; i += 2) parts.push(items[i + 1]);
   return { contentType: ctype, data: concat(...parts) };
 }
+
+// ---------- move everything to a new key ----------
+// One transaction. Coins that hold (or may hold) a Doginal come first and each goes, unchanged in value, to the new
+// vault in the same position, so every inscription lands on its own output (first-in-first-out). Everything else
+// goes, less the fee, to the new spending address. keyOf(address) returns the key that signs that address's coins.
+export async function buildSweep({ coins, keyOf, toSpend, toVault, feePerKb = FEE_PER_KB }) {
+  const keep = coins.filter((c) => !spendable(c)), free = coins.filter(spendable);
+  if (!coins.length) throw new Error('There’s nothing to move.');
+  if (coins.length > 200) throw new Error('Too many coins for one move. Move Doginals in smaller groups first.');
+  for (const c of keep) if (BigInt(c.koinu) < INS_MIN) throw new Error('A coin is below the dust limit and can’t be moved as is.');
+  const vaultScript = await scriptFor(toVault), spendScript = await scriptFor(toSpend);
+  const vin = [...keep, ...free].map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0), address: c.address }));
+  const vout = keep.map((c) => ({ value: BigInt(c.koinu), script: vaultScript }));
+  const fee = feeFor(estimateSize(vin.length, [...vout.map((o) => o.script), spendScript]), feePerKb);
+  const rest = free.reduce((a, c) => a + BigInt(c.koinu), 0n) - fee;
+  if (rest < 0n) throw new Error('Not enough DOGE to pay the network fee. Add at least ' + fromKoinu(-rest + DUST) + ' DOGE to the spending address.');
+  if (rest >= DUST) vout.push({ value: rest, script: spendScript });
+  else if (!keep.length) throw new Error('There’s too little DOGE to move.');
+  const tx = { version: 1, locktime: 0, vin, vout };
+  for (let i = 0; i < vin.length; i++) {
+    const k = keyOf(vin[i].address); if (!k) throw new Error('Missing the key for ' + vin[i].address);
+    await signInput(tx, i, k);
+  }
+  const raw = serialize(tx);
+  return { hex: hex(raw), txid: await txid(raw), fee: rest >= DUST ? fee : fee + rest, doginalCoins: keep.length, doge: rest >= DUST ? rest : 0n };
+}
+
+// ---------- multisig treasuries (M of N, P2SH, legacy) ----------
+// Public keys are sorted (BIP67) so every member builds the same address from the same keys in any order.
+export function multisigScript(pubsHex, m) {
+  const pubs = [...new Set(pubsHex.map((p) => p.toLowerCase()))].sort();
+  if (pubs.length < 2 || pubs.length > 15) throw new Error('A shared wallet needs 2 to 15 keys.');
+  if (!(m >= 1 && m <= pubs.length)) throw new Error('Signatures needed must be between 1 and the number of keys.');
+  for (const p of pubs) { if (!/^(02|03)[0-9a-f]{64}$/.test(p)) throw new Error('Each key must be a compressed public key (66 hex characters).'); secp.Point.fromHex(p); }
+  return concat([0x50 + m], ...pubs.map((p) => push(unhex(p))), [0x50 + pubs.length, 0xae]);
+}
+export function readMultisig(redeem) {
+  const r = typeof redeem === 'string' ? unhex(redeem) : redeem;
+  const m = r[0] - 0x50, n = r[r.length - 2] - 0x50, pubs = [];
+  let o = 1; while (o < r.length - 2) { const l = r[o]; pubs.push(hex(r.slice(o + 1, o + 1 + l))); o += 1 + l; }
+  if (r[r.length - 1] !== 0xae || pubs.length !== n || m < 1 || m > n) throw new Error('Not a multisig script.');
+  return { m, n, pubs };
+}
+export async function multisigAddress(redeem) { return b58check(concat([NET.p2sh], await hash160(typeof redeem === 'string' ? unhex(redeem) : redeem))); }
+const msInputSize = (m, n) => 41 + 1 + m * 74 + 3 + 3 + n * 34;
+// Unsigned payment from the shared wallet; change returns to the shared address.
+export async function buildMultisigPayment({ redeem, utxos, to, feePerKb = FEE_PER_KB }) {
+  const { m, n } = readMultisig(redeem), self = await multisigAddress(redeem);
+  const outs = [];
+  for (const t of to) { const v = BigInt(t.koinu); if (v < DUST) throw new Error('Amounts under 0.01 DOGE can’t be sent'); outs.push({ value: v, script: await scriptFor(t.address) }); }
+  const need = outs.reduce((a, o) => a + o.value, 0n), change = await scriptFor(self);
+  const coins = utxos.filter(spendable).map((u) => ({ ...u, v: BigInt(u.koinu) })).sort((a, b) => (b.v > a.v ? 1 : b.v < a.v ? -1 : 0));
+  const picked = []; let have = 0n, fee = 0n;
+  const size = (k) => 10 + k * msInputSize(m, n) + [...outs.map((o) => o.script), change].reduce((a, s) => a + 9 + s.length, 0);
+  for (const c of coins) { picked.push(c); have += c.v; fee = feeFor(size(picked.length), feePerKb); if (have >= need + fee) break; }
+  if (have < need + fee) throw new Error('The shared wallet doesn’t have enough spendable DOGE.');
+  let left = have - need - fee; const vout = [...outs];
+  if (left >= DUST) vout.push({ value: left, script: change }); else { fee += left; left = 0n; }
+  const tx = { version: 1, locktime: 0, vin: picked.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0), sequence: 0xffffffff })), vout };
+  return { hex: hex(serialize(tx)), fee, sent: need, inputs: picked.length };
+}
+// One member's signatures: one per input, hex DER + sighash byte.
+export async function signMultisig(unsignedHex, redeem, key) {
+  const r = typeof redeem === 'string' ? unhex(redeem) : redeem, tx = parseTx(unsignedHex);
+  if (!readMultisig(r).pubs.includes(hex(key.pub))) throw new Error('This key isn’t one of the shared wallet’s keys.');
+  const sigs = [];
+  for (let i = 0; i < tx.vin.length; i++) {
+    const h = await sighash(tx, i, r);
+    sigs.push(hex(concat(await secp.sign(h, key.priv, { canonical: true, der: true }), [SIGHASH.ALL])));
+  }
+  return sigs;
+}
+export async function checkMultisigSigs(unsignedHex, redeem, pub, sigs) {
+  const r = typeof redeem === 'string' ? unhex(redeem) : redeem, tx = parseTx(unsignedHex);
+  if (!Array.isArray(sigs) || sigs.length !== tx.vin.length) return false;
+  for (let i = 0; i < tx.vin.length; i++) {
+    const s = unhex(sigs[i]); if (s[s.length - 1] !== SIGHASH.ALL) return false;
+    try { if (!secp.verify(s.slice(0, -1), await sighash(tx, i, r), unhex(pub), { strict: true })) return false; } catch { return false; }
+  }
+  return true;
+}
+// sigsByPub: { pubHex: [sig per input] }. Uses the first M valid signers in the script's key order.
+export async function finishMultisig(unsignedHex, redeem, sigsByPub) {
+  const r = typeof redeem === 'string' ? unhex(redeem) : redeem, { m, pubs } = readMultisig(r), tx = parseTx(unsignedHex);
+  const ok = [];
+  for (const p of pubs) if (sigsByPub[p] && await checkMultisigSigs(unsignedHex, r, p, sigsByPub[p])) ok.push(p);
+  if (ok.length < m) throw new Error(`Needs ${m} signatures; ${ok.length} so far.`);
+  const use = ok.slice(0, m);
+  tx.vin.forEach((x, i) => { x.script = concat([0x00], ...use.map((p) => push(unhex(sigsByPub[p][i]))), push(r)); });
+  const raw = serialize(tx);
+  return { hex: hex(raw), txid: await txid(raw) };
+}

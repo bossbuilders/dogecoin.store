@@ -9,16 +9,16 @@ import hmac
 
 from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for)
 
-from .. import doginals, settings, trades, walletchain
+from .. import doginals, settings, trades, treasury, walletchain
 from .. import wallet as W
 from ..chain import ChainError
-from ..doge import is_p2pkh
+from ..doge import is_address, is_p2pkh
 from ..security import audit, csrf_token, current_user, rate_limit
 
 bp = Blueprint("wallet", __name__, url_prefix="/wallet")
 
 WALLET_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; "
-              "connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
+              "connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
 
 
 def wallet_host():
@@ -78,6 +78,7 @@ def _headers(resp):
     # wallet page cuts ties with other windows.
     if request.endpoint == "wallet.app_page":
         resp.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        resp.headers["Permissions-Policy"] = "camera=(self), microphone=(), geolocation=()"   # QR scanning in the wallet only
     resp.headers["Referrer-Policy"] = "no-referrer"
     return resp
 
@@ -97,9 +98,44 @@ def app_page():
     return render_template("wallet/app.html", **_ctx())
 
 
+@bp.get("/manifest.webmanifest")
+def manifest():
+    icon = lambda n: {"src": url_for("static", filename=f"wallet/icons/icon-{n}.png"), "sizes": f"{n}x{n}", "type": "image/png", "purpose": "any maskable"}
+    resp = jsonify(name="ÐWallet", short_name="ÐWallet", description="Non-custodial Dogecoin wallet by Dogecoin.Store",
+                   start_url="/wallet/", scope="/wallet/", display="standalone", background_color="#0b0b0b", theme_color="#0b0b0b",
+                   icons=[icon(192), icon(512)])
+    resp.mimetype = "application/manifest+json"
+    return resp
+
+
+@bp.get("/sw.js")
+def service_worker():
+    resp = current_app.send_static_file("wallet/sw.js")
+    resp.headers["Service-Worker-Allowed"] = "/wallet/"
+    resp.mimetype = "text/javascript"
+    return resp
+
+
+@bp.get("/offline")
+def offline():
+    return render_template("wallet/offline.html")
+
+
 @bp.get("/connect")
 def connect():
     return render_template("wallet/connect.html", **_ctx())
+
+
+@bp.get("/api/rates")
+def api_rates():
+    """What 1 DOGE is worth in CAD and USD (the store's own rates, with source and time; none if too old)."""
+    from .. import fx
+    out = {}
+    for c in fx.SUPPORTED:
+        r = fx.latest(c, max_age_minutes=24 * 60)
+        if r:
+            out[c] = {"micro": r["rate_micro"], "source": r["source"], "at": r["fetched_at"]}
+    return jsonify(ok=True, rates=out)
 
 
 @bp.get("/api/history")
@@ -107,7 +143,7 @@ def api_history():
     """Recent transactions for the wallet's addresses, combined (moves between your own addresses net out)."""
     if not _open():
         return jsonify(ok=False, error="The wallet isn't open yet."), 403
-    addrs = [a for a in request.args.get("addresses", "").split(",") if is_p2pkh(a)][:3]
+    addrs = [a for a in request.args.get("addresses", "").split(",") if is_address(a)][:3]
     if not addrs:
         return jsonify(ok=False, error="Not a Dogecoin address."), 400
     rate_limit("wallet_coins")
@@ -130,7 +166,7 @@ def api_coins():
     if not _open():
         return jsonify(ok=False, error="The wallet isn't open yet."), 403
     address = (request.args.get("address") or "").strip()
-    if not is_p2pkh(address):
+    if not is_address(address):
         return jsonify(ok=False, error="Not a Dogecoin address."), 400
     rate_limit("wallet_coins")
     try:
@@ -458,3 +494,75 @@ def api_trade_signed(pid):
 @bp.post("/api/trades/<pid>/close")
 def api_trade_close(pid):
     return _trade(lambda b: (trades.close(pid, b["address"], int(b["ts"]), b.get("sig")), jsonify(ok=True))[1])
+
+
+# ---------- shared wallets (multisig treasuries) ----------
+def _treasury_or_404(tid):
+    t = treasury.get(tid)
+    if not t:
+        abort(404)
+    return t
+
+
+@bp.get("/api/treasuries")
+def api_treasuries():
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    pubs = request.args.get("pubs", "").split(",")
+    return jsonify(ok=True, items=[{"id": t["id"], "name": t["name"], "address": t["address"], "m": t["m"], "n": t["n"]}
+                                   for t in treasury.of_pubs(pubs)])
+
+
+@bp.post("/api/treasuries")
+def api_treasury_create():
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_treasury")
+    try:
+        tid = treasury.create(request.get_json(silent=True) or {})
+    except treasury.TreasuryError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    audit("wallet.treasury.create", "treasury", tid)
+    return jsonify(ok=True, **treasury.public(treasury.get(tid)))
+
+
+@bp.get("/api/treasuries/<tid>")
+def api_treasury(tid):
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    return jsonify(ok=True, **treasury.public(_treasury_or_404(tid)))
+
+
+@bp.post("/api/treasuries/<tid>/<action>")
+def api_treasury_act(tid, action):
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_treasury")
+    t, body = _treasury_or_404(tid), request.get_json(silent=True) or {}
+    try:
+        if action == "propose":
+            pid = treasury.propose(t, body)
+            audit("wallet.treasury.propose", "treasury", tid, proposal=pid)
+        else:
+            p = treasury.proposal(t, body.get("proposal") or 0)
+            if not p:
+                abort(404)
+            if action == "sign":
+                treasury.add_sigs(t, p, body)
+            elif action == "cancel":
+                treasury.cancel(t, p, body)
+            elif action == "send":
+                raw = treasury.check_final(t, p, str(body.get("hex") or ""))
+                info = W.check(raw.hex(), [t["address"]])
+                try:
+                    txid = walletchain.broadcast(raw.hex())
+                except ChainError as e:
+                    return jsonify(ok=False, error="The Dogecoin network didn't accept it. The coins may already be spent: refresh.", detail=str(e)[:300]), 502
+                W.record(txid, t["address"], info["out_koinu"])
+                treasury.mark_sent(p, txid)
+                audit("wallet.treasury.send", "treasury", tid, txid=txid)
+            else:
+                abort(404)
+    except (treasury.TreasuryError, W.WalletError) as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, **treasury.public(t))
