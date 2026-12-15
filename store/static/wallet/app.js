@@ -4,7 +4,7 @@ import * as V from './vault.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign'];
 let keys = null, idle = 0, pending = null;
 
 function show(v) { for (const x of views) $('#v-' + x).classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
@@ -86,6 +86,7 @@ async function home() {
   if (!keys) return start();
   $('#h-addr').textContent = keys.spend.address;
   listTrades();
+  loadActivity(5).catch(() => {});
   listDrops().catch(() => {});
   $('#h-ins-pending').classList.toggle('hidden', !V.notes().inscribing);
   $('#v-addr').textContent = keys.vault?.address || '—';
@@ -136,7 +137,7 @@ $('#s-review').addEventListener('click', (e) => busy(e.target, async () => {
 $('#cf-back').addEventListener('click', () => { pending = null; show('send'); });
 $('#cf-go').addEventListener('click', (e) => busy(e.target, async () => {
   if (!pending) return;
-  const r = await V.send(pending.built.hex, pending.own);
+  const r = await V.send(pending.built.hex, pending.own, 'Sent DOGE');
   pending = null; $('#s-to').value = $('#s-amt').value = '';
   $('#d-txid').textContent = r.txid; $('#d-link').href = V.explorer(r.txid);
   show('done');
@@ -212,7 +213,7 @@ async function sendDoginal(to, btn) {
   const c = await V.coins(keys.spend.address);
   const p = await W.buildDoginalSend({ insKey: current.key, ins: current, payKey: keys.spend, payUtxos: c.coins, to });
   if (!confirm(`Send this Doginal to ${to}? Network fee ${doge(p.fee)}. This can't be undone.`)) return;
-  const r = await V.send(p.hex, [keys.spend.address, keys.vault?.address].filter(Boolean));
+  const r = await V.send(p.hex, [keys.spend.address, keys.vault?.address].filter(Boolean), to === keys.vault?.address ? 'Moved a Doginal to the vault' : 'Sent a Doginal');
   $('#d-txid').textContent = r.txid; $('#d-link').href = V.explorer(r.txid); show('done');
 }
 $('#dd-move').addEventListener('click', (e) => busy(e.target, () => sendDoginal(keys.vault.address)));
@@ -315,7 +316,7 @@ async function openBuy(id) {
 $('#by-prep').addEventListener('click', (e) => busy(e.target, async () => {
   const c = await V.coins(keys.spend.address);
   const p = await W.buildPrep({ key: keys.spend, utxos: c.coins });
-  await V.send(p.hex, [keys.spend.address, keys.vault?.address].filter(Boolean));
+  await V.send(p.hex, [keys.spend.address, keys.vault?.address].filter(Boolean), 'Got ready to buy');
   V.prepAdd(p.prep);
   msg('Ready. You can buy now.'); $('#by-prep').classList.add('hidden'); $('#by-go').classList.remove('hidden');
 }));
@@ -339,7 +340,7 @@ $('#by-go').addEventListener('click', (e) => busy(e.target, async () => {
   if (buying.kind === 'dutch') buying = (await V.listing(buying.id)).listing;   // the price may have dropped since
   const p = await W.buildPurchase({ key: keys.spend, utxos: c.coins, listing: buying, prep, deliverTo: keys.vault?.address || keys.spend.address });
   if (!confirm(`Buy for ${doge(p.total)} plus ${doge(p.fee)} network fee?`)) return;
-  const r = await V.send(p.hex, [keys.spend.address, keys.vault?.address].filter(Boolean));
+  const r = await V.send(p.hex, [keys.spend.address, keys.vault?.address].filter(Boolean), 'Bought a Doginal');
   V.prepAdd([`${r.txid}:${BigInt(buying.fee_koinu || 0) > 0n ? 3 : 2}`]);
   history.replaceState(null, '', location.pathname);
   $('#d-txid').textContent = r.txid; $('#d-link').href = V.explorer(r.txid); show('done');
@@ -372,7 +373,7 @@ async function openBids(it) {
     go.addEventListener('click', (ev) => busy(ev.target, async () => {
       if (!confirm(`Sell for ${doge(BigInt(b.amount_koinu))}? This completes the sale now and can't be undone.`)) return;
       const a = await W.acceptBid({ key: it.key, bidHex: b.tx_hex, outpoint: l.outpoint, amount: b.amount_koinu });
-      const r = await V.send(a.hex, [keys.spend.address, keys.vault?.address].filter(Boolean));
+      const r = await V.send(a.hex, [keys.spend.address, keys.vault?.address].filter(Boolean), 'Sold at auction');
       $('#d-txid').textContent = r.txid; $('#d-link').href = V.explorer(r.txid); show('done');
     }));
     li.append(t, go); $('#bd-list').appendChild(li);
@@ -514,7 +515,7 @@ $('#tr-sign').addEventListener('click', (e) => busy(e.target, async () => {
     const t = W.parseTx(r.tx_hex); t.vin.forEach((v, i) => { v.address = tx.vin[i].address; });
     const full = await W.signTrade(t, keyList);
     if (!confirm('Sign and send the trade? This can’t be undone.')) return;
-    const s = await V.send(full, myAddrs());
+    const s = await V.send(full, myAddrs(), 'Trade');
     $('#d-txid').textContent = s.txid; $('#d-link').href = V.explorer(s.txid); show('done'); return;
   }
   const half = await W.signTrade(tx, keyList);
@@ -568,6 +569,7 @@ $('#in-text').addEventListener('input', () => {
 async function sendChain(job) {
   try {
     const r = await V.inscribe(job.hexes, myAddrs(), job.sent || 0);
+    (r.txids || []).forEach((t, i) => V.labelTx(t, i === r.txids.length - 1 ? `Inscribed ${job.name || 'a Doginal'}` : 'Inscription (part)'));
     V.note((n) => { delete n.inscribing; });
     return r.id;
   } catch (e) {
@@ -620,7 +622,7 @@ $('#in-split').addEventListener('click', (e) => busy(e.target, async () => {
   const c = await V.coins(keys.spend.address);
   const s = await W.buildSplit({ key: keys.spend, utxos: c.coins, count: n, each });
   if (!confirm(`Split into ${n} coins of ${doge(each)} (network fee ${doge(s.fee)})? The DOGE stays in your wallet.`)) return;
-  await V.send(s.hex, myAddrs());
+  await V.send(s.hex, myAddrs(), 'Split coins');
   msg('Done. Wait about a minute for the coins to confirm, then inscribe.');
 }));
 
@@ -760,5 +762,55 @@ async function openStudio(pid, t) {
       : `Every piece of “${r.name}” is already inscribed. Create a drop from the Drops card.`);
   } catch (e) { msg(e.message, true); }
 }
+
+// ---------- activity ----------
+function txRow(t, labels) {
+  const li = document.createElement('li');
+  const d = BigInt(t.delta_koinu);
+  const own = t.addresses.length > 1 && d <= 0n && d > -W.KOINU;             // only a fee left your wallet: a move between your addresses
+  const label = labels[t.txid] || (own ? 'Between your addresses' : d > 0n ? 'Received' : 'Sent');
+  const when = t.confirmations === 0 ? 'Pending' : t.time ? new Date(t.time).toLocaleString() : `${t.confirmations} confirmations`;
+  const a = document.createElement('a'); a.href = V.explorer(t.txid); a.target = '_blank'; a.rel = 'noopener';
+  const left = document.createElement('span'); left.className = 'dsw-tx-l';
+  const b = document.createElement('b'); b.textContent = label; const s = document.createElement('span'); s.className = 'small muted'; s.textContent = when;
+  left.append(b, s);
+  const amt = document.createElement('span'); amt.className = 'dsw-tx-a ' + (d > 0n ? 'in' : 'out');
+  amt.textContent = (d > 0n ? '+' : d < 0n ? '−' : '') + doge(d < 0n ? -d : d);
+  a.append(left, amt); li.appendChild(a);
+  return li;
+}
+async function loadActivity(n, host = $('#h-tx')) {
+  const r = await V.history(myAddrs());
+  const labels = V.notes().labels || {};
+  host.textContent = '';
+  const list = r.items.slice(0, n);
+  if (!list.length) { const li = document.createElement('li'); li.className = 'small muted'; li.textContent = 'No transactions yet.'; host.appendChild(li); }
+  for (const t of list) host.appendChild(txRow(t, labels));
+}
+$('#h-history').addEventListener('click', (e) => busy(e.target, async () => { show('history'); $('#hs-list').textContent = ''; await loadActivity(60, $('#hs-list')); }));
+$('#hs-back').addEventListener('click', () => { show('home'); home(); });
+
+// ---------- sign / verify ----------
+$('#h-sign').addEventListener('click', () => {
+  const sel = $('#sg-addr'); sel.textContent = '';
+  for (const [k, name] of [[keys.spend, 'Spending'], [keys.vault, 'Vault']]) if (k) { const o = document.createElement('option'); o.value = k.address; o.textContent = `${name}: ${k.address}`; sel.appendChild(o); }
+  $('#sg-out-f').classList.add('hidden'); $('#vf-out').textContent = '';
+  show('sign');
+});
+for (const r of document.querySelectorAll('input[name=sg-mode]')) r.addEventListener('change', () => {
+  const v = document.querySelector('input[name=sg-mode]:checked').value === 'verify';
+  $('#sg-sign').classList.toggle('hidden', v); $('#sg-verify').classList.toggle('hidden', !v);
+});
+$('#sg-go').addEventListener('click', (e) => busy(e.target, async () => {
+  const m = $('#sg-msg').value; if (!m.trim()) throw new Error('Write the message first.');
+  const k = [keys.spend, keys.vault].find((x) => x && x.address === $('#sg-addr').value);
+  if (/DOGE-ACTION|market\.|trade\.|drop\./.test(m) && !confirm('This looks like a Dogecoin.Store action (a listing, trade or drop). Signing it outside the store can let someone use it. Sign anyway?')) return;
+  $('#sg-out').value = await W.signMessage(k, m); $('#sg-out-f').classList.remove('hidden');
+}));
+$('#vf-go').addEventListener('click', (e) => busy(e.target, async () => {
+  const ok = await W.verifyMessage($('#vf-addr').value.trim(), $('#vf-msg').value, $('#vf-sig').value.trim()).catch(() => false);
+  $('#vf-out').textContent = ok ? '✓ Valid: this address signed exactly this message.' : '✗ Not valid for this address and message.';
+}));
+$('#sg-back').addEventListener('click', () => { show('home'); home(); });
 
 start();

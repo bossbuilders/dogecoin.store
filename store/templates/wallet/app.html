@@ -74,6 +74,8 @@
       <div class="dsw-addr"><code id="v-addr"></code><button class="btn sm ghost" type="button" data-copy="v-addr">Copy</button></div>
       <p class="small muted" id="v-ins"></p>
     </div>
+    <div class="dsw-card"><div class="dsw-row"><b>Activity</b><button class="btn sm ghost" id="h-history" type="button">See all</button></div>
+      <ul class="dsw-tx" id="h-tx"></ul></div>
     <div class="dsw-card"><div class="dsw-row"><b>Inscribe</b><button class="btn sm" id="h-inscribe" type="button">New Doginal</button></div>
       <span class="small muted">Put an image or text on Dogecoin. It lands in your vault.</span>
       <p class="small hidden" id="h-ins-pending"><button class="btn sm ghost" id="h-ins-resume" type="button">Finish the last inscription</button></p></div>
@@ -86,6 +88,7 @@
     </div>
     <div class="dsw-recv hidden" id="h-qr-box"><img id="h-qr" alt="QR code for your spending address"><p class="small muted">Send DOGE to this address. Send Doginals to your vault address.</p></div>
     <div class="dsw-actions">
+      <button class="btn sm ghost" id="h-sign" type="button">Sign / verify</button>
       <button class="btn sm ghost" id="h-backup" type="button">Download backup</button>
       <button class="btn sm ghost" id="h-lock" type="button">Lock</button>
     </div>
@@ -189,6 +192,37 @@
     <a class="btn ghost block hidden" id="dr-view" target="_blank" rel="noopener">See the drop page</a>
     <button class="btn ghost block hidden" id="dr-cancel" type="button">Cancel the drop</button>
     <button class="btn ghost block" id="dr-back" type="button">Back</button>
+  </section>
+
+  <section id="v-history" class="hidden">
+    <h1>Activity</h1>
+    <p class="small muted">Your spending and vault addresses together. Moves between them show as your own transfers. Labels are remembered on this device.</p>
+    <ul class="dsw-tx" id="hs-list"></ul>
+    <button class="btn ghost block" id="hs-back" type="button">Back</button>
+  </section>
+
+  <section id="v-sign" class="hidden">
+    <h1>Sign or verify a message</h1>
+    <div class="dsw-seg" role="radiogroup" aria-label="Sign or verify">
+      <label><input type="radio" name="sg-mode" value="sign" checked> Sign</label>
+      <label><input type="radio" name="sg-mode" value="verify"> Verify</label>
+    </div>
+    <div id="sg-sign">
+      <div class="field"><label for="sg-addr">Sign with</label><select id="sg-addr"></select></div>
+      <div class="field"><label for="sg-msg">Message</label><textarea id="sg-msg" rows="4" spellcheck="false"></textarea></div>
+      <p class="note small">Signing proves you control this address. It can't move any coins, but only sign messages you understand: someone could ask you to sign a promise you don't mean.</p>
+      <button class="btn block" id="sg-go" type="button">Sign</button>
+      <div class="field hidden" id="sg-out-f"><label for="sg-out">Signature</label><textarea id="sg-out" rows="3" readonly spellcheck="false"></textarea>
+        <button class="btn sm ghost" type="button" data-copy="sg-out">Copy</button></div>
+    </div>
+    <div id="sg-verify" class="hidden">
+      <div class="field"><label for="vf-addr">Address</label><input id="vf-addr" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="vf-msg">Message</label><textarea id="vf-msg" rows="4" spellcheck="false"></textarea></div>
+      <div class="field"><label for="vf-sig">Signature</label><textarea id="vf-sig" rows="3" spellcheck="false"></textarea></div>
+      <button class="btn block" id="vf-go" type="button">Verify</button>
+      <p class="small" id="vf-out" role="status"></p>
+    </div>
+    <button class="btn ghost block" id="sg-back" type="button">Back</button>
   </section>
 
   <section id="v-bids" class="hidden">

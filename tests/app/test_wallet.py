@@ -194,3 +194,20 @@ def test_inscription_chain_is_checked_and_sent(app, client):
     app.config["FAKE_CHAIN_DOWN"] = True
     r = post({"hexes": d["hexes"], "own": [d["addr"]], "start": 2})
     assert r.status_code == 502 and r.json["sent"] == 2
+
+
+def test_history_merges_the_wallets_addresses(app, client):
+    _open(app)
+    spend, vault = "DDCyH9UkeJ6Kv8Jgz3eNhqZeud196bkGTL", "DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L"
+    app.config["FAKE_HISTORY"] = {
+        spend: [{"txid": "a" * 64, "delta_koinu": 50 * KOINU, "confirmations": 10, "time": "2026-12-14T10:00:00Z"},
+                {"txid": "b" * 64, "delta_koinu": -100_000 - 2_000_000, "confirmations": 0, "time": None}],
+        vault: [{"txid": "b" * 64, "delta_koinu": 100_000, "confirmations": 0, "time": None}],
+    }
+    r = client.get(f"/wallet/api/history?addresses={spend},{vault}").json
+    assert [i["txid"][0] for i in r["items"]] == ["b", "a"]                  # pending first
+    b = r["items"][0]
+    assert b["delta_koinu"] == -2_000_000 and sorted(b["addresses"]) == sorted([spend, vault])   # a move to the vault: only the fee left
+    assert client.get("/wallet/api/history?addresses=nope").status_code == 400
+    app.config["FAKE_CHAIN_DOWN"] = True
+    assert client.get(f"/wallet/api/history?addresses={spend}").status_code == 503

@@ -102,6 +102,29 @@ def connect():
     return render_template("wallet/connect.html", **_ctx())
 
 
+@bp.get("/api/history")
+def api_history():
+    """Recent transactions for the wallet's addresses, combined (moves between your own addresses net out)."""
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    addrs = [a for a in request.args.get("addresses", "").split(",") if is_p2pkh(a)][:3]
+    if not addrs:
+        return jsonify(ok=False, error="Not a Dogecoin address."), 400
+    rate_limit("wallet_coins")
+    merged = {}
+    try:
+        for a in addrs:
+            for t in walletchain.history(a):
+                e = merged.setdefault(t["txid"], {"txid": t["txid"], "delta_koinu": 0, "confirmations": t["confirmations"],
+                                                  "time": t["time"], "addresses": []})
+                e["delta_koinu"] += t["delta_koinu"]
+                e["addresses"].append(a)
+    except ChainError as e:
+        return jsonify(ok=False, error="Couldn't reach the Dogecoin network. Try again in a minute.", detail=str(e)[:200]), 503
+    items = sorted(merged.values(), key=lambda e: (e["confirmations"] != 0, e["confirmations"]))
+    return jsonify(ok=True, items=items[:60])
+
+
 @bp.get("/api/coins")
 def api_coins():
     if not _open():
