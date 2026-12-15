@@ -223,3 +223,14 @@ def test_rates_and_camera_policy(app, client):
     page = client.get("/wallet/")
     assert "camera=(self)" in page.headers["Permissions-Policy"]
     assert "camera=()" in client.get("/wallet/api/rates").headers.get("Permissions-Policy", "camera=()")
+
+
+def test_home_screen_app_files(app, client):
+    _open(app)
+    m = client.get("/wallet/manifest.webmanifest")
+    assert m.status_code == 200 and m.json["display"] == "standalone" and m.json["scope"] == "/wallet/"
+    sw = client.get("/wallet/sw.js")
+    assert sw.status_code == 200 and sw.headers["Service-Worker-Allowed"] == "/wallet/" and b"/wallet/api/" in sw.data
+    assert client.get("/wallet/offline").status_code == 200
+    csp = client.get("/wallet/").headers["Content-Security-Policy"]
+    assert "worker-src 'self'" in csp and "manifest-src 'self'" in csp

@@ -23,6 +23,12 @@
   <section id="v-setup" class="hidden">
     <h1>Your Dogecoin wallet</h1>
     <p class="muted">Non-custodial: your keys are created and kept on this device, locked with your passphrase. Dogecoin.Store never sees them and can't recover them.</p>
+    <div class="dsw-card hidden" id="c-adding">
+      <b>Add another account</b>
+      <div class="field"><label for="c-name">Account name</label><input id="c-name" maxlength="30" placeholder="Business"></div>
+      <span class="small muted">Each account has its own keys, addresses and backup file. It can use a different passphrase.</span>
+      <button class="btn ghost block" id="c-cancel" type="button">Cancel</button>
+    </div>
     <div class="dsw-card">
       <h2>Create a new wallet</h2>
       <div class="field"><label for="c-pass">Passphrase (at least 10 characters)</label><input id="c-pass" type="password" autocomplete="new-password"></div>
@@ -54,13 +60,22 @@
 
   <section id="v-unlock" class="hidden">
     <h1>Unlock</h1>
+    <div class="field hidden" id="u-acct-f"><label for="u-acct">Account</label><select id="u-acct"></select></div>
     <p class="muted small" id="u-addr"></p>
+    <button class="btn block hidden" id="u-pk" type="button">Unlock with passkey / Face ID</button>
     <div class="field"><label for="u-pass">Passphrase</label><input id="u-pass" type="password" autocomplete="current-password"></div>
     <button class="btn block" id="u-go" type="button">Unlock</button>
-    <button class="linkbtn" id="u-forget" type="button">Remove this wallet from this device…</button>
+    <button class="linkbtn" id="u-add" type="button">Add another account…</button>
+    <button class="linkbtn" id="u-forget" type="button">Remove this account from this device…</button>
   </section>
 
   <section id="v-home" class="hidden">
+    <div class="dsw-row"><button class="btn sm ghost" id="h-acct" type="button" aria-label="Switch account">My wallet ▾</button>
+      <button class="btn sm ghost hidden" id="h-install" type="button">Add to Home Screen</button></div>
+    <p class="small muted hidden" id="h-install-ios">To install: tap Share, then “Add to Home Screen”.</p>
+    <div class="dsw-card dsw-warn hidden" id="h-remind"><b>Check your backup</b>
+      <span class="small" id="h-remind-t">Make sure your key file and passphrase really open this wallet. It takes a minute and needs no internet.</span>
+      <div class="dsw-actions"><button class="btn sm" id="h-remind-go" type="button">Test my backup</button><button class="btn sm ghost" id="h-remind-later" type="button">Later</button></div></div>
     <div class="dsw-card dsw-bal">
       <div class="dsw-row"><span class="muted small">Spending</span><button class="btn sm ghost" id="h-eye" type="button" aria-pressed="false" aria-label="Hide balances">Hide</button></div>
       <b id="h-bal" class="amt">…</b>
@@ -77,6 +92,11 @@
     </div>
     <div class="dsw-card"><div class="dsw-row"><b>Activity</b><button class="btn sm ghost" id="h-history" type="button">See all</button></div>
       <ul class="dsw-tx" id="h-tx"></ul></div>
+    <div class="dsw-card"><div class="dsw-row"><b>Shared wallets</b><button class="btn sm" id="h-tnew" type="button">New</button></div>
+      <span class="small muted">Wallets that need 2 of 3 people to sign, for business and DOGExecutive funds.</span>
+      <ul class="dsw-list" id="h-tlist"></ul>
+      <button class="linkbtn" id="h-tkey" type="button">My key for shared wallets</button>
+      <div class="dsw-addr hidden" id="h-tkey-box"><code id="h-tkey-v"></code><button class="btn sm ghost" type="button" data-copy="h-tkey-v">Copy</button></div></div>
     <div class="dsw-card"><div class="dsw-row"><b>Inscribe</b><button class="btn sm" id="h-inscribe" type="button">New Doginal</button></div>
       <span class="small muted">Put an image or text on Dogecoin. It lands in your vault.</span>
       <p class="small hidden" id="h-ins-pending"><button class="btn sm ghost" id="h-ins-resume" type="button">Finish the last inscription</button></p></div>
@@ -90,6 +110,11 @@
     <div class="dsw-recv hidden" id="h-qr-box"><img id="h-qr" alt="QR code for your spending address"><p class="small muted">Send DOGE to this address. Send Doginals to your vault address.</p></div>
     <div class="dsw-actions">
       <button class="btn sm ghost" id="h-sign" type="button">Sign / verify</button>
+      <button class="btn sm ghost" id="h-sites" type="button">Connected sites</button>
+      <button class="btn sm ghost" id="h-pk" type="button">Passkey unlock</button>
+      <button class="btn sm ghost" id="h-recover" type="button">Test backup</button>
+      <button class="btn sm ghost" id="h-move" type="button">Move everything to a new key</button>
+      <button class="btn sm ghost" id="h-rename" type="button">Rename account</button>
       <label class="small">Show value in <select id="h-fiat-sel"><option value="CAD">CAD</option><option value="USD">USD</option><option value="">Off</option></select></label>
       <button class="btn sm ghost" id="h-backup" type="button">Download backup</button>
       <button class="btn sm ghost" id="h-lock" type="button">Lock</button>
@@ -281,6 +306,74 @@
     <button class="btn block hidden" id="by-go" type="button">Buy now</button>
     <button class="btn ghost block hidden" id="by-withdraw" type="button">Withdraw my bid</button>
     <button class="btn ghost block" id="by-back" type="button">Cancel</button>
+  </section>
+
+  <section id="v-sites" class="hidden">
+    <h1>Connected sites</h1>
+    <p class="small muted">Sites that asked this wallet to share an address, sign or pay. Revoking makes ÐWallet refuse their requests until you allow them again. Nothing is shared with a site in the background: every request still needs your approval.</p>
+    <ul class="dsw-list" id="st-list"></ul>
+    <button class="btn ghost block" id="st-back" type="button">Back</button>
+  </section>
+
+  <section id="v-recover" class="hidden">
+    <h1>Test your backup</h1>
+    <p class="small muted">Pick your key file and type its passphrase. ÐWallet checks that it opens <b>this</b> wallet. Nothing is sent anywhere.</p>
+    <div class="field"><label for="rc-file">Key file (.json)</label><input id="rc-file" type="file" accept=".json,application/json"></div>
+    <div class="field"><label for="rc-pass">Its passphrase</label><input id="rc-pass" type="password" autocomplete="off"></div>
+    <button class="btn block" id="rc-go" type="button">Check</button>
+    <p id="rc-out" role="status"></p>
+    <button class="btn ghost block" id="rc-back" type="button">Back</button>
+  </section>
+
+  <section id="v-move" class="hidden">
+    <h1>Move everything to a new key</h1>
+    <p class="small">Use this if your passphrase or key file may have been seen by someone else, or this device was lost or hacked. ÐWallet makes brand-new keys and sends all your DOGE and every Doginal to them in one payment.</p>
+    <div id="mv-1">
+      <div class="field"><label for="mv-pass">Passphrase for the new keys (at least 10 characters)</label><input id="mv-pass" type="password" autocomplete="new-password"></div>
+      <div class="field"><label for="mv-pass2">Again</label><input id="mv-pass2" type="password" autocomplete="new-password"></div>
+      <button class="btn block" id="mv-make" type="button">Make new keys</button>
+    </div>
+    <div id="mv-2" class="hidden">
+      <p class="small">New addresses:<br><code id="mv-addrs"></code></p>
+      <button class="btn block" id="mv-dl" type="button">Download the new key file</button>
+      <label class="check"><input type="checkbox" id="mv-ok"> I saved the new key file and remember its passphrase</label>
+      <button class="btn ghost block" id="mv-review" type="button" disabled>Review the move</button>
+    </div>
+    <div id="mv-3" class="hidden">
+      <dl class="dsw-sum" id="mv-sum"></dl>
+      <p class="small muted">Coins that hold (or may hold) a Doginal each go whole to the new vault, so every Doginal arrives intact. This can't be undone.</p>
+      <button class="btn block" id="mv-go" type="button">Move everything now</button>
+    </div>
+    <button class="btn ghost block" id="mv-back" type="button">Cancel</button>
+  </section>
+
+  <section id="v-tnew" class="hidden">
+    <h1>New shared wallet</h1>
+    <p class="small muted">Everyone shares their “key for shared wallets” from their own ÐWallet (Home → Shared wallets). Nobody shares a private key. Payments need the number of signatures you choose.</p>
+    <div class="field"><label for="tn-name">Name</label><input id="tn-name" maxlength="60" placeholder="DOGExecutive treasury"></div>
+    <div class="field"><label>You</label><code id="tn-me" class="small"></code></div>
+    <div id="tn-others"></div>
+    <button class="btn sm ghost" id="tn-more" type="button">+ Add a person</button>
+    <div class="field"><label for="tn-m">Signatures needed for a payment</label><select id="tn-m"></select></div>
+    <p class="small" id="tn-preview"></p>
+    <button class="btn block" id="tn-go" type="button">Create shared wallet</button>
+    <button class="btn ghost block" id="tn-back" type="button">Cancel</button>
+  </section>
+
+  <section id="v-treasury" class="hidden">
+    <h1 id="tr2-name">Shared wallet</h1>
+    <p class="small muted" id="tr2-rule"></p>
+    <div class="dsw-card dsw-bal"><span class="muted small">Balance</span><b id="tr2-bal" class="amt">…</b><span class="small muted amt" id="tr2-fiat"></span>
+      <div class="dsw-addr"><code id="tr2-addr"></code><button class="btn sm ghost" type="button" data-copy="tr2-addr">Copy</button></div></div>
+    <div class="dsw-card"><b>Members</b><ul class="dsw-list small" id="tr2-members"></ul></div>
+    <div class="dsw-card"><b>Propose a payment</b>
+      <div class="field"><label for="tr2-to">To (Dogecoin address)</label><input id="tr2-to" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="tr2-amt">Amount (DOGE)</label><input id="tr2-amt" inputmode="decimal" autocomplete="off"></div>
+      <div class="field"><label for="tr2-memo">What it's for</label><input id="tr2-memo" maxlength="140"></div>
+      <button class="btn ghost" id="tr2-propose" type="button">Propose and sign</button></div>
+    <div class="dsw-card"><b>Payments</b><ul class="dsw-list" id="tr2-props"></ul></div>
+    <button class="btn ghost block" id="tr2-refresh" type="button">Refresh</button>
+    <button class="btn ghost block" id="tr2-back" type="button">Back</button>
   </section>
 
   <section id="v-done" class="hidden">

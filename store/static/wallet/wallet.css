@@ -52,3 +52,9 @@ body.dsw-hidden .amt,body.dsw-hidden #cf-sum dd,body.dsw-hidden .dsw-tx-a{filter
 .dsw-warn{padding:.5rem .7rem;border-radius:8px;background:rgba(240,180,0,.14);border:1px solid rgba(240,180,0,.5)}
 .dsw-warn.bad{background:rgba(220,40,40,.14);border-color:rgba(220,40,40,.6);font-weight:600}
 .dsw-video{width:100%;max-height:300px;border-radius:10px;background:#000;object-fit:cover;margin:.5rem 0}
+.dsw-ok{padding:.5rem .7rem;border-radius:8px;background:rgba(60,180,90,.14);border:1px solid rgba(60,180,90,.5)}
+.dsw-list li.dsw-prop{display:block}
+.dsw-prop{padding:.6rem 0;border-bottom:1px solid rgba(255,255,255,.08);word-break:break-all}
+.dsw-tn input+input{margin-top:.35rem}
+#mv-addrs{white-space:pre-wrap;word-break:break-all}
+#v-home>.dsw-row{margin-bottom:.6rem}

@@ -1,20 +1,52 @@
 // Saved wallet on this device (encrypted key files only), unlocking, and the wallet's small server API.
 import * as W from './core.js';
 
-const KEY = 'dsw.v1';
+const KEY = 'dsw.v1', ACCTS = 'dsw.accounts.v1';
 export const csrf = () => document.querySelector('meta[name=csrf]')?.content || '';
+const valid = (v) => v && v.spend?.type === W.BLOB_TYPE;
 
-export function saved() {
-  try { const v = JSON.parse(localStorage.getItem(KEY) || 'null'); return v && v.spend?.type === W.BLOB_TYPE ? v : null; } catch { return null; }
+// ---------- accounts: several wallets on one device, each with its own keys (and passphrase) ----------
+// { active, list: [{ id, name, v, passkey?, tested?, backedUp? }] }. The single-wallet format (dsw.v1) is moved in.
+function book() {
+  let b = null;
+  try { b = JSON.parse(localStorage.getItem(ACCTS) || 'null'); } catch { b = null; }
+  if (!b || !Array.isArray(b.list)) {
+    b = { active: null, list: [] };
+    try { const old = JSON.parse(localStorage.getItem(KEY) || 'null'); if (valid(old)) { b.list.push({ id: 'a1', name: 'My wallet', v: old }); b.active = 'a1'; } } catch { /* none */ }
+  }
+  b.list = b.list.filter((a) => valid(a.v));
+  if (!b.list.some((a) => a.id === b.active)) b.active = b.list[0]?.id || null;
+  return b;
 }
-export function save(v) { localStorage.setItem(KEY, JSON.stringify(v)); }
-export function forget() { localStorage.removeItem(KEY); }
+function keep(b) {
+  localStorage.setItem(ACCTS, JSON.stringify(b));
+  const a = b.list.find((x) => x.id === b.active);
+  if (a) localStorage.setItem(KEY, JSON.stringify(a.v)); else localStorage.removeItem(KEY);   // older pages still read dsw.v1
+}
+export const accounts = () => book().list.map(({ id, name, v, passkey, tested, backedUp }) => ({ id, name, address: v.spend.address, passkey: !!passkey, tested, backedUp }));
+export const account = () => { const b = book(); return b.list.find((a) => a.id === b.active) || null; };
+export function useAccount(id) { const b = book(); if (b.list.some((a) => a.id === id)) { b.active = id; keep(b); } }
+export function updateAccount(fn, id = null) { const b = book(); const a = b.list.find((x) => x.id === (id || b.active)); if (a) { fn(a); keep(b); } }
+export function saved() { return account()?.v || null; }
+// asNew: add another account instead of replacing the active one's keys.
+export function save(v, { asNew = false, name = '' } = {}) {
+  const b = book();
+  const a = !asNew && b.list.find((x) => x.id === b.active);
+  if (a) a.v = v;
+  else {
+    const id = 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    b.list.push({ id, name: (name || (b.list.length ? `Wallet ${b.list.length + 1}` : 'My wallet')).slice(0, 30), v });
+    b.active = id;
+  }
+  keep(b);
+}
+export function forget() { const b = book(); b.list = b.list.filter((a) => a.id !== b.active); b.active = b.list[0]?.id || null; keep(b); }
 
 // Both keys share one passphrase. The vault is created alongside the spending key.
-export async function create(pass, spendKey = null) {
+export async function create(pass, spendKey = null, opts = {}) {
   const spend = spendKey || await W.generateKey(), vault = await W.generateKey();
   const v = { v: 1, created: Date.now(), spend: await W.encryptKey(spend, pass), vault: await W.encryptKey(vault, pass) };
-  save(v);
+  save(v, opts);
   return { v, keys: { spend, vault } };
 }
 
@@ -25,8 +57,8 @@ export async function unlock(pass) {
   return { spend, vault };
 }
 
-export function backupFile() {
-  const v = saved(); if (!v) return null;
+export function backupFile(v = saved()) {
+  if (!v) return null;
   const body = JSON.stringify({ wallet: 'ÐWallet', note: 'Encrypted with your passphrase. Keep it safe; anyone with this file AND your passphrase controls your DOGE.', ...v }, null, 2);
   return new Blob([body], { type: 'application/json' });
 }
@@ -141,3 +173,69 @@ export function parsePayUri(text) {
   const amount = q.get('amount');
   return { address: m[1], amount: amount && /^\d+(\.\d{1,8})?$/.test(amount) ? amount : null, label: (q.get('label') || q.get('message') || '').slice(0, 60) };
 }
+
+// ---------- connected sites (which sites asked this wallet to sign or pay; revoke any) ----------
+const SITES = 'dsw.sites.v1';
+function siteBook() { try { return { sites: {}, revoked: {}, ...JSON.parse(localStorage.getItem(SITES) || '{}') }; } catch { return { sites: {}, revoked: {} }; } }
+function siteKeep(b) { try { localStorage.setItem(SITES, JSON.stringify(b)); } catch { /* storage blocked */ } }
+export function sites() {
+  const b = siteBook();
+  return Object.entries(b.sites).map(([origin, s]) => ({ origin, ...s })).sort((x, y) => y.last - x.last);
+}
+export function siteUsed(origin, kind, address) {
+  const b = siteBook(), s = b.sites[origin] || { first: Date.now(), kinds: {}, addresses: [] };
+  s.last = Date.now(); s.kinds[kind] = (s.kinds[kind] || 0) + 1;
+  if (address && !s.addresses.includes(address)) s.addresses = [...s.addresses, address].slice(-6);
+  b.sites[origin] = s; delete b.revoked[origin]; siteKeep(b);
+}
+export const siteRevoked = (origin) => !!siteBook().revoked[origin];
+export function revokeSite(origin) { const b = siteBook(); delete b.sites[origin]; b.revoked[origin] = Date.now(); siteKeep(b); }
+export function allowSite(origin) { const b = siteBook(); delete b.revoked[origin]; siteKeep(b); }
+
+// ---------- passkey / Face ID unlock ----------
+// The passkey's PRF output (a secret only that passkey can produce, after Face ID / fingerprint) encrypts the
+// passphrase on this device. No server is involved; the passphrase still works as before.
+const b64 = (u8) => btoa(String.fromCharCode(...new Uint8Array(u8)));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+export const passkeySupported = () => !!(window.PublicKeyCredential && navigator.credentials?.create);
+async function prfKey(secret) {
+  return crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', secret), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+async function prfFor(credId, salt) {
+  const a = await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname,
+    allowCredentials: [{ type: 'public-key', id: credId }], userVerification: 'required', extensions: { prf: { eval: { first: salt } } } } });
+  const out = a?.getClientExtensionResults?.().prf?.results?.first;
+  if (!out) throw new Error('This phone or browser can’t unlock with a passkey yet. Keep using your passphrase.');
+  return new Uint8Array(out);
+}
+export async function enablePasskey(pass) {
+  const acct = account(); if (!acct) throw new Error('No wallet on this device.');
+  await unlock(pass);                                           // only the right passphrase gets stored
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const cred = await navigator.credentials.create({ publicKey: {
+    rp: { name: 'ÐWallet', id: location.hostname }, challenge: crypto.getRandomValues(new Uint8Array(32)),
+    user: { id: crypto.getRandomValues(new Uint8Array(16)), name: `ÐWallet ${acct.name}`, displayName: `ÐWallet: ${acct.name}` },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' }, extensions: { prf: { eval: { first: salt } } } } });
+  const credId = new Uint8Array(cred.rawId);
+  let secret = cred.getClientExtensionResults?.().prf?.results?.first;
+  secret = secret ? new Uint8Array(secret) : await prfFor(credId, salt);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await prfKey(secret), new TextEncoder().encode(pass));
+  updateAccount((a) => { a.passkey = { id: b64(credId), salt: b64(salt), iv: b64(iv), ct: b64(ct) }; });
+}
+export async function unlockWithPasskey() {
+  const pk = account()?.passkey; if (!pk) throw new Error('No passkey set up for this wallet.');
+  const secret = await prfFor(unb64(pk.id), unb64(pk.salt));
+  let pass;
+  try { pass = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(pk.iv) }, await prfKey(secret), unb64(pk.ct))); }
+  catch { throw new Error('That passkey didn’t open this wallet. Use your passphrase.'); }
+  return unlock(pass);
+}
+export function disablePasskey() { updateAccount((a) => { delete a.passkey; }); }
+
+// ---------- shared wallets (multisig) ----------
+export const treasuries = (pubs) => api(`/wallet/api/treasuries?pubs=${encodeURIComponent(pubs.join(','))}`);
+export const treasury = (id) => api(`/wallet/api/treasuries/${encodeURIComponent(id)}`);
+export const createTreasury = (body) => post('/wallet/api/treasuries', body);
+export const treasuryAct = (id, action, body) => post(`/wallet/api/treasuries/${encodeURIComponent(id)}/${action}`, body);

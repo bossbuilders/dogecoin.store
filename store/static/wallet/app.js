@@ -4,8 +4,8 @@ import * as V from './vault.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign'];
-let keys = null, idle = 0, pending = null;
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'treasury'];
+let keys = null, idle = 0, pending = null, adding = false;
 
 function show(v) { for (const x of views) $('#v-' + x).classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
 function msg(t, err = false) { const m = $('#msg'); m.textContent = t; m.classList.toggle('err', err); }
@@ -25,31 +25,49 @@ function start() {
   }
   if (main.dataset.open !== '1') return show('closed');
   const v = V.saved();
-  if (!v) return show('setup');
+  if (!v) { adding = false; return showSetup(); }
+  const list = V.accounts(), acct = V.account();
+  $('#u-acct').textContent = '';
+  for (const a of list) { const o = document.createElement('option'); o.value = a.id; o.textContent = a.name; $('#u-acct').appendChild(o); }
+  $('#u-acct').value = acct.id;
+  $('#u-acct-f').classList.toggle('hidden', list.length < 2);
   $('#u-addr').textContent = `Address ${v.spend.address}`;
+  $('#u-pk').classList.toggle('hidden', !acct.passkey);
   show('unlock'); $('#u-pass').focus();
 }
+function showSetup() {
+  $('#c-adding').classList.toggle('hidden', !adding);
+  show('setup');
+}
+$('#u-acct').addEventListener('change', (e) => { V.useAccount(e.target.value); start(); });
+$('#u-add').addEventListener('click', () => { adding = true; $('#c-name').value = ''; showSetup(); });
+$('#c-cancel').addEventListener('click', () => { adding = false; start(); });
+$('#u-pk').addEventListener('click', (e) => busy(e.target, async () => { keys = await V.unlockWithPasskey(); afterUnlock(); }));
+const addOpts = () => (adding ? { asNew: true, name: $('#c-name').value.trim() } : {});
 
 // ---------- create / import ----------
 $('#c-go').addEventListener('click', (e) => busy(e.target, async () => {
   const p = $('#c-pass').value;
   if (p.length < 10) throw new Error('Use a passphrase of at least 10 characters.');
   if (p !== $('#c-pass2').value) throw new Error('The passphrases don’t match.');
-  keys = (await V.create(p)).keys; $('#c-pass').value = $('#c-pass2').value = '';
+  keys = (await V.create(p, null, addOpts())).keys; $('#c-pass').value = $('#c-pass2').value = ''; adding = false;
   show('backup');
 }));
 $('#i-file').addEventListener('change', async (e) => { const f = e.target.files[0]; if (f) $('#i-text').value = await f.text(); });
 $('#i-go').addEventListener('click', (e) => busy(e.target, async () => {
   const parsed = V.parseKeyFile($('#i-text').value), p = $('#i-pass').value;
   const spend = await W.decryptKey(parsed.spend, p);
-  if (parsed.vault) { const vault = await W.decryptKey(parsed.vault, p); V.save({ v: 1, created: Date.now(), spend: parsed.spend, vault: parsed.vault }); keys = { spend, vault }; }
-  else keys = (await V.create(p, spend)).keys;
+  const dup = V.accounts().find((a) => a.address === spend.address);
+  if (dup && adding) throw new Error(`That wallet is already here as “${dup.name}”.`);
+  if (parsed.vault) { const vault = await W.decryptKey(parsed.vault, p); V.save({ v: 1, created: Date.now(), spend: parsed.spend, vault: parsed.vault }, addOpts()); keys = { spend, vault }; }
+  else keys = (await V.create(p, spend, addOpts())).keys;
+  adding = false;
   $('#i-pass').value = $('#i-text').value = '';
   show(parsed.vault ? 'home' : 'backup'); if (parsed.vault) home();
 }));
 $('#w-go').addEventListener('click', (e) => busy(e.target, async () => {
   const spend = await W.keyFromWIF($('#w-wif').value);
-  keys = (await V.create($('#w-pass').value, spend)).keys; $('#w-wif').value = $('#w-pass').value = '';
+  keys = (await V.create($('#w-pass').value, spend, addOpts())).keys; $('#w-wif').value = $('#w-pass').value = ''; adding = false;
   show('backup');
 }));
 
@@ -59,6 +77,7 @@ function download() {
   const a = document.createElement('a'); a.href = URL.createObjectURL(b);
   a.download = `dogecoin-store-wallet-${(V.saved().spend.address || '').slice(0, 8)}.json`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  V.updateAccount((x) => { x.backedUp = Date.now(); });
 }
 $('#b-dl').addEventListener('click', download);
 $('#x-dl').addEventListener('click', download);
@@ -71,9 +90,9 @@ $('#b-done').addEventListener('click', () => afterUnlock());
 $('#u-go').addEventListener('click', (e) => busy(e.target, async () => { keys = await V.unlock($('#u-pass').value); $('#u-pass').value = ''; afterUnlock(); }));
 $('#u-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#u-go').click(); });
 $('#u-forget').addEventListener('click', () => {
-  if (!confirm('Remove this wallet from this device? You can only get it back with your key file and passphrase.')) return;
+  if (!confirm(`Remove “${V.account().name}” from this device? You can only get it back with its key file and passphrase.`)) return;
   if (!confirm('Have you downloaded your key file? Without it, any DOGE in this wallet is lost.')) return;
-  V.forget(); keys = null; show('setup');
+  V.forget(); keys = null; start();
 });
 function lock() { keys = null; start(); }
 $('#h-lock').addEventListener('click', lock);
@@ -91,6 +110,7 @@ idle = Date.now();
 async function home() {
   if (!keys) return start();
   $('#h-addr').textContent = keys.spend.address;
+  homeExtras();
   listTrades();
   loadActivity(5).catch(() => {});
   listDrops().catch(() => {});
@@ -897,5 +917,258 @@ function openPayLink() {
   show('send'); fillContacts(); $('#s-to').value = payLink.address; if (payLink.amount) $('#s-amt').value = payLink.amount;
   $('#s-to').dispatchEvent(new Event('input')); $('#s-amt').dispatchEvent(new Event('input')); payLink = null; return true;
 }
+
+
+// ---------- accounts, install, passkey, recovery reminder ----------
+const DAY = 86400000;
+function homeExtras() {
+  const acct = V.account();
+  $('#h-acct').textContent = `${acct.name} ▾`;
+  const due = !acct.tested || Date.now() - acct.tested > 90 * DAY;
+  const snoozed = (acct.remindAfter || 0) > Date.now();
+  $('#h-remind').classList.toggle('hidden', !due || snoozed);
+  $('#h-remind-t').textContent = acct.tested ? `Your last backup test was ${Math.floor((Date.now() - acct.tested) / DAY)} days ago. Test it again so you know it still works.`
+    : 'Make sure your key file and passphrase really open this wallet. It takes a minute and needs no internet.';
+  $('#h-pk').textContent = acct.passkey ? 'Turn off passkey unlock' : 'Passkey / Face ID unlock';
+  $('#h-pk').classList.toggle('hidden', !V.passkeySupported());
+  $('#h-tkey-v').textContent = W.hex(keys.spend.pub);
+  listTreasuries().catch(() => {});
+}
+$('#h-acct').addEventListener('click', () => { lock(); });
+$('#h-rename').addEventListener('click', () => {
+  const n = prompt('Name for this account', V.account().name); if (!n || !n.trim()) return;
+  V.updateAccount((a) => { a.name = n.trim().slice(0, 30); }); homeExtras();
+});
+$('#h-remind-go').addEventListener('click', () => openRecover());
+$('#h-remind-later').addEventListener('click', () => { V.updateAccount((a) => { a.remindAfter = Date.now() + 7 * DAY; }); homeExtras(); });
+$('#h-pk').addEventListener('click', (e) => busy(e.target, async () => {
+  if (V.account().passkey) { if (confirm('Turn off passkey unlock for this account? You’ll unlock with your passphrase.')) V.disablePasskey(); return homeExtras(); }
+  const pass = prompt('Type your passphrase once more. Your passkey (Face ID, fingerprint or phone PIN) will unlock with it from now on.');
+  if (!pass) return;
+  await V.enablePasskey(pass);
+  homeExtras(); msg('Passkey unlock is on for this account on this device.');
+}).then(() => keys && homeExtras()));
+// Add to Home Screen
+let installEvt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('#h-install').classList.remove('hidden'); });
+$('#h-install').addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; $('#h-install').classList.add('hidden'); });
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+if (!standalone && /iPhone|iPad|iPod/.test(navigator.userAgent)) $('#h-install-ios').classList.remove('hidden');
+if ('serviceWorker' in navigator && !insecure) navigator.serviceWorker.register(main.dataset.sw || '/wallet/sw.js', { scope: '/wallet/' }).catch(() => {});
+
+// ---------- connected sites ----------
+const KIND_NAMES = { address: 'saw your address', sign: 'signed messages', link: 'linked your Doginals', pay: 'payments' };
+function listSites() {
+  const ul = $('#st-list'); ul.textContent = '';
+  const list = V.sites();
+  if (!list.length) { const li = document.createElement('li'); li.className = 'small muted'; li.textContent = 'No sites have used this wallet yet.'; ul.appendChild(li); }
+  for (const s of list) {
+    const li = document.createElement('li'); li.className = 'dsw-row';
+    const l = document.createElement('span');
+    const b = document.createElement('b'); b.textContent = s.origin.replace(/^https?:\/\//, '');
+    const d = document.createElement('span'); d.className = 'small muted';
+    d.textContent = ' ' + Object.entries(s.kinds).map(([k, n]) => `${KIND_NAMES[k] || k} ×${n}`).join(', ') + ` · last ${new Date(s.last).toLocaleDateString()}`;
+    l.append(b, document.createElement('br'), d);
+    const x = document.createElement('button'); x.className = 'btn sm ghost'; x.type = 'button'; x.textContent = 'Revoke';
+    x.addEventListener('click', () => { if (confirm(`Disconnect ${b.textContent}? ÐWallet will refuse its requests until you allow it again.`)) { V.revokeSite(s.origin); listSites(); } });
+    li.append(l, x); ul.appendChild(li);
+  }
+}
+$('#h-sites').addEventListener('click', () => { listSites(); show('sites'); });
+$('#st-back').addEventListener('click', () => { show('home'); home(); });
+
+// ---------- recovery check ----------
+function openRecover() { $('#rc-out').textContent = ''; $('#rc-pass').value = ''; $('#rc-file').value = ''; show('recover'); }
+$('#h-recover').addEventListener('click', openRecover);
+$('#rc-back').addEventListener('click', () => { show('home'); home(); });
+$('#rc-go').addEventListener('click', (e) => busy(e.target, async () => {
+  const f = $('#rc-file').files[0]; if (!f) throw new Error('Pick your key file first.');
+  const parsed = V.parseKeyFile(await f.text());
+  const pass = $('#rc-pass').value; $('#rc-pass').value = '';
+  let spend;
+  try { spend = await W.decryptKey(parsed.spend, pass); } catch { throw new Error('That passphrase doesn’t open this key file.'); }
+  const out = $('#rc-out');
+  if (spend.address !== keys.spend.address) { out.className = 'dsw-warn bad'; out.textContent = `This key file opens a different wallet (${spend.address}). Find the file for ${keys.spend.address}, or download a fresh backup.`; return; }
+  const vault = parsed.vault ? await W.decryptKey(parsed.vault, pass).catch(() => null) : null;
+  if (keys.vault && vault?.address !== keys.vault.address) { out.className = 'dsw-warn'; out.textContent = 'This file opens your spending address but not your vault. Download a fresh backup so the vault (and your Doginals) are covered.'; return; }
+  V.updateAccount((a) => { a.tested = Date.now(); delete a.remindAfter; });
+  out.className = 'dsw-ok'; out.textContent = '✓ Your backup works. It opens this wallet. Keep it somewhere safe and offline.';
+}));
+
+// ---------- move everything to a new key ----------
+let moving = null;
+$('#h-move').addEventListener('click', () => {
+  moving = null; for (const id of ['mv-2', 'mv-3']) $('#' + id).classList.add('hidden'); $('#mv-1').classList.remove('hidden');
+  $('#mv-ok').checked = false; $('#mv-review').disabled = true; show('move');
+});
+$('#mv-back').addEventListener('click', () => { moving = null; show('home'); home(); });
+$('#mv-make').addEventListener('click', (e) => busy(e.target, async () => {
+  const p = $('#mv-pass').value;
+  if (p.length < 10) throw new Error('Use a passphrase of at least 10 characters.');
+  if (p !== $('#mv-pass2').value) throw new Error('The passphrases don’t match.');
+  const spend = await W.generateKey(), vault = await W.generateKey();
+  moving = { keys: { spend, vault }, v: { v: 1, created: Date.now(), spend: await W.encryptKey(spend, p), vault: await W.encryptKey(vault, p) } };
+  $('#mv-pass').value = $('#mv-pass2').value = '';
+  $('#mv-addrs').textContent = `Spending ${spend.address}\nVault ${vault.address}`;
+  $('#mv-1').classList.add('hidden'); $('#mv-2').classList.remove('hidden');
+}));
+$('#mv-dl').addEventListener('click', () => {
+  const b = V.backupFile(moving.v), a = document.createElement('a'); a.href = URL.createObjectURL(b);
+  a.download = `dogecoin-store-wallet-${moving.keys.spend.address.slice(0, 8)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  moving.saved = true;
+});
+$('#mv-ok').addEventListener('change', (e) => { $('#mv-review').disabled = !(e.target.checked && moving?.saved); });
+$('#mv-review').addEventListener('click', (e) => busy(e.target, async () => {
+  const from = [keys.spend, keys.vault].filter(Boolean), coins = [];
+  for (const k of from) for (const c of (await V.coins(k.address)).coins) coins.push({ ...c, address: k.address });
+  moving.built = await W.buildSweep({ coins, keyOf: (a) => from.find((k) => k.address === a), toSpend: moving.keys.spend.address, toVault: moving.keys.vault.address });
+  const s = $('#mv-sum'); s.textContent = '';
+  for (const [k, v] of [['Coins moved', String(coins.length)], ['Doginal coins → new vault', String(moving.built.doginalCoins)],
+    ['DOGE → new spending address', doge(moving.built.doge) + fiatText(moving.built.doge, ' ≈ ')], ['Network fee', doge(moving.built.fee)]]) {
+    const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; s.append(dt, dd);
+  }
+  $('#mv-2').classList.add('hidden'); $('#mv-3').classList.remove('hidden');
+}));
+$('#mv-go').addEventListener('click', (e) => busy(e.target, async () => {
+  if (!moving?.built) return;
+  const own = [keys.spend.address, keys.vault?.address, moving.keys.spend.address, moving.keys.vault.address].filter(Boolean);
+  const r = await V.send(moving.built.hex, own, 'Moved everything to new keys');
+  const old = V.account();
+  V.updateAccount((a) => { a.name = `${old.name} (old, moved)`.slice(0, 30); });
+  V.save(moving.v, { asNew: true, name: old.name });
+  V.updateAccount((a) => { a.backedUp = Date.now(); });
+  keys = moving.keys; moving = null;
+  $('#d-txid').textContent = r.txid; $('#d-link').href = V.explorer(r.txid);
+  show('done'); msg('Done. This wallet now uses the new keys. The old one is kept as “(old, moved)” so you can check it’s empty, then remove it.');
+}));
+
+// ---------- shared wallets (multisig) ----------
+let tCurrent = null;
+async function listTreasuries() {
+  const r = await V.treasuries([W.hex(keys.spend.pub)]), ul = $('#h-tlist'); ul.textContent = '';
+  for (const t of r.items) {
+    const li = document.createElement('li'); const b = document.createElement('button'); b.type = 'button'; b.className = 'linkbtn';
+    b.textContent = `${t.name} · ${t.m} of ${t.n}`; b.addEventListener('click', () => openTreasury(t.id)); li.appendChild(b); ul.appendChild(li);
+  }
+}
+$('#h-tkey').addEventListener('click', () => $('#h-tkey-box').classList.toggle('hidden'));
+function tOtherRow() {
+  const d = document.createElement('div'); d.className = 'field dsw-tn';
+  d.innerHTML = '<label>Person’s name and key</label><input class="tn-n" maxlength="40" placeholder="Name"><input class="tn-k" spellcheck="false" autocomplete="off" placeholder="Key for shared wallets (66 characters)">';
+  d.querySelector('.tn-k').addEventListener('input', tPreview); $('#tn-others').appendChild(d); tM();
+}
+function tKeys() { return [W.hex(keys.spend.pub), ...[...document.querySelectorAll('#tn-others .tn-k')].map((i) => i.value.trim().toLowerCase()).filter(Boolean)]; }
+function tM() {
+  const n = 1 + document.querySelectorAll('#tn-others .tn-k').length, sel = $('#tn-m'), cur = Number(sel.value) || 2; sel.textContent = '';
+  for (let m = 1; m <= n; m++) { const o = document.createElement('option'); o.value = m; o.textContent = `${m} of ${n}`; sel.appendChild(o); }
+  sel.value = String(Math.min(Math.max(cur, 2), n)); tPreview();
+}
+async function tPreview() {
+  try { const r = W.multisigScript(tKeys(), Number($('#tn-m').value)); $('#tn-preview').textContent = 'Address: ' + await W.multisigAddress(r); }
+  catch (e) { $('#tn-preview').textContent = tKeys().length > 1 ? e.message : ''; }
+}
+$('#tn-m').addEventListener('change', tPreview);
+$('#h-tnew').addEventListener('click', () => {
+  if (!keys.spend.compressed) return msg('This wallet’s key is an older (uncompressed) kind that shared wallets can’t use. Make a new account for it.', true);
+  $('#tn-me').textContent = W.hex(keys.spend.pub); $('#tn-others').textContent = ''; $('#tn-name').value = '';
+  tOtherRow(); tOtherRow(); show('tnew');
+});
+$('#tn-more').addEventListener('click', tOtherRow);
+$('#tn-back').addEventListener('click', () => { show('home'); home(); });
+$('#tn-go').addEventListener('click', (e) => busy(e.target, async () => {
+  const redeem = W.hex(W.multisigScript(tKeys(), Number($('#tn-m').value)));
+  const names = {}; for (const d of document.querySelectorAll('#tn-others .dsw-tn')) { const k = d.querySelector('.tn-k').value.trim().toLowerCase(); if (k) names[k] = d.querySelector('.tn-n').value.trim(); }
+  names[W.hex(keys.spend.pub)] = V.account().name;
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.create', redeem });
+  const r = await V.createTreasury({ redeem, pub: W.hex(keys.spend.pub), ts, sig, name: $('#tn-name').value.trim(), names });
+  openTreasury(r.id);
+}));
+$('#tr2-back').addEventListener('click', () => { tCurrent = null; show('home'); home(); });
+$('#tr2-refresh').addEventListener('click', (e) => busy(e.target, () => openTreasury(tCurrent.id)));
+async function openTreasury(id) {
+  const t = await V.treasury(id); tCurrent = t;
+  show('treasury');
+  $('#tr2-name').textContent = t.name; $('#tr2-addr').textContent = t.address;
+  $('#tr2-rule').textContent = `Payments need ${t.m} of ${t.n} signatures.`;
+  const ml = $('#tr2-members'); ml.textContent = '';
+  for (const m of t.members) { const li = document.createElement('li'); li.textContent = `${m.name || 'Member'}${m.pub === W.hex(keys.spend.pub) ? ' (you)' : ''} · ${m.pub.slice(0, 10)}…`; ml.appendChild(li); }
+  const c = await V.coins(t.address); t.coins = c.coins;
+  const total = c.coins.reduce((a, x) => a + BigInt(x.koinu), 0n);
+  $('#tr2-bal').textContent = doge(total); showFiat('#tr2-fiat', total);
+  await renderProposals(t);
+}
+// What a proposal really does, read from the transaction itself (not from the server's summary).
+async function readProposal(t, p) {
+  const tx = W.parseTx(p.unsigned), byOut = new Map(t.coins.map((c) => [`${c.txid}:${c.vout}`, BigInt(c.koinu)]));
+  let inSum = 0n, unknown = 0;
+  for (const i of tx.vin) { const v = byOut.get(`${i.txid}:${i.vout}`); if (v == null) unknown++; else inSum += v; }
+  const pays = []; let outSum = 0n, back = 0n;
+  for (const o of tx.vout) { const a = await W.addressOfScript(o.script); outSum += o.value; if (a === t.address) back += o.value; else pays.push({ address: a, koinu: o.value }); }
+  return { pays, fee: unknown ? null : inSum - outSum, unknown, sent: outSum - back };
+}
+async function renderProposals(t) {
+  const ul = $('#tr2-props'); ul.textContent = '';
+  const me = W.hex(keys.spend.pub);
+  if (!t.proposals.length) { const li = document.createElement('li'); li.className = 'small muted'; li.textContent = 'No payments yet.'; ul.appendChild(li); }
+  for (const p of t.proposals) {
+    const li = document.createElement('li'); li.className = 'dsw-prop';
+    const info = await readProposal(t, p).catch(() => null);
+    const n = Object.keys(p.sigs).length;
+    const head = document.createElement('b');
+    head.textContent = info ? info.pays.map((x) => `${doge(x.koinu)} → ${x.address}`).join(', ') : 'Unreadable payment';
+    const sub = document.createElement('span'); sub.className = 'small muted';
+    sub.textContent = ` ${p.memo ? '“' + p.memo + '” · ' : ''}${p.status === 'open' ? `${n} of ${t.m} signatures` : p.status}${info && info.fee != null ? ` · fee ${doge(info.fee)}` : ''}`;
+    li.append(head, document.createElement('br'), sub);
+    if (p.status === 'open') {
+      const row = document.createElement('div'); row.className = 'dsw-actions';
+      if (!p.sigs[me]) row.appendChild(btn('Sign', () => signProposal(t, p, info)));
+      if (n >= t.m) row.appendChild(btn('Send', () => sendProposal(t, p)));
+      row.appendChild(btn('Cancel', async () => {
+        if (!confirm('Cancel this proposed payment?')) return;
+        const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.cancel', treasury: t.address, proposal: p.id });
+        await V.treasuryAct(t.id, 'cancel', { proposal: p.id, pub: me, ts, sig }); openTreasury(t.id);
+      }, true));
+      li.appendChild(row);
+      if (info && info.unknown) { const w = document.createElement('p'); w.className = 'small dsw-warn'; w.textContent = 'Some coins in this payment are already spent or unknown. It may fail; propose it again.'; li.appendChild(w); }
+      if (info && info.fee != null && info.fee > W.KOINU) { const w = document.createElement('p'); w.className = 'small dsw-warn bad'; w.textContent = `Warning: this payment's network fee is ${doge(info.fee)}, far above normal. Don't sign it unless you're sure.`; li.appendChild(w); }
+    } else if (p.txid) { const a = document.createElement('a'); a.href = V.explorer(p.txid); a.target = '_blank'; a.rel = 'noopener'; a.className = 'small'; a.textContent = 'View payment'; li.appendChild(a); }
+    ul.appendChild(li);
+  }
+}
+function btn(text, fn, ghost = false) {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm' + (ghost ? ' ghost' : ''); b.textContent = text;
+  b.addEventListener('click', (e) => busy(e.target, fn)); return b;
+}
+async function signProposal(t, p, info) {
+  if (!info) throw new Error('Can’t read this payment.');
+  if (info.unknown) throw new Error('This payment uses coins the shared wallet no longer has. Ask for a new proposal.');
+  const lines = info.pays.map((x) => `${doge(x.koinu)}${fiatText(x.koinu, ' ≈ ')} to ${x.address}`).join('\n');
+  if (!confirm(`Sign this payment from “${t.name}”?\n\n${lines}\nNetwork fee: ${doge(info.fee)}`)) return;
+  const sigs = await W.signMultisig(p.unsigned, t.redeem, keys.spend);
+  await V.treasuryAct(t.id, 'sign', { proposal: p.id, pub: W.hex(keys.spend.pub), sigs });
+  await openTreasury(t.id); msg('Signed.');
+}
+async function sendProposal(t, p) {
+  const fin = await W.finishMultisig(p.unsigned, t.redeem, p.sigs);
+  await V.treasuryAct(t.id, 'send', { proposal: p.id, hex: fin.hex });
+  V.labelTx(fin.txid, `${t.name}: payment`);
+  await openTreasury(t.id); msg('Sent.');
+}
+$('#tr2-propose').addEventListener('click', (e) => busy(e.target, async () => {
+  const t = tCurrent, to = $('#tr2-to').value.trim();
+  if (!(await W.isAddress(to))) throw new Error('That isn’t a Dogecoin address.');
+  const koinu = W.toKoinu($('#tr2-amt').value);
+  const look = V.lookalike(to);
+  if (look && !confirm(`Careful: this address looks like your contact “${look.name}” but isn’t the same. Continue?`)) return;
+  const built = await W.buildMultisigPayment({ redeem: t.redeem, utxos: t.coins, to: [{ address: to, koinu }] });
+  const me = W.hex(keys.spend.pub);
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.propose', treasury: t.address, unsigned: built.hex });
+  const r = await V.treasuryAct(t.id, 'propose', { unsigned: built.hex, pub: me, ts, sig, fee_koinu: String(built.fee), memo: $('#tr2-memo').value.trim() });
+  const p = r.proposals[0];
+  const sigs = await W.signMultisig(p.unsigned, t.redeem, keys.spend);
+  await V.treasuryAct(t.id, 'sign', { proposal: p.id, pub: me, sigs });
+  $('#tr2-to').value = $('#tr2-amt').value = $('#tr2-memo').value = '';
+  await openTreasury(t.id); msg(t.m > 1 ? `Proposed and signed. It needs ${t.m - 1} more signature${t.m > 2 ? 's' : ''}.` : 'Proposed and signed. Send it when ready.');
+}));
 
 start();

@@ -209,3 +209,62 @@ test('pay links, contacts and look-alike warnings', async () => {
   assert.equal(V.sentBefore(fake), false); V.markSent(fake); assert.equal(V.sentBefore(fake), true);
   assert.equal(V.prefs().fiat, 'CAD'); V.setPref('hide', true); assert.equal(V.prefs().hide, true);
 });
+
+test('move everything: Doginal coins go 1:1 first to the new vault, the rest to the new spending address', async () => {
+  const [s, v, ns, nv] = await Promise.all([W.generateKey(), W.generateKey(), W.generateKey(), W.generateKey()]);
+  const coins = [
+    { txid: '11'.repeat(32), vout: 0, koinu: 500_000_000n, inscriptions: false, address: s.address },
+    { txid: '22'.repeat(32), vout: 1, koinu: 100_000n, inscriptions: true, address: v.address },
+    { txid: '33'.repeat(32), vout: 0, koinu: 100_000n, inscriptions: null, address: s.address },   // unknown: treated as a Doginal
+  ];
+  const r = await W.buildSweep({ coins, keyOf: (a) => [s, v].find((k) => k.address === a), toSpend: ns.address, toVault: nv.address });
+  const tx = W.parseTx(r.hex);
+  assert.deepEqual(tx.vin.map((i) => i.txid.slice(0, 2)), ['22', '33', '11']);
+  assert.equal(await W.addressOfScript(tx.vout[0].script), nv.address); assert.equal(tx.vout[0].value, 100_000n);
+  assert.equal(await W.addressOfScript(tx.vout[1].script), nv.address); assert.equal(tx.vout[1].value, 100_000n);
+  assert.equal(await W.addressOfScript(tx.vout[2].script), ns.address);
+  assert.equal(tx.vout[2].value + r.fee, 500_000_000n);
+  assert.equal(r.doginalCoins, 2);
+  await assert.rejects(W.buildSweep({ coins: coins.slice(1), keyOf: (a) => [s, v].find((k) => k.address === a), toSpend: ns.address, toVault: nv.address }), /network fee/);
+});
+
+test('shared wallet 2 of 3: same address in any key order, signatures checked, finished with two', async () => {
+  const ks = await Promise.all([W.generateKey(), W.generateKey(), W.generateKey()]);
+  const pubs = ks.map((k) => W.hex(k.pub));
+  const r1 = W.hex(W.multisigScript(pubs, 2)), r2 = W.hex(W.multisigScript([...pubs].reverse(), 2));
+  assert.equal(r1, r2);
+  const addr = await W.multisigAddress(r1);
+  assert.ok(/^[9A]/.test(addr) && await W.isAddress(addr));
+  assert.deepEqual(W.readMultisig(r1).m, 2);
+  const utxos = [{ txid: 'aa'.repeat(32), vout: 0, koinu: 20n * W.KOINU, inscriptions: false }, { txid: 'bb'.repeat(32), vout: 2, koinu: 1n * W.KOINU, inscriptions: false }];
+  const p = await W.buildMultisigPayment({ redeem: r1, utxos, to: [{ address: ks[0].address, koinu: 20n * W.KOINU }] });
+  assert.equal(W.parseTx(p.hex).vin.length, 2);
+  const s0 = await W.signMultisig(p.hex, r1, ks[0]), s2 = await W.signMultisig(p.hex, r1, ks[2]);
+  assert.ok(await W.checkMultisigSigs(p.hex, r1, pubs[0], s0));
+  assert.ok(!(await W.checkMultisigSigs(p.hex, r1, pubs[1], s0)));
+  await assert.rejects(W.finishMultisig(p.hex, r1, { [pubs[0]]: s0 }), /Needs 2/);
+  await assert.rejects(W.finishMultisig(p.hex, r1, { [pubs[0]]: s0, [pubs[1]]: s2 }), /Needs 2/);   // s2 filed under the wrong key
+  const fin = await W.finishMultisig(p.hex, r1, { [pubs[0]]: s0, [pubs[2]]: s2 });
+  assert.equal(W.stripScripts(fin.hex), p.hex);
+  const outsider = await W.generateKey();
+  await assert.rejects(W.signMultisig(p.hex, r1, outsider), /isn’t one of/);
+});
+
+test('accounts: the single-wallet format moves in; accounts are added, switched and removed', async () => {
+  const store = {};
+  globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+  const V = await import('../../store/static/wallet/vault.js?accounts');
+  const a = await W.generateKey();
+  store['dsw.v1'] = JSON.stringify({ v: 1, spend: await W.encryptKey(a, 'pass phrase 1'), vault: null });
+  assert.equal(V.accounts().length, 1); assert.equal(V.saved().spend.address, a.address);
+  const { keys } = await V.create('pass phrase 2', null, { asNew: true, name: 'Business' });
+  assert.deepEqual(V.accounts().map((x) => x.name), ['My wallet', 'Business']);
+  assert.equal(V.saved().spend.address, keys.spend.address);
+  assert.equal(JSON.parse(store['dsw.v1']).spend.address, keys.spend.address);      // older pages see the active one
+  V.useAccount(V.accounts()[0].id); assert.equal((await V.unlock('pass phrase 1')).spend.address, a.address);
+  await assert.rejects(V.unlock('pass phrase 2'));
+  V.forget(); assert.deepEqual(V.accounts().map((x) => x.name), ['Business']);
+  V.siteUsed('https://dogecoin.store', 'sign', a.address); assert.equal(V.sites()[0].kinds.sign, 1);
+  V.revokeSite('https://dogecoin.store'); assert.ok(V.siteRevoked('https://dogecoin.store')); assert.equal(V.sites().length, 0);
+  V.allowSite('https://dogecoin.store'); assert.ok(!V.siteRevoked('https://dogecoin.store'));
+});

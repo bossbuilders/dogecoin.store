@@ -29,6 +29,14 @@ async function init() {
   if (main.dataset.open !== '1') { $('#c-title').textContent = 'The wallet isn’t open yet'; return reply({ ok: false, error: 'closed' }); }
   const saved = V.saved();
   if (!saved) { $('#c-title').textContent = 'No wallet here yet'; $('#c-none').classList.remove('hidden'); return; }
+  if (V.siteRevoked(req.origin)) {
+    $('#c-title').textContent = 'You disconnected this site';
+    msg(`You revoked ${req.origin.replace(/^https?:\/\//, '')} in ÐWallet. Allow it again only if you trust it.`);
+    $('#c-again').classList.remove('hidden');
+    return;
+  }
+  const acct = V.account();
+  if (V.accounts().length > 1) row('Account', acct.name);
   if (req.kind === 'address') {
     $('#c-title').textContent = 'Share your address';
     row('Address', saved.spend.address);
@@ -56,16 +64,22 @@ async function init() {
     row('From', saved.spend.address);
   } else { $('#c-title').textContent = 'Not a valid request'; return; }
   $('#c-auth').classList.remove('hidden');
+  if (acct.passkey) $('#c-pk').classList.remove('hidden');
   $('#c-pass').focus();
 }
+$('#c-again-btn').addEventListener('click', () => { V.allowSite(req.origin); $('#c-again').classList.add('hidden'); msg(''); $('#c-sum').textContent = ''; init(); });
+$('#c-no2').addEventListener('click', () => reply({ ok: false, error: 'revoked' }));
+$('#c-pk').addEventListener('click', () => approve(() => V.unlockWithPasskey(), $('#c-pk')));
 
 $('#c-no').addEventListener('click', () => reply({ ok: false, error: 'declined' }));
 $('#c-pass').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#c-ok').click(); });
-$('#c-ok').addEventListener('click', async (e) => {
-  const btn = e.target; btn.disabled = true; msg('Working…');
+$('#c-ok').addEventListener('click', (e) => approve(() => V.unlock($('#c-pass').value), e.target));
+async function approve(open, btn) {
+  btn.disabled = true; msg('Working…');
   try {
-    const keys = await V.unlock($('#c-pass').value);
+    const keys = await open();
     $('#c-pass').value = '';
+    V.siteUsed(req.origin, req.kind, keys.spend.address);
     if (req.kind === 'address') return done({ ok: true, address: keys.spend.address }, 'Shared.');
     if (req.kind === 'sign') {
       const key = req.address && keys.vault?.address === req.address ? keys.vault : keys.spend;
@@ -81,7 +95,7 @@ $('#c-ok').addEventListener('click', async (e) => {
     const r = await V.send(p.built.hex, p.own);
     return done({ ok: true, txid: r.txid }, 'Paid. You can close this window.');
   } catch (err) { msg(err.message || String(err), true); btn.disabled = false; }
-});
+}
 function done(data, text) { msg(text); $('#c-auth').classList.add('hidden'); reply(data); }
 
 init();
