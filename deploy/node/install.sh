@@ -172,12 +172,19 @@ if [ $RUNNING = 0 ]; then
   say "Starting your Dogecoin node in the background"
   newfile "$BN/run-node.sh"
   if [ $QT = 1 ]; then EXTRA="-min -server"; else EXTRA=""; fi
+  APP=""; [ "$OS" = "Darwin" ] && [ $QT = 1 ] && APP="${NODE_BIN%/Contents/MacOS/Dogecoin-Qt}"
   cat > "$BN/run-node.sh" <<RUN
 #!/bin/bash
 # Ðnode: start the Dogecoin node once its data folder is there (an external drive may mount late).
 until [ -d "$DATADIR" ]; do sleep 30; done
 # Turning on txindex for a blockchain that's already here needs one rebuild from the blocks on disk (no download).
 ONCE=""; if [ -f "$BN/reindex-once" ]; then rm -f "$BN/reindex-once"; ONCE="-reindex"; fi
+if [ -n "$APP" ]; then
+  # macOS: open the app through Launch Services, like a double-click, so it keeps its own permission to use the
+  # external drive (started straight from a background script, macOS refuses it: "Operation not permitted").
+  pgrep -f "Dogecoin-Qt.app/Contents/MacOS/Dogecoin-Qt" >/dev/null && { echo "Dogecoin-Qt is already open; waiting."; while pgrep -f "Dogecoin-Qt.app/Contents/MacOS/Dogecoin-Qt" >/dev/null; do sleep 30; done; }
+  exec /usr/bin/open -W -a "$APP" --args $EXTRA \$ONCE -datadir="$DATADIR" -conf="$CONF"
+fi
 exec nice -n 5 "$NODE_BIN" $EXTRA \$ONCE -datadir="$DATADIR" -conf="$CONF"
 RUN
   [ $REINDEX = 1 ] && { touch "$BN/reindex-once"; echo "The first start rebuilds the transaction index from the blocks already on disk (-reindex). On a small computer this can take a few days; the node and indexer catch up on their own."; }
