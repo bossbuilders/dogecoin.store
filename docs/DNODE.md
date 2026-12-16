@@ -20,6 +20,15 @@ The installer (macOS and Linux) needs Dogecoin Core already installed. It:
    (or any wallet that signs messages). That address is the node's owner and receives rewards.
 Existing services and files are left as they are; re-running is safe.
 
+More options:
+- `--node PATH`: Dogecoin Core in an unusual place (e.g. `~/Desktop/Dogecoin-Qt.app`). A running node is found automatically.
+- `--conf FILE`: reuse an existing data folder (its blockchain is kept). If that folder has no `dogecoin.conf`, a new one is made;
+  turning on `txindex` for an existing chain restarts the node once with `-reindex` (rebuilds from the blocks on disk, no download).
+- `--tokens`: the indexer also tracks DRC-20 and Dunes. Decide before the first build; adding it later means indexing from the start.
+- A running node is never reconfigured: the installer stops with "quit it first" and changes nothing.
+- On macOS the services run in the logged-in user's session (needed for Dogecoin-Qt), also when installed over SSH.
+- From GitHub before a store release: `curl -fsSL https://raw.githubusercontent.com/bossbuilders/dogecoin.store/<commit>/deploy/node/install.sh | DNODE_REF=<commit> bash -s -- …`
+
 ## How it works
 - **Agent** (`deploy/node/dnode.py`, standard library only): long-polls the hub over HTTPS (outgoing only, no
   open ports) and answers only `/output/…`, `/inscription/…`, `/content/…` and `/blockcount` from the local indexer.

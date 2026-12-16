@@ -9,6 +9,10 @@
 #   --conf FILE    Your existing dogecoin.conf (default: the usual place, or DIR/dogecoin/dogecoin.conf with --data).
 #   --node-only    Connect just the node, without the Doginals indexer.
 #   --name NAME    A name for this node on the network page.
+#   --node PATH    Your Dogecoin Core program (dogecoind, or Dogecoin-Qt.app), if it isn't in a usual place.
+#                  A running Dogecoin node is found automatically.
+#   --tokens       Also track DRC-20 tokens and Dunes in the indexer (decide before the first build: adding it later
+#                  means indexing again from the start).
 #   --yes          Let the installer ADD missing lines to an existing dogecoin.conf (it backs the file up first).
 #
 # Safe by design: it never overwrites an existing file. It only makes new files, adds lines to your dogecoin.conf
@@ -17,11 +21,16 @@
 set -euo pipefail
 STORE="__STORE__"
 AGENT_SHA="__AGENT_SHA256__"
+# Run straight from GitHub (pin a commit with DNODE_REF=<commit>): the agent comes from the same commit.
+AGENT_URL=""
+case "$STORE" in __*) STORE="https://dogecoin.store"; AGENT_SHA=""
+  AGENT_URL="https://raw.githubusercontent.com/bossbuilders/dogecoin.store/${DNODE_REF:-main}/deploy/node/dnode.py";; esac
 ORD_REPO="https://github.com/bitcoinuniverseio/ord-dogecoin"
 ORD_REF="develop"
-DATA=""; CONF=""; NODE_ONLY=0; NAME=""; YES=0
+DATA=""; CONF=""; NODE_ONLY=0; NAME=""; YES=0; NODE_ARG=""; TOKENS=0
 while [ $# -gt 0 ]; do case "$1" in
   --data) DATA="$2"; shift 2;; --conf) CONF="$2"; shift 2;; --node-only) NODE_ONLY=1; shift;;
+  --node) NODE_ARG="$2"; shift 2;; --tokens) TOKENS=1; shift;;
   --name) NAME="$2"; shift 2;; --yes) YES=1; shift;; *) echo "Unknown option: $1"; exit 1;; esac; done
 
 say() { printf '\n== %s\n' "$*"; }
@@ -38,10 +47,19 @@ cd "$HOME"
 # ---------- 1. Dogecoin Core ----------
 say "Looking for Dogecoin Core"
 NODE_BIN=""; QT=0
-if command -v dogecoind >/dev/null; then NODE_BIN="$(command -v dogecoind)"
-elif [ "$OS" = "Darwin" ] && [ -x "/Applications/Dogecoin-Qt.app/Contents/MacOS/Dogecoin-Qt" ]; then NODE_BIN="/Applications/Dogecoin-Qt.app/Contents/MacOS/Dogecoin-Qt"; QT=1
+RUNNING_BIN="$(ps -axo command= 2>/dev/null | grep -E '(/|^)(dogecoind|Dogecoin-Qt)( |$)' | grep -v grep | head -n1 | sed -E 's#^(.*/(dogecoind|Dogecoin-Qt))( .*)?$#\1#' || true)"
+if [ -n "$NODE_ARG" ]; then
+  case "$NODE_ARG" in *.app|*.app/) NODE_BIN="${NODE_ARG%/}/Contents/MacOS/Dogecoin-Qt";; *) NODE_BIN="$NODE_ARG";; esac
+  [ -x "$NODE_BIN" ] || stop "$NODE_BIN isn't a program this installer can run."
+elif [ -n "$RUNNING_BIN" ] && [ -x "$RUNNING_BIN" ]; then NODE_BIN="$RUNNING_BIN"
+elif command -v dogecoind >/dev/null; then NODE_BIN="$(command -v dogecoind)"
+elif [ "$OS" = "Darwin" ]; then
+  for d in /Applications "$HOME/Applications" "$HOME/Desktop" "$HOME/Downloads"; do
+    [ -x "$d/Dogecoin-Qt.app/Contents/MacOS/Dogecoin-Qt" ] && { NODE_BIN="$d/Dogecoin-Qt.app/Contents/MacOS/Dogecoin-Qt"; break; }
+  done
 fi
-[ -n "$NODE_BIN" ] || stop "Dogecoin Core isn't installed. Get it from https://github.com/dogecoin/dogecoin/releases (official), then run this again."
+[ -n "$NODE_BIN" ] || stop "Dogecoin Core isn't installed. Get it from https://github.com/dogecoin/dogecoin/releases (official), then run this again (or point to it with --node)."
+case "$NODE_BIN" in *Dogecoin-Qt) QT=1;; esac
 echo "Found: $NODE_BIN"
 RUNNING=0; { pgrep -x dogecoind >/dev/null || pgrep -f "Dogecoin-Qt" >/dev/null; } && RUNNING=1
 [ $RUNNING = 1 ] && echo "A Dogecoin node is already running."
@@ -59,6 +77,12 @@ fi
 say "Checking $CONF"
 val() { grep -E "^[[:space:]]*$1[[:space:]]*=" "$CONF" 2>/dev/null | tail -n1 | cut -d= -f2- | tr -d ' \r' || true; }
 RPCPASS_NEW="$(python3 -c 'import secrets;print(secrets.token_urlsafe(24))')"
+REINDEX=0
+quit_first() {
+  [ $RUNNING = 1 ] || return 0
+  if [ $QT = 1 ]; then stop "Your Dogecoin node is running and needs new settings. Quit Dogecoin-Qt (Dogecoin Core menu > Quit), wait until it has fully closed (it can take a few minutes), then run this again. Nothing was changed."
+  else stop "Your Dogecoin node is running and needs new settings. Stop it (dogecoin-cli stop), wait until it has fully closed, then run this again. Nothing was changed."; fi
+}
 if [ -f "$CONF" ]; then
   MISSING=()
   [ "$(val server)" = "1" ] || MISSING+=("server=1")
@@ -70,16 +94,22 @@ if [ -f "$CONF" ]; then
   if [ ${#MISSING[@]} -gt 0 ]; then
     echo "Your dogecoin.conf needs these lines:"; for l in "${MISSING[@]}"; do case "$l" in rpcpassword=*) echo "  rpcpassword=(a new random password)";; *) echo "  $l";; esac; done
     if [ $YES = 1 ]; then
+      quit_first
       BAK="$CONF.bak-$(date +%Y%m%d-%H%M%S)"; cp -p "$CONF" "$BAK"; echo "Backed up to $BAK"
       { echo ""; echo "# Added by Ðnode installer $(date +%F)"; for l in "${MISSING[@]}"; do echo "$l"; done; } >> "$CONF"
       echo "Added. Restart your Dogecoin node for them to take effect."
-      for l in "${MISSING[@]}"; do [ "$l" = "txindex=1" ] && echo "txindex is new: start the node ONCE with -reindex (takes many hours; the indexer waits)."; done
+      for l in "${MISSING[@]}"; do [ "$l" = "txindex=1" ] && [ -d "$DATADIR/blocks" ] && REINDEX=1; done
     else
       stop "Nothing was changed. Add those lines yourself, or run again with --yes to let the installer back up the file and add them."
     fi
   else echo "Looks good."; fi
 else
-  [ -e "$DATADIR" ] && [ -n "$(ls -A "$DATADIR" 2>/dev/null)" ] && [ ! -f "$CONF" ] && echo "Using the existing data in $DATADIR with a new dogecoin.conf."
+  if [ -d "$DATADIR/blocks" ]; then
+    quit_first
+    echo "Using the existing blockchain in $DATADIR with a new dogecoin.conf."
+    [ $NODE_ONLY = 1 ] || REINDEX=1
+    [ -f "$DATADIR/wallet.dat" ] && echo "Note: this folder has a Dogecoin Core wallet (wallet.dat). Ðnode turns the Core wallet off; the file stays where it is. Keep a backup of it."
+  fi
   mkdir -p "$DATADIR"
   MEM_MB=$(( $( [ "$OS" = "Darwin" ] && sysctl -n hw.memsize || awk '/MemTotal/{print $2*1024}' /proc/meminfo ) / 1048576 ))
   DBCACHE=$(( MEM_MB / 6 )); [ $DBCACHE -gt 2000 ] && DBCACHE=2000; [ $DBCACHE -lt 300 ] && DBCACHE=300
@@ -87,7 +117,7 @@ else
   cat > "$CONF" <<CONF
 # Made by Ðnode installer $(date +%F). Your node: no wallet, RPC only on this computer.
 server=1
-txindex=1
+txindex=$([ $NODE_ONLY = 1 ] && echo 0 || echo 1)
 disablewallet=1
 rpcbind=127.0.0.1
 rpcallowip=127.0.0.1
@@ -107,7 +137,9 @@ service() {  # service NAME SCRIPT: run SCRIPT in the background, restart it if 
   local name="$1" script="$2"
   if [ "$OS" = "Darwin" ]; then
     local plist="$HOME/Library/LaunchAgents/store.dogecoin.dnode.$name.plist"
-    if [ -f "$plist" ]; then echo "Service $name already set up ($plist); left as is."; launchctl load -w "$plist" 2>/dev/null || true; return; fi
+    # The logged-in user's GUI session: Dogecoin-Qt needs it, and it works the same when this runs over SSH.
+    if [ -f "$plist" ]; then echo "Service $name already set up ($plist); left as is."; launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || launchctl load -w "$plist" 2>/dev/null || true; return; fi
+    local aqua=""; [ "$name" = "node" ] && [ $QT = 1 ] && aqua="<key>LimitLoadToSessionType</key><string>Aqua</string>"
     mkdir -p "$HOME/Library/LaunchAgents"
     cat > "$plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
@@ -118,9 +150,11 @@ service() {  # service NAME SCRIPT: run SCRIPT in the background, restart it if 
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>30</integer>
   <key>ProcessType</key><string>Background</string><key>LowPriorityIO</key><true/>
   <key>StandardOutPath</key><string>$BN/logs/$name.log</string><key>StandardErrorPath</key><string>$BN/logs/$name.log</string>
+  $aqua
 </dict></plist>
 PL
-    launchctl load -w "$plist"
+    launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || launchctl load -w "$plist" \
+      || echo "Couldn't start $name now (is someone logged in on the Mac's screen?). It starts at the next login."
   else
     local unit="$HOME/.config/systemd/user/dnode-$name.service"
     if [ -f "$unit" ]; then echo "Service $name already set up ($unit); left as is."; systemctl --user enable --now "dnode-$name" || true; return; fi
@@ -142,8 +176,11 @@ if [ $RUNNING = 0 ]; then
 #!/bin/bash
 # Ðnode: start the Dogecoin node once its data folder is there (an external drive may mount late).
 until [ -d "$DATADIR" ]; do sleep 30; done
-exec nice -n 5 "$NODE_BIN" $EXTRA -datadir="$DATADIR" -conf="$CONF"
+# Turning on txindex for a blockchain that's already here needs one rebuild from the blocks on disk (no download).
+ONCE=""; if [ -f "$BN/reindex-once" ]; then rm -f "$BN/reindex-once"; ONCE="-reindex"; fi
+exec nice -n 5 "$NODE_BIN" $EXTRA \$ONCE -datadir="$DATADIR" -conf="$CONF"
 RUN
+  [ $REINDEX = 1 ] && { touch "$BN/reindex-once"; echo "The first start rebuilds the transaction index from the blocks already on disk (-reindex). On a small computer this can take a few days; the node and indexer catch up on their own."; }
   service node "$BN/run-node.sh"
   [ $QT = 1 ] && echo "On macOS this starts Dogecoin-Qt minimized at login. Keep the Mac awake: System Preferences > Battery > Power Adapter."
 else
@@ -181,7 +218,7 @@ U=\$(grep -E '^[[:space:]]*rpcuser[[:space:]]*=' "$CONF" | tail -n1 | cut -d= -f
 P=\$(grep -E '^[[:space:]]*rpcpassword[[:space:]]*=' "$CONF" | tail -n1 | cut -d= -f2- | tr -d ' \r')
 export RUST_LOG=warn SUBSIDIES_PATH="$SUBS" STARTING_SATS_PATH="$SATS"
 exec nice -n 10 "$ORD" --rpc-url="http://\$U:\$P@127.0.0.1:$RPCPORT" --data-dir="$IDX_HOME/data" \\
-  --first-inscription-height=4609723 --index-transactions server --http --address=127.0.0.1 --http-port=$PORT
+  --first-inscription-height=4609723 --index-transactions $([ $TOKENS = 1 ] && echo "--index-drc20 --index-dunes") server --http --address=127.0.0.1 --http-port=$PORT
 RUN
   chmod 700 "$BN/run-indexer.sh"
   service indexer "$BN/run-indexer.sh"
@@ -190,9 +227,9 @@ fi
 
 # ---------- 4. the agent ----------
 say "Installing the Ðnode agent"
-curl -fsSL "$STORE/network/dnode.py" -o "$BN/dnode.py.new"
+curl -fsSL "${AGENT_URL:-$STORE/network/dnode.py}" -o "$BN/dnode.py.new"
 GOT="$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$BN/dnode.py.new")"
-[ "$GOT" = "$AGENT_SHA" ] || { rm -f "$BN/dnode.py.new"; stop "The agent download didn't match its checksum. Try again later."; }
+[ -z "$AGENT_SHA" ] || [ "$GOT" = "$AGENT_SHA" ] || { rm -f "$BN/dnode.py.new"; stop "The agent download didn't match its checksum. Try again later."; }
 mv "$BN/dnode.py.new" "$BN/dnode.py"; chmod 700 "$BN/dnode.py"
 A="python3 $BN/dnode.py"
 $A set --conf "$CONF" --datadir "$DATADIR" ${IDX_URL:+--indexer "$IDX_URL"} --no-indexer $([ $NODE_ONLY = 1 ] && echo yes || echo no)
