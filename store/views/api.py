@@ -43,17 +43,22 @@ def categories():
     return jsonify({"categories": [{"slug": c["slug"], "name": c["name"], "products": c["n"]} for c in catalog.categories()]})
 
 
+def _payment(pr):
+    return None if not pr else {
+        "status": pr["status"], "address": pr["address"], "amount_doge": doge_exact(pr["amount_koinu"]),
+        "confirmations": pr["confirmations"], "required_confirmations": pr["required_confirmations"],
+        "expires_at": pr["expires_at"], "proof": pr["op_return_text"],
+    }
+
+
 @bp.get("/orders/<token>")
 def order(token):
     """Order status for the holder of the order's private token (guest tracking link)."""
     o = orders.by_token(token) or abort(404)
-    pr = payments.for_order(o["id"])
+    pr, fee = payments.for_order(o["id"]), payments.fee_for_order(o["id"])
     return jsonify({
         "number": o["number"], "status": o["status"], "status_label": orders.LABELS[o["status"]],
         "total_doge": doge_exact(o["total_koinu"]),
-        "payment": None if not pr else {
-            "status": pr["status"], "address": pr["address"], "amount_doge": doge_exact(pr["amount_koinu"]),
-            "confirmations": pr["confirmations"], "required_confirmations": pr["required_confirmations"],
-            "expires_at": pr["expires_at"], "proof": pr["op_return_text"],
-        },
+        "payment": _payment(pr),
+        "fee_payment": _payment(fee),      # only on another seller's order; both must be paid
     })

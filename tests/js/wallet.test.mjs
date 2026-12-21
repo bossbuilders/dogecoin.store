@@ -63,6 +63,17 @@ test('payments never spend coins that may hold a Doginal', async () => {
   await assert.rejects(W.buildPayment({ key: k, utxos, to: [{ address: to.address, koinu: '1000' }] }), /0\.01/);
 });
 
+test('an order payment and its store fee go out in one transaction', async () => {
+  const k = await W.generateKey(), seller = await W.generateKey(), store = await W.generateKey();
+  const utxos = [{ txid: rnd(), vout: 0, koinu: String(100n * W.KOINU), inscriptions: false }];
+  const p = await W.buildPayment({ key: k, utxos, to: [{ address: seller.address, koinu: String(50n * W.KOINU) }, { address: store.address, koinu: String(W.KOINU) }], opReturn: 'BUY|H:1' });
+  const t = W.parseTx(p.hex);
+  assert.deepEqual([t.vout[0].value, t.vout[1].value], [50n * W.KOINU, W.KOINU]);
+  assert.equal(await W.addressOfScript(t.vout[0].script), seller.address);
+  assert.equal(await W.addressOfScript(t.vout[1].script), store.address);
+  assert.equal(p.sent, 51n * W.KOINU);
+});
+
 test('a listing signature (SINGLE|ANYONECANPAY) survives the buyer adding inputs and outputs', async () => {
   const k = await W.generateKey(), prev = W.p2pkhScript(await W.hash160(k.pub));
   const base = { version: 1, locktime: 0, vin: [{ txid: 'aa'.repeat(32), vout: 0, script: new Uint8Array(0) }], vout: [{ value: 5n * W.KOINU, script: prev }] };

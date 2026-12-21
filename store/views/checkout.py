@@ -12,6 +12,7 @@ from ..security import audit, current_user, rate_limit
 bp = Blueprint("checkout", __name__)
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
 COUNTRY = re.compile(r"^[A-Z]{2}$")
+PART_ORDER = ("late", "expired", "cancelled", "underpaid", "awaiting", "seen", "overpaid", "confirmed")
 
 
 def _cart():
@@ -155,31 +156,34 @@ def _order_or_404(token):
 @bp.get("/pay/<token>")
 def pay(token):
     o = _order_or_404(token)
-    pr = payments.for_order(o["id"])
-    if o["status"] != "pending_payment" or not pr or pr["status"] not in ("awaiting", "seen"):
+    ps = payments.parts(o["id"])
+    if not payments.is_open(o, ps):
         return redirect(url_for("checkout.order", token=token))
-    uri = payment_uri(pr["address"], pr["amount_koinu"], settings.get("store_name"), f"Order {o['number']}")
-    return render_template("pay.html", o=o, pr=pr, uri=uri, amount=doge_exact(pr["amount_koinu"]),
-                           items=orders.items(o["id"]), seconds_left=max(0, pr["expires_at"] - now()))
+    parts = [dict(p, uri=payment_uri(p["address"], p["amount_koinu"], settings.get("store_name"),
+                                     f"Order {o['number']}" + (" store fee" if p["kind"] == "fee" else ""))) for p in ps]
+    return render_template("pay.html", o=o, pr=parts[0], parts=parts, due=[p for p in parts if p["status"] == "awaiting"],
+                           items=orders.items(o["id"]), seconds_left=max(0, parts[0]["expires_at"] - now()))
 
 
 @bp.post("/pay/<token>/check")
 def pay_check(token):
     o = _order_or_404(token)
     rate_limit("payment_check", token[:12])
-    pr = payments.for_order(o["id"])
-    if not pr:
+    if not payments.for_order(o["id"]):
         abort(404)
     try:
-        pr = payments.check(pr["id"])
+        payments.check_order(o["id"])
         chain_ok = True
     except chain.ChainError:
         chain_ok = False
+    ps = payments.parts(o["id"])
+    pr = min(ps, key=lambda p: PART_ORDER.index(p["status"]))     # the part that still needs the most
     o = orders.by_token(token)
     return jsonify({
         "order_status": o["status"], "order_label": orders.LABELS[o["status"]],
         "payment_status": pr["status"], "confirmations": pr["confirmations"],
         "required_confirmations": pr["required_confirmations"], "seconds_left": max(0, pr["expires_at"] - now()),
+        "parts": [{"kind": p["kind"], "status": p["status"]} for p in ps],
         "chain_ok": chain_ok, "order_url": url_for("checkout.order", token=token),
     })
 
@@ -187,9 +191,9 @@ def pay_check(token):
 @bp.get("/orders/<token>")
 def order(token):
     o = _order_or_404(token)
-    pr = payments.for_order(o["id"])
+    ps = payments.parts(o["id"])
     refunds = query("SELECT * FROM refunds WHERE order_id=? ORDER BY id DESC", (o["id"],))
-    return render_template("order.html", o=o, pr=pr, pays=payments.payments_for(pr["id"]) if pr else [],
+    return render_template("order.html", o=o, can_pay=payments.is_open(o, ps), pays=[x for p in ps for x in payments.payments_for(p["id"])],
                            items=orders.items(o["id"]), events=orders.events(o["id"]), refunds=refunds)
 
 
