@@ -1,0 +1,30 @@
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Store fees{% endblock %}
+{% block admin %}
+{% set names = {'received': 'Received', 'waiting': 'Waiting for payment', 'review': 'Needs review', 'missing': 'Not received', 'seller': 'Went to the seller', 'refunded': 'Refunded'} %}
+<h1>Store fees</h1>
+<p class="muted">The fee on every order goes to your store's wallet. When another seller makes the sale, the customer pays the seller and your fee separately, and the order counts as paid only when both arrive.</p>
+<div class="stats">
+  <div class="stat"><b>Ð {{ totals.received|doge }}</b><span>Received</span></div>
+  <div class="stat"><b>Ð {{ totals.waiting|doge }}</b><span>Waiting for payment</span></div>
+  <div class="stat"><b>Ð {{ (totals.review + totals.missing)|doge }}</b><span>To review or not received</span></div>
+</div>
+<form method="post" class="panel">{{ m.csrf() }}
+  <h2>Fee per order</h2>
+  <div class="form-row">
+    <div class="field"><label for="amount">Amount (DOGE)</label><input id="amount" name="amount" inputmode="decimal" value="{{ (values.ecosystem_fee_koinu|doge).replace(',','') }}"><p class="help">0 turns the fee off. Otherwise at least 0.01.</p></div>
+    <div class="field"><label for="label">Name shown to customers</label><input id="label" name="label" maxlength="40" value="{{ values.ecosystem_fee_label }}"></div>
+  </div>
+  <button class="btn">Save fee</button>
+</form>
+<div class="panel section-h">
+  <h2>Where fees go</h2>
+  {% if values.receiving_address %}<p>Your store's wallet:<br><code class="small">{{ values.receiving_address }}</code></p>
+  {% else %}<p>No store wallet is set, so customers can't check out.</p>{% endif %}
+  <p><a href="{{ url_for('admin.settings_page') }}#receiving_address">Change the wallet</a></p>
+  <p class="help">Doginals marketplace fee: {% if values.market_fee_address and values.market_fee_bps %}{{ values.market_fee_bps / 100 }}% to <code>{{ values.market_fee_address }}</code>{% else %}not charged, because {{ 'no fee wallet is set' if values.market_fee_bps else 'it is set to 0' }}{% endif %}. <a href="{{ url_for('admin.settings_page') }}#market_fee_address">Change it</a></p>
+</div>
+<h3 class="section-h">Fees by order</h3>
+<div class="scroll"><table class="tbl"><tr><th>Order</th><th>Placed</th><th>Seller</th><th>Fee</th><th>Transaction</th><th class="num">Ð</th></tr>
+{% for r in rows %}<tr><td><a href="{{ url_for('admin.order_detail', number=r.number) }}">{{ r.number }}</a></td><td>{{ r.created_at|when }}</td><td>{{ r.seller or S.store_name }}</td><td><span class="pill">{{ names[r.state] }}</span></td><td>{% if r.txid %}<code class="small">{{ r.txid[:16] }}…</code>{% endif %}</td><td class="num">{{ r.fee_koinu|doge }}</td></tr>
+{% else %}<tr><td colspan="6" class="muted">No fees yet.</td></tr>{% endfor %}</table></div>
+{% endblock %}

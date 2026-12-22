@@ -3,13 +3,15 @@
   "use strict";
   var root = document.getElementById("pay");
   if (!root) return;
-  var uri = root.dataset.uri, checkUrl = root.dataset.check, csrf = root.dataset.csrf;
+  var checkUrl = root.dataset.check, csrf = root.dataset.csrf;
   var left = parseInt(root.dataset.seconds, 10) || 0;
 
-  try {
-    var qr = qrcode(0, "M"); qr.addData(uri); qr.make();
-    document.getElementById("qr").src = qr.createDataURL(8, 2);
-  } catch (e) { document.getElementById("qr").alt = "QR code unavailable. Use the address and amount instead."; }
+  document.querySelectorAll("[data-qr]").forEach(function (img) {
+    try {
+      var qr = qrcode(0, "M"); qr.addData(img.dataset.qr); qr.make();
+      img.src = qr.createDataURL(8, 2);
+    } catch (e) { img.alt = "QR code unavailable. Use the address and amount instead."; }
+  });
 
   document.querySelectorAll("[data-copy]").forEach(function (b) {
     b.addEventListener("click", function () {
@@ -33,10 +35,14 @@
     fetch(checkUrl, { method: "POST", headers: { "X-CSRF-Token": csrf }, credentials: "same-origin" })
       .then(function (r) { if (r.status === 429) throw new Error("slow"); return r.json(); })
       .then(function (d) {
+        var due = (d.parts || []).filter(function (p) { return p.status === "awaiting"; }).length;
+        // One of two payments arrived: reload so only the other one can still be paid.
+        if (due && due < parseInt(root.dataset.due, 10)) return location.reload();
         if (!d.chain_ok) show("waiting", "Can't reach the blockchain right now. We'll keep trying; your payment is safe.");
         else if (d.payment_status === "seen") show("ok", "Payment received. Waiting for confirmations: " + d.confirmations + " of " + d.required_confirmations + ".");
-        else if (d.payment_status === "confirmed" || d.order_status === "paid") { show("ok", "Payment confirmed. Opening your order…"); return setTimeout(function () { location.href = d.order_url; }, 1200); }
+        else if (d.order_status === "paid") { show("ok", "Payment confirmed. Opening your order…"); return setTimeout(function () { location.href = d.order_url; }, 1200); }
         else if (d.payment_status === "expired") { show("bad", "The payment window closed. If you already sent the payment, it will still be found and reviewed."); return setTimeout(function () { location.href = d.order_url; }, 4000); }
+        else if (d.order_status === "needs_review" && d.payment_status !== "late") { show("bad", "Only part of the payment arrived in time. We'll review it."); return setTimeout(function () { location.href = d.order_url; }, 4000); }
         else if (d.payment_status === "late") { show("ok", "Payment found after the window closed. We'll review it and email you."); return; }
         setTimeout(poll, d.payment_status === "seen" ? 15000 : 8000);
       })

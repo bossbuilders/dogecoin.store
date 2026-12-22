@@ -43,7 +43,7 @@ def create(quote, email, user_id=None, ship=None, note=""):
         raise OrderError(" ".join(quote.errors))
     if quote.requires_shipping and not ship:
         raise OrderError("A shipping address is required.")
-    address = payments.receiving_address_for(quote)
+    pay_plan = payments.plan(quote)
     ship = ship or {}
     t = now()
     con = get_db()
@@ -76,7 +76,8 @@ def create(quote, email, user_id=None, ship=None, note=""):
                         (oid, l.product["id"], l.variant["id"], l.product["seller_id"], l.product["title"], l.label,
                          l.quantity, l.unit_currency, l.unit_minor, l.unit_koinu, l.line_koinu))
         add_event(oid, "pending_payment", "Order placed.", con=con)
-        payments.create_request(con, oid, number, address, quote.total_koinu)
+        for kind, address, koinu in pay_plan:
+            payments.create_request(con, oid, number, address, koinu, kind)
     return query("SELECT * FROM orders WHERE id=?", (oid,), one=True)
 
 

@@ -25,15 +25,19 @@
     <div class="panel">
       <h3>Payment</h3>
       {{ m.totals(o) }}
-      {% if pr %}
+      {% for pr in parts %}
+      {% if parts|length > 1 %}<h4>{{ 'Store fee, to your wallet' if pr.kind == 'fee' else 'Order, to the seller' }}</h4>{% endif %}
       <table class="totals"><tr><td>Request</td><td>{{ pr.status }}</td></tr><tr><td>Exact amount</td><td>Ð {{ pr.amount_koinu|doge_exact }}</td></tr>
         <tr><td>To</td><td><code class="small">{{ pr.address }}</code></td></tr><tr><td>Confirmations</td><td>{{ pr.confirmations }} / {{ pr.required_confirmations }}</td></tr>
         <tr><td>Window ends</td><td>{{ pr.expires_at|when }}</td></tr></table>
-      {% for p in pays %}<p class="note">{{ p.txid }}:{{ p.vout }} · Ð {{ p.value_koinu|doge }} · {{ p.confirmations }} conf · {{ p.source }}</p>{% endfor %}
+      {% for p in pr.pays %}<p class="note">{{ p.txid }}:{{ p.vout }} · Ð {{ p.value_koinu|doge }} · {{ p.confirmations }} conf · {{ p.source }}</p>{% endfor %}
+      {% endfor %}
+      {% if parts %}
       <form method="post" action="{{ url_for('admin.order_check_payment', number=o.number) }}">{{ m.csrf() }}<button class="btn ghost sm">Check blockchain now</button></form>
       {% if me.role == 'admin' %}
       <details class="facts"><summary>Attach a payment by transaction ID</summary>
         <form method="post" action="{{ url_for('admin.order_attach_payment', number=o.number) }}">{{ m.csrf() }}
+          {% if parts|length > 1 %}<div class="field"><label for="pt">Which payment</label><select id="pt" name="part"><option value="order">Order, to the seller</option><option value="fee">Store fee</option></select></div>{% endif %}
           <div class="field"><label for="tx">Transaction ID</label><input id="tx" name="txid" required></div>
           <div class="field"><label for="vo">Output index</label><input id="vo" name="vout" value="0" inputmode="numeric"></div>
           <button class="btn ghost sm">Verify and attach</button>

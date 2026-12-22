@@ -8,6 +8,7 @@
   <a class="stat" href="{{ url_for('admin.orders_list', status='needs_review') }}"><b>{{ stats.review }}</b><span>Need review or refund</span></a>
   <a class="stat" href="{{ url_for('admin.products') }}"><b>{{ stats.products }}</b><span>Active products</span></a>
   <div class="stat"><b>Ð {{ stats.paid_koinu|doge(0) }}</b><span>Paid orders, all time</span></div>
+  {% if me.role == 'admin' %}<a class="stat" href="{{ url_for('admin.fees_page') }}"><b>Ð {{ stats.fees_koinu|doge }}</b><span>Store fees received</span></a>{% endif %}
 </div>
 <h3>Recent orders</h3>
 <div class="scroll"><table class="tbl"><tr><th>Order</th><th>Email</th><th>Status</th><th>Placed</th><th class="num">Total</th></tr>

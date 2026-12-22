@@ -57,9 +57,16 @@ async function init() {
     row('What it does', 'Shows the shop which Doginals you hold, so you can wear approved collections. It can’t move anything.');
   } else if (req.kind === 'pay') {
     if (!(await W.isAddress(String(req.to || ''))) || !/^\d{1,19}$/.test(String(req.koinu || ''))) { $('#c-title').textContent = 'Not a valid payment'; return; }
+    const hasFee = req.fee_to !== undefined || req.fee_koinu !== undefined;
+    if (hasFee && (!(await W.isAddress(String(req.fee_to || ''))) || !/^\d{1,19}$/.test(String(req.fee_koinu || '')))) { $('#c-title').textContent = 'Not a valid payment'; return; }
     $('#c-title').textContent = 'Approve payment';
     row('Pay', doge(BigInt(req.koinu)));
     row('To', req.to);
+    if (hasFee) {
+      row('Store fee', doge(BigInt(req.fee_koinu)));
+      row('Fee goes to', req.fee_to);
+      row('Total', doge(BigInt(req.koinu) + BigInt(req.fee_koinu)));
+    }
     if (req.memo) row('For', String(req.memo).slice(0, 120));
     row('From', saved.spend.address);
   } else { $('#c-title').textContent = 'Not a valid request'; return; }
@@ -90,7 +97,8 @@ async function approve(open, btn) {
       for (const k of [keys.spend, keys.vault].filter(Boolean)) items.push({ address: k.address, signature: await W.signMessage(k, req.message) });
       return done({ ok: true, items }, 'Linked.');
     }
-    const p = await V.pay(keys, { to: req.to, koinu: BigInt(req.koinu), opReturn: req.op_return || null });
+    const fee = req.fee_to !== undefined ? { address: req.fee_to, koinu: BigInt(req.fee_koinu) } : null;
+    const p = await V.pay(keys, { to: req.to, koinu: BigInt(req.koinu), fee, opReturn: req.op_return || null });
     row('Network fee', doge(p.built.fee));
     const r = await V.send(p.built.hex, p.own);
     return done({ ok: true, txid: r.txid }, 'Paid. You can close this window.');

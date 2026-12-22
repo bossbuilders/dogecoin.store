@@ -7,7 +7,7 @@
     <div>
       <p class="muted">Order {{ o.number }} · placed {{ o.created_at|when }}</p>
       <h1>{{ o.status|status_label }}</h1>
-      {% if o.status == 'pending_payment' and pr and pr.status in ('awaiting','seen') %}
+      {% if can_pay %}
         <p>We're waiting for your Dogecoin payment.</p><p><a class="btn" href="{{ url_for('checkout.pay', token=o.public_token) }}">Go to payment</a></p>
       {% elif o.status == 'paid' %}<p>Your payment is confirmed on the Dogecoin blockchain. We're preparing your order.</p>
       {% elif o.status == 'expired' %}<p>No payment arrived within the payment window, so the items were released. If you sent a payment, it's still watched and will be reviewed. Contact support with your order number.</p>

@@ -1,7 +1,7 @@
 """Administration. Staff: catalog + orders. Admin: also settings, money settings, users, sellers, audit log."""
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 
-from .. import catalog, chain, fx, orders, payments, settings
+from .. import catalog, chain, fees, fx, orders, payments, settings
 from ..catalog import slugify
 from ..db import execute, get_db, now, query, transaction
 from ..doge import is_address
@@ -27,6 +27,13 @@ def _split_groups(p):
         return []
     from .. import splits
     return splits.groups(p["id"])
+
+
+def _fee_koinu(text):
+    v = parse_doge((text or "").strip() or "0")
+    if 0 < v < payments.MIN_SEND:
+        raise ValueError("wallets can't send less than 0.01 DOGE. Use 0 for no fee.")
+    return str(v)
 
 
 def _seller_scope():
@@ -59,6 +66,7 @@ def dashboard():
         "paid_koinu": query("SELECT COALESCE(SUM(total_koinu),0) s FROM orders WHERE status IN ('paid','processing','shipped','delivered')", one=True)["s"],
     }
     checks = []
+    stats["fees_koinu"] = fees.totals()["received"]
     if not is_address(settings.get("receiving_address") or ""):
         checks.append(("Set the house receiving address so customers can pay.", url_for("admin.settings_page")))
     if not query("SELECT 1 FROM shipping_rates WHERE is_active=1 LIMIT 1", one=True):
@@ -308,8 +316,8 @@ def orders_list():
 @role_required("staff")
 def order_detail(number):
     o = query("SELECT * FROM orders WHERE number=?", (number,), one=True) or abort(404)
-    pr = payments.for_order(o["id"])
-    return render_template("admin/order.html", o=o, pr=pr, pays=payments.payments_for(pr["id"]) if pr else [],
+    parts = [dict(p, pays=payments.payments_for(p["id"])) for p in payments.parts(o["id"])]
+    return render_template("admin/order.html", o=o, parts=parts,
                            items=orders.items(o["id"]), events=orders.events(o["id"]),
                            refunds=query("SELECT * FROM refunds WHERE order_id=? ORDER BY id DESC", (o["id"],)),
                            next_states=sorted(orders.TRANSITIONS.get(o["status"], set())), labels=orders.LABELS)
@@ -353,9 +361,8 @@ def order_note(number):
 @role_required("staff")
 def order_check_payment(number):
     o = query("SELECT * FROM orders WHERE number=?", (number,), one=True) or abort(404)
-    pr = payments.for_order(o["id"])
     try:
-        payments.check(pr["id"])
+        payments.check_order(o["id"])
         flash("Checked the blockchain.", "ok")
     except chain.ChainError as e:
         flash(f"Couldn't read the blockchain: {e}", "err")
@@ -366,7 +373,9 @@ def order_check_payment(number):
 @role_required("admin")
 def order_attach_payment(number):
     o = query("SELECT * FROM orders WHERE number=?", (number,), one=True) or abort(404)
-    pr = payments.for_order(o["id"])
+    pr = payments.fee_for_order(o["id"]) if request.form.get("part") == "fee" else payments.for_order(o["id"])
+    if not pr:
+        abort(404)
     txid = (request.form.get("txid") or "").strip().lower()
     try:
         status = payments.attach_manual(pr["id"], txid, int(request.form.get("vout") or 0), current_user()["id"])
@@ -604,7 +613,7 @@ def settings_page():
                     return redirect(request.url)
             if k == "ecosystem_fee_koinu":
                 try:
-                    raw = str(parse_doge(raw))
+                    raw = _fee_koinu(raw)
                 except ValueError as e:
                     flash(f"Ecosystem fee: {e}", "err")
                     return redirect(request.url)
@@ -697,6 +706,29 @@ def rates():
         return redirect(request.url)
     return render_template("admin/rates.html", rows=query("SELECT * FROM fx_rates ORDER BY fetched_at DESC LIMIT 50"),
                            cad=fx.latest("CAD"), usd=fx.latest("USD"))
+
+
+# ---------------- store fees ----------------
+@bp.route("/fees", methods=["GET", "POST"])
+@role_required("admin")
+def fees_page():
+    if request.method == "POST":
+        try:
+            new = {"ecosystem_fee_koinu": _fee_koinu(request.form.get("amount"))}
+        except ValueError as e:
+            flash(f"Store fee: {e}", "err")
+            return redirect(request.url)
+        if (request.form.get("label") or "").strip():
+            new["ecosystem_fee_label"] = request.form["label"].strip()[:40]
+        changed = {}
+        for k, raw in new.items():
+            old, val = settings.get(k), settings.set_value(k, raw, current_user()["id"])
+            if val != old:
+                changed[k] = {"from": old, "to": val}
+        audit("settings.update", "settings", "", changed=changed)
+        flash("Store fee saved. It applies to new orders." if changed else "No changes.", "ok")
+        return redirect(request.url)
+    return render_template("admin/fees.html", rows=fees.rows(), totals=fees.totals(), values=settings.all_settings())
 
 
 # ---------------- users, sellers, audit ----------------

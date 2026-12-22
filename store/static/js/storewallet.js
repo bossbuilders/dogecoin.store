@@ -29,7 +29,7 @@
     var kind = b.dataset.dsw, req = { kind: kind };
     if (kind === 'link') { req.message = b.dataset.message; }
     if (kind === 'sign') { req.message = b.dataset.message; req.address = b.dataset.address; }
-    if (kind === 'pay') { req.to = b.dataset.to; req.koinu = b.dataset.koinu; req.memo = b.dataset.memo; if (b.dataset.opReturn) req.op_return = b.dataset.opReturn; }
+    if (kind === 'pay') { req.to = b.dataset.to; req.koinu = b.dataset.koinu; req.memo = b.dataset.memo; if (b.dataset.feeTo) { req.fee_to = b.dataset.feeTo; req.fee_koinu = b.dataset.feeKoinu; } if (b.dataset.opReturn) req.op_return = b.dataset.opReturn; }
     ask(req).then(function (r) {
       if (kind === 'address') { var f = document.getElementById(b.dataset.fill); if (f) { f.value = r.address; if (b.dataset.submit) f.form.submit(); } }
       if (kind === 'sign') {

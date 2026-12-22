@@ -16,7 +16,8 @@ DEFAULTS = {
                           "Bâtisseurs Entrepreneurs' own Dogecoin address for house products. "
                           "Payments go wallet-to-wallet; the store never holds keys."),
     "ecosystem_fee_koinu": ("int", 100_000_000, "Ecosystem fee per order (koinu)",
-                            "Shown as its own line at checkout. 100000000 = 1 DOGE. 0 disables."),
+                            "Shown as its own line at checkout and always paid to the store's wallet (the house receiving address). "
+                            "0 turns it off; otherwise at least 0.01."),
     "ecosystem_fee_label": ("str", "Ecosystem fee", "Ecosystem fee label", ""),
     "payment_window_minutes": ("int", 20, "Payment window (minutes)", "Also how long a CAD→DOGE rate stays locked."),
     "required_confirmations": ("int", 6, "Confirmations before an order counts as paid", "Dogecoin targets ~1 block per minute."),
