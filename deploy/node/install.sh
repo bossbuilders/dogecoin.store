@@ -167,8 +167,11 @@ if [ $NODE_ONLY = 0 ]; then
   (cd "$IDX_HOME/src" && git fetch -q origin "$ORD_REF" && git checkout -q --detach FETCH_HEAD && nice "$CARGO" build --release -q)
   ORD="$(find "$IDX_HOME/src/target/release" -maxdepth 1 -type f -perm -u+x -name 'ord*' | head -n1)"
   [ -n "$ORD" ] || stop "The indexer didn't build. See the messages above."
-  SUBS="$(find "$IDX_HOME/src" -maxdepth 3 -type f -iname '*subsid*' | head -n1)"
-  SATS="$(find "$IDX_HOME/src" -maxdepth 3 -type f -iname '*starting*sat*' | head -n1)"
+  # The JSON data files sit at the top of ord-dogecoin's source. Don't search for "*subsid*": on macOS that can
+  # match src/subcommand/subsidy.rs first, and the indexer then panics with "Unable to parse JSON".
+  SUBS="$IDX_HOME/src/subsidies.json"; SATS="$IDX_HOME/src/starting_sats.json"
+  [ -f "$SUBS" ] || SUBS="$(find "$IDX_HOME/src" -maxdepth 3 -type f -iname '*subsid*.json' | head -n1)"
+  [ -f "$SATS" ] || SATS="$(find "$IDX_HOME/src" -maxdepth 3 -type f -iname '*starting*sat*.json' | head -n1)"
   [ -n "$SUBS" ] && [ -n "$SATS" ] || stop "Couldn't find the indexer's subsidies / starting-sats files in its source."
   PORT=8080
   if (lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1); then PORT=8089; fi
