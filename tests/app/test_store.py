@@ -246,8 +246,13 @@ def _wallet_login(client, priv):
     return a, msg, nonce
 
 
-def _ogw(app):
-    return app.config["OG_WALLET_FAKE"]["requests"]
+def approve_request(html):
+    """What the page's "Approve in OG Wallet" link hands to OG Wallet."""
+    import base64
+    import json
+    import re
+    url, raw = re.search(r'href="(https://bossbuilders\.ca/wallet/approve)#r=([\w-]+)"', html).groups()
+    return json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
 
 
 def test_wallet_sign_in_with_real_signature(client):
@@ -265,37 +270,25 @@ def test_wallet_sign_in_with_real_signature(client):
     assert replay.status_code == 302 and client.get("/account/").status_code == 302
 
 
-def test_og_wallet_to_sign_flow(app, client):
+def test_og_wallet_gets_the_message_and_the_way_back(client):
     a, msg, nonce = _wallet_login(client, 0xFACE)
     page = client.get("/account/wallet/pending").data.decode()
-    assert "https://bossbuilders.ca/wallet/sign-action/sa_fake0001?address=" + a in page
-    req = _ogw(app)["sa_fake0001"]
-    assert req["message"] == msg and req["requested_address"] == a
-    assert post(client, "/account/wallet/status", {"nonce": nonce}).get_json()["state"] == "pending"
-    # A signature from the wrong key is refused even if OG Wallet says SIGNED.
-    req.update(status="SIGNED", signed_address=a, signature=sign(0xBAD, msg))
-    assert post(client, "/account/wallet/status", {"nonce": nonce}).get_json()["state"] == "error"
-    req.update(signature=sign(0xFACE, msg))
-    j = post(client, "/account/wallet/status", {"nonce": nonce}).get_json()
-    assert j["state"] == "signed" and j["redirect"] == "/account/"
-    assert a in client.get("/account/").data.decode()
+    assert approve_request(page) == {"message": msg, "return_url": "http://localhost/account/wallet/pending"}
+    assert "js/wallet.js" in page and 'id="ogw-note"' in page
+
+
+def test_og_wallet_return_page_is_https_in_production(app):
+    app.config["SESSION_COOKIE_SECURE"] = True
+    with app.test_request_context("/"):
+        from store import ogwallet
+        assert ogwallet.return_page("account.wallet_pending") == "https://localhost/account/wallet/pending"
 
 
 def test_wallet_challenge_bound_to_browser_session(app, client):
     a, msg, nonce = _wallet_login(client, 0xFACE)
     other = app.test_client()
-    _ogw(app)["sa_fake0001"].update(status="SIGNED", signed_address=a, signature=sign(0xFACE, msg))
-    assert post(other, "/account/wallet/status", {"nonce": nonce}).get_json()["state"] == "expired"
     assert post(other, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0xFACE, msg)}).status_code == 302
-    assert other.get("/account/").status_code == 302  # attacker's browser is not signed in
-
-
-def test_og_wallet_down_falls_back_to_copy_paste(app, client):
-    app.config["OG_WALLET_FAKE"]["down"] = True
-    a, msg, nonce = _wallet_login(client, 0xFACE)
-    page = client.get("/account/wallet/pending").data.decode()
-    assert "isn't reachable" in page and "sign-action" not in page
-    assert post(client, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0xFACE, msg)}).status_code == 302
+    assert other.get("/account/").status_code == 302  # someone else's browser is not signed in
 
 
 def test_open_redirect_blocked(client):
@@ -431,7 +424,7 @@ def test_login_page_is_wallet_first(client):
     assert html.index("Continue with wallet") < html.index("Sign in with email")
     _wallet_login(client, 0xA11CE)
     page = client.get("/account/wallet/pending").data
-    assert b"Open OG Wallet to approve" in page and b"data-copy=" in page
+    assert b"Approve in OG Wallet" in page and b"data-copy=" in page
 
 
 def test_grant_admin_by_wallet_then_sign_in(app, client):
@@ -560,19 +553,15 @@ def _wallet_client(app, priv):
     return c, a
 
 
-def _approve_in_wallet(app, client, resp, priv, ok=True):
-    """Follow a redirect to /act/<token>, sign the queued OG Wallet request, poll until done."""
+def _approve_in_wallet(client, resp, priv, ok=True):
+    """Follow a redirect to /act/<token>, sign what the page hands to OG Wallet, and come back. Returns the message."""
     assert resp.status_code == 302 and "/act/" in resp.headers["Location"], resp.headers.get("Location")
-    token = resp.headers["Location"].rsplit("/", 1)[-1]
-    reqs = app.config["OG_WALLET_FAKE"]["requests"]
-    rid = sorted(reqs)[-1]
-    req = reqs[rid]
-    assert client.get(f"/act/{token}").status_code == 200
-    req.update(status="SIGNED", signed_address=req["requested_address"], signature=sign(priv, req["message"]))
-    j = post(client, f"/act/{token}/status").get_json()
-    if ok:
-        assert j["state"] == "signed", j
-    return j, req
+    url = resp.headers["Location"]
+    req = approve_request(client.get(url).data.decode())
+    assert req["return_url"].endswith(url)
+    r = post(client, url + "/verify", {"signature": sign(priv, req["message"])})
+    assert r.status_code == (302 if ok else 400), r.data[:3000]
+    return req["message"]
 
 
 def _png(w=1200, h=300, color=(245, 194, 66)):
@@ -593,8 +582,8 @@ def test_seller_apply_approve_and_scoped_products(app, client):
     seller_c, saddr = _wallet_client(app, 0x5E11)
     assert b"Sign application in OG Wallet" in seller_c.get("/sell/").data
     r = post(seller_c, "/sell/apply", {"business": "Shibe Roasters", "description": "Coffee paid in Ð", "website": "https://shibe.example"})
-    j, req = _approve_in_wallet(app, seller_c, r, 0x5E11)
-    assert '"action":"store.seller.apply"' in req["message"] and "Shibe Roasters" in req["message"]
+    message = _approve_in_wallet(seller_c, r, 0x5E11)
+    assert '"action":"store.seller.apply"' in message and "Shibe Roasters" in message
     assert b"Application received" in seller_c.get("/sell/").data
     assert seller_c.get("/admin/products").status_code == 403  # not approved yet
 
@@ -605,8 +594,8 @@ def test_seller_apply_approve_and_scoped_products(app, client):
         from store.db import query
         sid = query("SELECT id FROM sellers WHERE name='Shibe Roasters'", one=True)["id"]
     r = post(admin_c, "/admin/approvals/decide", {"target": "seller", "id": sid, "decision": "approve", "note": "welcome"})
-    j, req = _approve_in_wallet(app, admin_c, r, 0xAD)
-    assert '"decision":"approve"' in req["message"]
+    message = _approve_in_wallet(admin_c, r, 0xAD)
+    assert '"decision":"approve"' in message
     with app.app_context():
         from store.db import query
         assert query("SELECT status FROM sellers WHERE id=?", (sid,), one=True)["status"] == "approved"
@@ -627,7 +616,7 @@ def test_seller_apply_approve_and_scoped_products(app, client):
     post(seller_c, f"/admin/products/{p['id']}", {"title": "Doge Roast", "price": "50", "price_currency": "DOGE",
                                                   "status": "draft", "submit_review": "1"})
     r = post(admin_c, "/admin/approvals/decide", {"target": "product", "id": p["id"], "decision": "approve"})
-    _approve_in_wallet(app, admin_c, r, 0xAD)
+    _approve_in_wallet(admin_c, r, 0xAD)
     with app.app_context():
         from store.db import query
         assert query("SELECT status FROM products WHERE id=?", (p["id"],), one=True)["status"] == "active"
@@ -640,9 +629,8 @@ def test_action_needs_matching_signature_and_owner(app, client):
     c, a = _wallet_client(app, 0x5E12)
     r = post(c, "/sell/apply", {"business": "Wow Co"})
     token = r.headers["Location"].rsplit("/", 1)[-1]
-    req = app.config["OG_WALLET_FAKE"]["requests"][sorted(app.config["OG_WALLET_FAKE"]["requests"])[-1]]
-    req.update(status="SIGNED", signed_address=a, signature=sign(0xBAD, req["message"]))
-    assert post(c, f"/act/{token}/status").get_json()["state"] == "error"
+    message = approve_request(c.get(f"/act/{token}").data.decode())["message"]
+    assert post(c, f"/act/{token}/verify", {"signature": sign(0xBAD, message)}).status_code == 400
     other, _ = _wallet_client(app, 0x5E13)
     assert other.get(f"/act/{token}").status_code == 404
     with app.app_context():
@@ -659,8 +647,8 @@ def test_ad_booking_payment_approval_and_creative_update(app, client):
     r = adv_c.post("/advertise/", data={"_csrf": csrf(adv_c), "slot_id": "1", "weeks": "2", "title": "Much Coffee",
                                         "link": "https://shibe.example", "alt": "Gold coffee banner",
                                         "image": (_png(), "banner.png")}, content_type="multipart/form-data")
-    j, req = _approve_in_wallet(app, adv_c, r, 0xADE)
-    assert '"action":"store.ad.book"' in req["message"] and "Much Coffee" in req["message"]
+    message = _approve_in_wallet(adv_c, r, 0xADE)
+    assert '"action":"store.ad.book"' in message and "Much Coffee" in message
     with app.app_context():
         from store.db import query
         ad = query("SELECT * FROM ads", one=True)
@@ -672,7 +660,7 @@ def test_ad_booking_payment_approval_and_creative_update(app, client):
 
     admin_c, _ = _make_admin(app, 0xAD)
     r = post(admin_c, "/admin/approvals/decide", {"target": "ad", "id": ad["id"], "decision": "approve"})
-    _approve_in_wallet(app, admin_c, r, 0xAD)
+    _approve_in_wallet(admin_c, r, 0xAD)
     home = client.get("/").data.decode()
     assert "Sponsored" in home and 'rel="sponsored noopener"' in home and "https://shibe.example" in home
 
@@ -683,10 +671,10 @@ def test_ad_booking_payment_approval_and_creative_update(app, client):
     r = adv_c.post(f"/advertise/{ad['id']}/creative", data={"_csrf": csrf(adv_c), "title": "More Coffee",
                    "link": "https://shibe.example/new", "alt": "New banner", "image": (_png(color=(10, 10, 10)), "b2.png")},
                    content_type="multipart/form-data")
-    _approve_in_wallet(app, adv_c, r, 0xADE)
+    _approve_in_wallet(adv_c, r, 0xADE)
     assert "https://shibe.example/new" not in client.get("/").data.decode()
     r = post(admin_c, "/admin/approvals/decide", {"target": "ad_creative", "id": ad["id"], "decision": "approve"})
-    _approve_in_wallet(app, admin_c, r, 0xAD)
+    _approve_in_wallet(admin_c, r, 0xAD)
     with app.app_context():
         from store.db import query
         row = query("SELECT * FROM ads WHERE id=?", (ad["id"],), one=True)

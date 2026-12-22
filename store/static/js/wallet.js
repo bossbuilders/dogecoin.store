@@ -1,24 +1,17 @@
-// Waits for the OG Wallet approval, then follows the server's redirect.
+// Back from OG Wallet: the signature arrives in this page's #fragment. Post it with the page's own form.
 (function () {
-  var el = document.getElementById("wait");
-  if (!el) return;
-  var body = new URLSearchParams({ nonce: el.dataset.nonce, _csrf: el.dataset.csrf });
-  var msgs = { rejected: "You declined the request in OG Wallet.", expired: "The request expired. Go back and start again." };
-  var timer = null, busy = false, done = false;
-  function later(ms) { clearTimeout(timer); timer = setTimeout(tick, ms); }
-  function tick() {
-    if (busy || done) return;
-    busy = true;
-    fetch(el.dataset.url, { method: "POST", body: body, credentials: "same-origin" })
-      .then(function (r) { return r.json(); })
-      .then(function (j) {
-        busy = false;
-        if (j.state === "signed" && j.redirect) { done = true; el.textContent = "Approved. Signing you in…"; window.location.assign(j.redirect); return; }
-        if (msgs[j.state] || j.state === "error") { done = true; el.textContent = msgs[j.state] || j.error || "Something went wrong. Start again."; return; }
-        later(document.hidden ? 5000 : 2000);
-      })
-      .catch(function () { busy = false; later(5000); });
+  var params = new URLSearchParams(window.location.hash.slice(1));
+  var sig = params.get("ogw_sig"), declined = params.get("ogw_declined");
+  if (!sig && !declined) return;
+  // Take it out of the address bar and history either way.
+  history.replaceState(null, "", window.location.pathname + window.location.search);
+  var note = document.getElementById("ogw-note"), field = document.getElementById("sig");
+  if (declined) {
+    if (note) note.textContent = "You declined the request in OG Wallet. Nothing was approved.";
+    return;
   }
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) later(100); });
-  later(1500);
+  if (!field || !field.form) return;
+  if (note) note.textContent = "Approved in OG Wallet. One moment…";
+  field.value = sig;
+  field.form.submit();
 })();

@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Taxes{% endblock %}
 {% block admin %}
 <h1>Taxes</h1>
-<p class="muted">Add only the taxes you're registered to collect, as confirmed by your accountant. Each applies to orders shipping to that country and, if set, province or state.</p>
+<p class="muted">Add only the taxes you're registered to collect, as confirmed by your accountant. Each applies to orders shipping to that country and, if set, province or state.{% if seller %} Tax on your orders is paid to your wallet, and it's yours to report and pay.{% else %} These apply to the store's own products. Other sellers set their own.{% endif %}</p>
 <table class="tbl"><tr><th>Where</th><th>Name</th><th class="num">Rate</th><th>On shipping</th><th>Active</th></tr>
 {% for t in rows %}<tr><td>{{ t.country }}{% if t.region %}-{{ t.region }}{% endif %}</td><td>{{ t.name }}</td><td class="num">{{ t.rate_bp / 100 }}%</td><td>{{ 'Yes' if t.applies_to_shipping else 'No' }}</td>
 <td><form method="post" class="inline">{{ m.csrf() }}<input type="hidden" name="kind" value="toggle"><input type="hidden" name="id" value="{{ t.id }}"><button class="link">{{ 'On' if t.is_active else 'Off' }}</button></form></td></tr>

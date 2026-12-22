@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 from flask import current_app
 
-from . import settings
+from . import delivery, settings
 from .db import execute, now, query
 
 MAX_TOOL_ROUNDS = 6
@@ -194,7 +194,7 @@ def tool_store_setup():
             "tip_jar_on": bool(s["tip_address"]), "ad_sales_on": bool(s["ads_address"]),
             "ecosystem_fee_doge": _doge(s["ecosystem_fee_koinu"]), "required_confirmations": s["required_confirmations"],
             "payment_window_minutes": s["payment_window_minutes"], "display_currency": s["display_currency"],
-            "shipping_rates_active": query("SELECT COUNT(*) n FROM shipping_rates WHERE is_active=1", one=True)["n"],
+            "shipping_rates_active": sum(1 for r in delivery.rates(None) if r["is_active"]),
             "dogeworld_live_play": bool(current_app.config.get("DOGEWORLD_TICKET_SECRET"))}
 
 

@@ -65,5 +65,5 @@ def koinu_to_fiat_cents(koinu, rate_micro):
 
 
 def apply_bp(amount, bp):
-    """amount * basis points / 10000, rounded half up (integers)."""
-    return int((Decimal(int(amount)) * int(bp) / Decimal(10000)).to_integral_value(rounding=ROUND_HALF_UP))
+    """amount * basis points / 10000, rounded half up. Basis points may carry a decimal (997.5 = 9.975%)."""
+    return int((Decimal(int(amount)) * Decimal(str(bp)) / Decimal(10000)).to_integral_value(rounding=ROUND_HALF_UP))

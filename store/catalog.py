@@ -45,7 +45,12 @@ def seller(slug):
     return query("SELECT * FROM sellers WHERE slug=? AND status='approved'", (slug,), one=True)
 
 
-_BASE = ("SELECT p.*, c.name AS category_name, c.slug AS category_slug, s.name AS seller_name, s.slug AS seller_slug, "
+def seller_for_business(enterprise_id):
+    """The shop linked to a ShopBuilder business, in any state."""
+    return query("SELECT * FROM sellers WHERE enterprise_id=?", (enterprise_id,), one=True)
+
+
+_BASE = ("SELECT p.*, c.name AS category_name, c.slug AS category_slug, s.name AS seller_name, s.slug AS seller_slug, s.is_house AS seller_is_house, "
          "(SELECT path FROM product_images i WHERE i.product_id=p.id ORDER BY sort_order, id LIMIT 1) AS image, "
          "(SELECT alt FROM product_images i WHERE i.product_id=p.id ORDER BY sort_order, id LIMIT 1) AS image_alt "
          "FROM products p LEFT JOIN categories c ON c.id=p.category_id LEFT JOIN sellers s ON s.id=p.seller_id ")

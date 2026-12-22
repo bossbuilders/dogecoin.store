@@ -1,7 +1,7 @@
 """Administration. Staff: catalog + orders. Admin: also settings, money settings, users, sellers, audit log."""
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 
-from .. import catalog, chain, fees, fx, orders, payments, settings
+from .. import catalog, chain, delivery, fees, fx, orders, payments, settings
 from ..catalog import slugify
 from ..db import execute, get_db, now, query, transaction
 from ..doge import is_address
@@ -69,7 +69,7 @@ def dashboard():
     stats["fees_koinu"] = fees.totals()["received"]
     if not is_address(settings.get("receiving_address") or ""):
         checks.append(("Set the house receiving address so customers can pay.", url_for("admin.settings_page")))
-    if not query("SELECT 1 FROM shipping_rates WHERE is_active=1 LIMIT 1", one=True):
+    if not delivery.has_rate(None):
         checks.append(("Add at least one shipping rate, or customers can't check out physical items.", url_for("admin.shipping")))
     if query("SELECT 1 FROM products WHERE status='active' AND price_currency!='DOGE' LIMIT 1", one=True) and not fx.latest("CAD"):
         checks.append(("Some prices are in CAD/USD but there's no current exchange rate.", url_for("admin.rates")))
@@ -472,7 +472,7 @@ def approvals_decide():
     try:
         token = actions.start("admin.decide", current_user(), {
             "decision": decision, "target": target, "id": tid, "name": name, "note": (f.get("note") or "").strip()[:300]},
-            title=f"{decision.capitalize()} {label}: {name}", summary=f"Dogecoin.Store admin decision: {decision} {label} '{name}'.")
+            title=f"{decision.capitalize()} {label}: {name}")
     except actions.ActionError as e:
         flash(str(e), "err")
         return redirect(url_for("admin.approvals"))
@@ -634,59 +634,45 @@ def settings_page():
     return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings(), wallet_test=wallet_test)
 
 
+def shipping_page(seller, endpoint):
+    """Shipping zones and rates. seller None = the store's own; the seller portal passes its own seller."""
+    sid = seller["id"] if seller else None
+    if request.method == "POST":
+        try:
+            delivery.update_shipping(request.form, sid)
+        except delivery.DeliveryError as e:
+            flash(str(e), "err")
+        else:
+            audit("shipping.update", "shipping", request.form.get("kind"), seller=sid)
+            flash("Shipping updated.", "ok")
+        return redirect(url_for(endpoint))
+    return render_template("admin/shipping.html", zones=delivery.zones(sid), rates=delivery.rates(sid), seller=seller)
+
+
+def taxes_page(seller, endpoint):
+    sid = seller["id"] if seller else None
+    if request.method == "POST":
+        try:
+            delivery.update_taxes(request.form, sid)
+        except delivery.DeliveryError as e:
+            flash(str(e), "err")
+        else:
+            audit("tax.update", "tax", request.form.get("kind") or "add", seller=sid)
+            flash("Taxes updated.", "ok")
+        return redirect(url_for(endpoint))
+    return render_template("admin/taxes.html", rows=delivery.taxes(sid), seller=seller)
+
+
 @bp.route("/shipping", methods=["GET", "POST"])
 @role_required("admin")
 def shipping():
-    if request.method == "POST":
-        f = request.form
-        try:
-            if f.get("kind") == "zone":
-                countries = ",".join(c.strip().upper() for c in (f.get("countries") or "").split(",") if c.strip())
-                execute("INSERT INTO shipping_zones(name, countries, sort_order) VALUES (?,?,?)",
-                        ((f.get("name") or "")[:60], countries or "*", int(f.get("sort_order") or 0)))
-            elif f.get("kind") == "rate":
-                cur = f.get("currency") if f.get("currency") in ("DOGE", "CAD", "USD") else "DOGE"
-                execute("INSERT INTO shipping_rates(zone_id, name, currency, price_minor, carrier_note) VALUES (?,?,?,?,?)",
-                        (int(f["zone_id"]), (f.get("name") or "")[:60], cur, _price_from_form(cur, f.get("price")),
-                         (f.get("carrier_note") or "")[:200]))
-            elif f.get("kind") == "toggle_rate":
-                execute("UPDATE shipping_rates SET is_active = 1 - is_active WHERE id=?", (int(f["id"]),))
-            elif f.get("kind") == "delete_zone":
-                execute("DELETE FROM shipping_zones WHERE id=?", (int(f["id"]),))
-        except (ValueError, KeyError) as e:
-            flash(f"Couldn't save: {e}", "err")
-        else:
-            audit("shipping.update", "shipping", f.get("kind"))
-            flash("Shipping updated.", "ok")
-        return redirect(request.url)
-    zones = query("SELECT * FROM shipping_zones ORDER BY sort_order, id")
-    rates = query("SELECT * FROM shipping_rates ORDER BY zone_id, price_minor")
-    return render_template("admin/shipping.html", zones=zones, rates=rates)
+    return shipping_page(None, "admin.shipping")
 
 
 @bp.route("/taxes", methods=["GET", "POST"])
 @role_required("admin")
 def taxes():
-    if request.method == "POST":
-        f = request.form
-        if f.get("kind") == "toggle":
-            execute("UPDATE tax_rates SET is_active = 1 - is_active WHERE id=?", (int(f["id"]),))
-        else:
-            try:
-                from decimal import Decimal
-                bp_ = int(Decimal(f.get("rate_percent") or "0") * 100)
-                if not 0 <= bp_ <= 10000:
-                    raise ValueError("rate must be 0–100%")
-                execute("INSERT INTO tax_rates(country, region, name, rate_bp, applies_to_shipping) VALUES (?,?,?,?,?)",
-                        ((f.get("country") or "").upper()[:2], (f.get("region") or "").upper()[:3], (f.get("name") or "")[:40],
-                         bp_, 1 if f.get("applies_to_shipping") else 0))
-            except Exception as e:
-                flash(f"Couldn't save: {e}", "err")
-                return redirect(request.url)
-        audit("tax.update", "tax", f.get("kind") or "add")
-        flash("Taxes updated.", "ok")
-        return redirect(request.url)
-    return render_template("admin/taxes.html", rows=query("SELECT * FROM tax_rates ORDER BY country, region"))
+    return taxes_page(None, "admin.taxes")
 
 
 @bp.route("/rates", methods=["GET", "POST"])

@@ -98,7 +98,7 @@ def checkout():
         q = pricing.quote(cart, ship.get("country"), ship.get("region"), rate_id)
     except pricing.PricingError as e:
         errors.append(str(e))
-    zone, rates = pricing.shipping_options(ship.get("country"))
+    zone, rates = pricing.cart_options(cart, ship.get("country"))
     email = (f.get("email") or (me["email"] if me and me["email"] else "")).strip()
     if request.method == "POST" and f.get("place") == "1":
         rate_limit("checkout")
