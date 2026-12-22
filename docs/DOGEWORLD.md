@@ -63,6 +63,15 @@ location ^~ /dogeworld/3d/ { return 302 https://dogecoin.store/dogeworld/; }
 
 That is a BossOS change, so it needs your approval there. Players sign in once on Dogecoin.Store with the same wallet. BossOS sessions don't carry over (different site, and BossOS sessions aren't signature-verified).
 
+## Cities
+
+- **Doge City** belongs to Dogecoin.Store. Only admins (with their linked wallets) can drop its land.
+- **Anyone can found a city:** Travel → Found a city, choose a name and the founder wallet (one of your linked ÐWallets), then pay the founding fee (default Ð1). The city gets its own zone (`city-<slug>`, up to 40 players) and shows in everyone's Travel list.
+- **Only the founder** can drop the city's land. Land is a Doginal (`{"p":"dogeworld","op":"land","city":"<slug>","x":..,"y":..}`) sold through ÐWallet → Drops. A city only counts parcels from drops its founder made, so nobody else can mint land in it. One spot can only be dropped once.
+- **Building** on a plot and **placing** a Doginal each cost the fee (default Ð1). Taking an item off is free.
+- **Snapshot:** founders can download `snapshot.json` (who owns each parcel, what's built, what's placed) and inscribe it as a Dogecoin asset to record the city on chain at that moment.
+- Fees are set by admins in Payments and settings. See WALLET.md, "Inscribing Dogecoin assets".
+
 ## Tests
 
 * `python3 -m pytest tests/app -q`: delivery only after confirmation, refunds, guest/duplicate/quantity rules, wardrobe validation, CSRF, ticket signing, and a check that a store-issued ticket verifies in the Node server.

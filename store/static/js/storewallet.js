@@ -21,6 +21,8 @@
     });
   }
 
+  window.dswAsk = ask;   // DogeWorld and other pages ask ÐWallet for payments directly
+
   function note(btn, text) { var n = btn.parentNode.querySelector('.dsw-note'); if (!n) { n = document.createElement('p'); n.className = 'note dsw-note'; btn.parentNode.appendChild(n); } n.textContent = text; }
 
   document.addEventListener('click', function (e) {

@@ -75,7 +75,7 @@ export function parseKeyFile(text) {
 async function api(path, opts = {}) {
   const r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'X-CSRF-Token': csrf(), ...(opts.headers || {}) } });
   let j = {}; try { j = await r.json(); } catch { /* not json */ }
-  if (!r.ok || !j.ok) throw Object.assign(new Error(j.error || 'Something went wrong. Try again.'), { sent: j.sent });
+  if (!r.ok || !j.ok) throw Object.assign(new Error(j.error || 'Something went wrong. Try again.'), { sent: j.sent, waiting: !!j.waiting });
   return j;
 }
 export const coins = (address) => api(`/wallet/api/coins?address=${encodeURIComponent(address)}`);

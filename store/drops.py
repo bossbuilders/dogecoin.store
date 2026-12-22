@@ -138,9 +138,19 @@ def save(body):
         attrs = _land_attrs(it["inscription"]) if spec["utility"] == "land" else {}
         checked.append((it, n, attrs))
     if spec["utility"] == "land":
-        spots = [(a.get("city"), a["x"], a["y"]) for _, _, a in checked]
+        spots = [(a.get("city") or "doge-city", a["x"], a["y"]) for _, _, a in checked]
         if len(set(spots)) != len(spots):
             raise DropError("Two parcels have the same spot.")
+        from . import cities
+        for name in sorted({c for c, _, _ in spots}):
+            if not cities.can_drop(name, creator):
+                c = cities.get(name)
+                raise DropError(f"“{name}” isn't a city you founded. Found it in DogeWorld first (Travel → Found a city), "
+                                "then drop its land from the founder's address." if not c or not c["is_house"] else
+                                "Doge City's land is dropped by Dogecoin.Store only.")
+        taken = {(r["c"], r["x"], r["y"]) for r in _taken_spots({c for c, _, _ in spots}, slug)}
+        if any(sp in taken for sp in spots):
+            raise DropError("Some of these parcels' spots are already in another land drop for this city.")
     if row:
         did = row["id"]
         execute("UPDATE drops SET name=?, description=?, cover_iid=?, kind=?, draw=?, price_koinu=?, duration_secs=?, per_wallet=?, "
@@ -159,6 +169,19 @@ def save(body):
         execute("INSERT INTO drop_items(drop_id, inscription_id, outpoint, number, attrs) VALUES (?,?,?,?,?)",
                 (did, it["inscription"], it["outpoint"], n, canon(attrs)))
     return slug
+
+
+def _taken_spots(city_names, own_slug):
+    out = []
+    for r in query("SELECT i.attrs, d.slug FROM drop_items i JOIN drops d ON d.id=i.drop_id WHERE d.utility='land' "
+                   "AND d.status IN ('draft','live','ended')"):
+        if r["slug"] == own_slug:
+            continue
+        a = json.loads(r["attrs"] or "{}")
+        c = a.get("city") or "doge-city"
+        if c in city_names and "x" in a and "y" in a:
+            out.append({"c": c, "x": a["x"], "y": a["y"]})
+    return out
 
 
 def add_listings(slug, listings):

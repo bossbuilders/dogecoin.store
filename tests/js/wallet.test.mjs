@@ -183,7 +183,23 @@ test('inscribing: a chain of transactions that carries the file and pays the vau
   const spent = 50n * W.KOINU - last.vout.slice(1).reduce((a, o) => a + o.value, 0n);
   assert.equal(spent, r.total);
   assert.ok(r.fee < W.KOINU / 2n);
-  await assert.rejects(W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'image/png', data: new Uint8Array(40000) }));
+  await assert.rejects(W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'image/png', data: new Uint8Array(600000) }));
+  // the platform fee rides in the first transaction, after its change (vout 1 stays the chain's change)
+  const feeAddr = (await W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + 41), true))).address;
+  const rf = await W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'image/png', data, storeFee: { address: feeAddr, koinu: W.KOINU } });
+  const t0 = W.parseTx(rf.hexes[0]);
+  assert.equal(t0.vout.length, 3);
+  assert.equal(await W.addressOfScript(t0.vout[2].script), feeAddr);
+  assert.equal(t0.vout[2].value, W.KOINU);
+  assert.equal(rf.platformFee, W.KOINU);
+  assert.deepEqual(W.readInscription(rf.hexes).data, data);
+  const lastF = W.parseTx(rf.hexes.at(-1));
+  assert.equal(50n * W.KOINU - lastF.vout.slice(1).reduce((a, o) => a + o.value, 0n), rf.total);
+  for (let i = 1; i < rf.hexes.length; i++) assert.equal(W.parseTx(rf.hexes[i]).vin[1].vout, 1);
+  // big files: longer chains than one block allows (sent in batches)
+  const big = await W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'image/png', data: Uint8Array.from({ length: 60000 }, (_, i) => i % 251) });
+  assert.ok(big.txCount > W.INSCRIBE.perBlock + 1);
+  assert.equal(W.readInscription(big.hexes).data.length, 60000);
   // small text (e.g. a land parcel) fits in two transactions
   const land = new TextEncoder().encode('{"p":"dogeworld","op":"land","city":"doge-city","x":4,"y":7}');
   const r2 = await W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'application/json', data: land });

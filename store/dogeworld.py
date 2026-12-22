@@ -35,6 +35,12 @@ class DogeWorldError(Exception):
     pass
 
 
+def all_zones():
+    """Built-in zones plus every founded city."""
+    from . import cities
+    return {**ZONES, "doge-city": {**ZONES["doge-city"], "city": "doge-city"}, **cities.zones()}
+
+
 # ---------- items ----------
 def item(key):
     return query("SELECT * FROM dogeworld_items WHERE key=? AND is_active=1", (key,), one=True)
@@ -244,7 +250,7 @@ def _games_open():
 
 def issue_ticket(user, zone):
     """HMAC-SHA256 ticket: base64url(json).base64url(sig). Verified by dogeworld/realtime/server.mjs."""
-    if zone not in ZONES:
+    if zone not in all_zones():
         raise DogeWorldError("Unknown zone.")
     p = profile(user)
     emotes = sorted(k for k in owned_keys(user["id"]) if (it := item(k)) and it["slot"] == "emote")

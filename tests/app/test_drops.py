@@ -30,6 +30,9 @@ def _setup(app, monkeypatch, t=TS):
     _open(app, market_enabled=1)
     clock = {"t": t}
     monkeypatch.setattr(D, "now", lambda: clock["t"]); monkeypatch.setattr(R, "now", lambda: clock["t"])
+    with app.app_context():                          # Doge City's land is dropped by the house: make the creator an admin
+        from store.db import execute
+        execute("INSERT OR IGNORE INTO users(wallet_address, role, created_at) VALUES (?, 'admin', 1)", (address(CREATOR),))
     return clock
 
 

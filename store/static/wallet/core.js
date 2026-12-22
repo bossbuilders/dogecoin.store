@@ -474,7 +474,8 @@ export async function signAction(key, obj) {
 // Same format as apezord/doginals: the content is split into 240-byte parts and carried in the scriptSigs of a chain
 // of P2SH spends ("ord", number of parts, content type, then countdown + part ...). The last transaction sends a
 // 0.001 DOGE coin to `to`; that coin carries the new Doginal, whose id is <last txid>i0.
-export const INSCRIBE = { chunk: 240, payload: 1500, coin: 100_000n, maxTxs: 24, maxBytes: 30_000 };
+// Nodes relay about 25 unconfirmed transactions in a row, so a chain longer than that is sent in parts, one block apart.
+export const INSCRIBE = { chunk: 240, payload: 1500, coin: 100_000n, maxTxs: 420, maxBytes: 500_000, perBlock: 24 };
 const OPC = { CHECKSIGVERIFY: 0xad, DROP: 0x75, TRUE: 0x51, HASH160: 0xa9, EQUAL: 0x87 };
 const numPush = (n) => (n === 0 ? Uint8Array.of(0) : n <= 16 ? Uint8Array.of(0x50 + n) : n < 128 ? Uint8Array.of(1, n) : Uint8Array.of(2, n % 256, Math.floor(n / 256)));
 
@@ -497,9 +498,11 @@ export function inscriptionPieces(contentType, data) {
   return partials;
 }
 
-export async function buildInscription({ key, utxos, to, contentType, data, feePerKb = FEE_PER_KB }) {
+export async function buildInscription({ key, utxos, to, contentType, data, feePerKb = FEE_PER_KB, storeFee = null }) {
+  // storeFee: { address, koinu } - the platform's inscription fee, paid by the first transaction (after its change).
+  const sf = storeFee && BigInt(storeFee.koinu) > 0n ? { address: storeFee.address, koinu: BigInt(storeFee.koinu) } : null;
   data = data instanceof Uint8Array ? data : new Uint8Array(data);
-  if (data.length > INSCRIBE.maxBytes) throw new Error(`Files up to ${INSCRIBE.maxBytes / 1000} KB for now.`);
+  if (data.length > INSCRIBE.maxBytes) throw new Error(`Files up to ${INSCRIBE.maxBytes / 1000} KB.`);
   const partials = inscriptionPieces(contentType, data);
   if (partials.length + 1 > INSCRIBE.maxTxs) throw new Error('That file is too big to inscribe in one go.');
   const locks = partials.map((p) => concat(push(key.pub), [OPC.CHECKSIGVERIFY], ...p.map(() => [OPC.DROP]), [OPC.TRUE]));
@@ -507,11 +510,12 @@ export async function buildInscription({ key, utxos, to, contentType, data, feeP
   const toScript = await scriptFor(to), change = await scriptFor(key.address);
   // sizes: tx k spends the P2SH coin of tx k-1 (its scriptSig = previous partial + signature + previous lock)
   const unlockLen = (k) => partials[k].reduce((a, c) => a + c.length, 0) + 74 + push(locks[k]).length;
-  const sizeOf = (k, nFund) => 10 + nFund * 148 + (k > 0 ? 41 + 3 + unlockLen(k - 1) : 0) + 32 + 34;
+  const sizeOf = (k, nFund) => 10 + nFund * 148 + (k > 0 ? 41 + 3 + unlockLen(k - 1) : 0) + 32 + 34 + (k === 0 && sf ? 34 : 0);
+  const feeScript = sf ? await scriptFor(sf.address) : null;
   const n = partials.length + 1;
   let feeAll = 0n;
   for (let k = 0; k < n; k++) feeAll += feeFor(sizeOf(k, 1), feePerKb);
-  const { picked, have } = await pickFees(utxos, INSCRIBE.coin + feeAll, (m) => (m - 1) * 148, feePerKb);   // extra inputs cost extra
+  const { picked, have } = await pickFees(utxos, INSCRIBE.coin + feeAll + (sf ? sf.koinu : 0n), (m) => (m - 1) * 148, feePerKb);   // extra inputs cost extra
   const hexes = [], txids = [];
   let prev = null, left = have, fees = 0n;
   for (let k = 0; k < n; k++) {
@@ -519,10 +523,12 @@ export async function buildInscription({ key, utxos, to, contentType, data, feeP
     const fund = k === 0 ? picked.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0) })) : [{ txid: txids[k - 1], vout: 1, script: new Uint8Array(0) }];
     const fee = feeFor(sizeOf(k, fund.length), feePerKb);
     const carried = k > 0 ? INSCRIBE.coin : 0n;               // the previous P2SH coin's value moves forward
-    const rest = left + carried - INSCRIBE.coin - fee;
+    const platform = k === 0 && sf ? sf.koinu : 0n;
+    const rest = left + carried - INSCRIBE.coin - fee - platform;
     if (rest < 0n) throw new Error('Not enough spendable DOGE to inscribe this.');
     const vout = [{ value: INSCRIBE.coin, script: last ? toScript : p2sh[k] }];
     if (!last || rest >= DUST) vout.push({ value: rest, script: change });
+    if (platform) vout.push({ value: platform, script: feeScript });          // after the change: vout 1 must stay the chain's change
     const vin = [...(k > 0 ? [{ txid: txids[k - 1], vout: 0, script: new Uint8Array(0) }] : []), ...fund];
     const tx = { version: 1, locktime: 0, vin, vout };
     const off = k > 0 ? 1 : 0;
@@ -537,7 +543,8 @@ export async function buildInscription({ key, utxos, to, contentType, data, feeP
     fees += fee + (last && rest < DUST && rest > 0n ? rest : 0n);
     left = rest;
   }
-  return { hexes, txids, id: `${txids[n - 1]}i0`, fee: fees, total: fees + INSCRIBE.coin, txCount: n };
+  const platformFee = sf ? sf.koinu : 0n;
+  return { hexes, txids, id: `${txids[n - 1]}i0`, fee: fees, platformFee, total: fees + INSCRIBE.coin + platformFee, txCount: n };
 }
 
 // Read the content back out of a built inscription chain (used to double-check before sending).
