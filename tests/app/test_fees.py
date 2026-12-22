@@ -19,6 +19,8 @@ def shop(app):
         pid = execute("INSERT INTO products(slug, title, seller_id, price_currency, price_minor, status, created_at, updated_at)"
                       " VALUES ('doge-roast','Doge Roast',?,'DOGE',?,'active',?,?)", (sid, 50 * KOINU, t, t)).lastrowid
         execute("INSERT INTO product_variants(product_id, inventory) VALUES (?, 5)", (pid,))
+        zid = execute("INSERT INTO shipping_zones(name, countries, seller_id) VALUES ('Everywhere','*',?)", (sid,)).lastrowid
+        execute("INSERT INTO shipping_rates(zone_id, name, price_minor) VALUES (?,'Free',0)", (zid,))
     return {"seller": sid, "product": pid}
 
 

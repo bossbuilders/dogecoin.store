@@ -9,6 +9,8 @@
     <a href="{{ url_for('sell.home') }}" {% if ep == 'sell.home' %}aria-current="page"{% endif %}>Seller home</a>
     <a href="{{ url_for('admin.products') }}" {% if ep.startswith('admin.product') %}aria-current="page"{% endif %}>My products</a>
     <a href="{{ url_for('sell.orders_list') }}" {% if ep.startswith('sell.order') %}aria-current="page"{% endif %}>My orders</a>
+    <a href="{{ url_for('sell.shipping') }}" {% if ep == 'sell.shipping' %}aria-current="page"{% endif %}>Shipping</a>
+    <a href="{{ url_for('sell.taxes') }}" {% if ep == 'sell.taxes' %}aria-current="page"{% endif %}>Taxes</a>
     <a href="{{ url_for('sell.payouts') }}" {% if ep == 'sell.payouts' %}aria-current="page"{% endif %}>Payouts (ÐTag)</a>
     <a href="{{ url_for('ads.mine') }}">My ads</a>
     {% else %}

@@ -2,7 +2,7 @@
 import re
 import secrets
 
-from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 
 from .. import ogwallet, orders
 from ..db import execute, now, query, transaction
@@ -69,9 +69,8 @@ def logout():
 
 
 # ---------- Dogecoin wallet sign-in ----------
-# Primary path: the store drops a sign-in request into the user's OG Wallet "To Sign" queue
-# (existing BossOS API, no BossOS changes). They approve it in OG Wallet and this page signs
-# them in automatically. Fallback for other wallets: copy the message, paste the signature.
+# Primary path: the person approves the message on OG Wallet's own page and comes back here with the
+# signature (ogwallet.py). Fallback for other wallets: copy the message, paste the signature.
 # Security: challenge is single use, expires in 5 minutes, bound to this browser session and
 # to this domain, and the signature is always verified here, never trusted from elsewhere.
 
@@ -122,7 +121,7 @@ def _finish(ch, sig):
 
 def _sign_page(ch, error=None):
     return render_template("account/wallet_sign.html", ch=ch, error=error,
-                           sign_url=ogwallet.sign_page_url(ch["ogw_request_id"], ch["address"]) if ch["ogw_request_id"] else None)
+                           sign_url=ogwallet.approve_url(ch["message"], ogwallet.return_page("account.wallet_pending")))
 
 
 @bp.post("/wallet/challenge")
@@ -140,17 +139,8 @@ def wallet_challenge():
     nonce, t = secrets.token_hex(16), now()
     action = "store.auth.login" if purpose == "login" else "store.account.link_wallet"
     message = build_action_message(action, address, nonce, t, domain=request.host)
-    rid = None
-    try:
-        rid = ogwallet.create_request(
-            address, message, action,
-            title="Sign in to Dogecoin.Store" if purpose == "login" else "Link wallet to Dogecoin.Store",
-            summary=f"Proves you own this address to {request.host}. It can't move funds.",
-            minutes=CHALLENGE_TTL // 60)
-    except ogwallet.OGWalletUnavailable:
-        rid = None  # OG Wallet queue unreachable: the copy/paste path still works
-    execute("INSERT INTO wallet_challenges(nonce, address, message, purpose, created_at, expires_at, ogw_request_id)"
-            " VALUES (?,?,?,?,?,?,?)", (nonce, address, message, purpose, t, t + CHALLENGE_TTL, rid))
+    execute("INSERT INTO wallet_challenges(nonce, address, message, purpose, created_at, expires_at)"
+            " VALUES (?,?,?,?,?,?)", (nonce, address, message, purpose, t, t + CHALLENGE_TTL))
     session["wallet_nonce"] = nonce
     session["wallet_next"] = _safe_next("")
     return redirect(url_for("account.wallet_pending"))
@@ -165,33 +155,9 @@ def wallet_pending():
     return _sign_page(ch)
 
 
-@bp.post("/wallet/status")
-def wallet_status():
-    """Polled by the waiting page. Signs the user in once OG Wallet has the request signed."""
-    rate_limit("payment_check", "wallet")
-    ch = _challenge_for_session(request.form.get("nonce"))
-    if not ch:
-        return jsonify(state="expired")
-    if not ch["ogw_request_id"]:
-        return jsonify(state="manual")
-    try:
-        item = ogwallet.fetch(ch["ogw_request_id"])
-    except ogwallet.OGWalletUnavailable:
-        return jsonify(state="pending")
-    status = str(item.get("status") or "").upper()
-    if status in ("REJECTED", "EXPIRED"):
-        return jsonify(state=status.lower())
-    if status not in ("SIGNED", "EXECUTED"):
-        return jsonify(state="pending")
-    if (item.get("signed_address") or ch["address"]) != ch["address"] or item.get("message") != ch["message"]:
-        return jsonify(state="error", error="OG Wallet returned a different request.")
-    url, err = _finish(ch, item.get("signature") or "")
-    return jsonify(state="error", error=err) if err else jsonify(state="signed", redirect=url)
-
-
 @bp.post("/wallet/verify")
 def wallet_verify():
-    """Manual path: any wallet that can sign a message."""
+    """The signature, sent back by OG Wallet or ÐWallet, or pasted from any wallet that can sign a message."""
     rate_limit("login", "wallet")
     ch = _challenge_for_session(request.form.get("nonce"))
     if not ch:

@@ -2,8 +2,8 @@
 
 quote() turns cart lines + destination into a fully itemized DOGE total:
     subtotal (product prices, CAD/USD converted at a current rate)
-  + shipping (admin-configured zone rate)
-  + tax (admin-configured rates)
+  + shipping (zone rate set by whoever sells the items: the store or the seller)
+  + tax (rates set by whoever sells the items)
   + ecosystem fee (setting, its own line)
   − discount (reserved for promotions)
 The customer's wallet adds the Dogecoin network fee on top; it is shown as a
@@ -11,7 +11,7 @@ note, never folded into a line or misrepresented as a store charge.
 """
 from dataclasses import dataclass, field
 
-from . import catalog, fx, settings
+from . import catalog, delivery, fx, settings
 from .db import query
 from .money import apply_bp, fiat_to_koinu
 
@@ -86,9 +86,30 @@ def build_lines(cart_items):
     return lines, need_fx, errors
 
 
-def shipping_options(country):
+def delivery_seller(seller_ids):
+    """Whose shipping and taxes an order uses: a seller's id, or None for the store's own products.
+    The house rates never apply to another seller's products."""
+    ids = {i for i in seller_ids if i}
+    others = {r["id"] for r in query("SELECT id FROM sellers WHERE is_house=0 AND id IN (%s)" % ",".join("?" * len(ids)), tuple(ids))}
+    if others and len(set(seller_ids)) > 1:
+        raise PricingError("Items from different sellers need separate orders for now. Check out one seller's items at a time.")
+    return next(iter(others), None)
+
+
+def cart_options(cart_items, country):
+    """Shipping rates to offer for this bag."""
+    ids = [int(i["variant_id"]) for i in cart_items]
+    rows = query("SELECT DISTINCT p.seller_id FROM product_variants v JOIN products p ON p.id=v.product_id "
+                 "WHERE v.is_active=1 AND p.status='active' AND v.id IN (%s)" % ",".join("?" * len(ids)), tuple(ids))
+    try:
+        return shipping_options(country, delivery_seller({r["seller_id"] for r in rows}))
+    except PricingError:
+        return None, []
+
+
+def shipping_options(country, seller_id=None):
     country = (country or "").upper()
-    zones = query("SELECT * FROM shipping_zones ORDER BY sort_order, id")
+    zones = delivery.zones(seller_id)
     zone = next((z for z in zones if country in [c.strip().upper() for c in z["countries"].split(",")]), None)
     zone = zone or next((z for z in zones if z["countries"].strip() == "*"), None)
     if not zone:
@@ -102,16 +123,17 @@ def quote(cart_items, country=None, region=None, shipping_rate_id=None):
     q.subtotal_koinu = sum(l.line_koinu for l in lines)
     q.requires_shipping = any(l.product["requires_shipping"] for l in lines)
     q.seller_ids = {l.product["seller_id"] for l in lines}
+    seller_id = delivery_seller(q.seller_ids) if country else None
     if q.requires_shipping and country:
-        zone, rates = shipping_options(country)
+        zone, rates = shipping_options(country, seller_id)
         rate = next((r for r in rates if r["id"] == shipping_rate_id), None) if shipping_rate_id else (rates[0] if rates else None)
         if rate is None:
-            raise PricingError("We don't ship to that country yet.")
+            raise PricingError("This seller doesn't ship to that country yet." if seller_id else "We don't ship to that country yet.")
         q.shipping_rate = dict(rate)
         q.shipping_koinu = _to_koinu(rate["currency"], rate["price_minor"], need_fx)
     if country:
-        taxes = query("SELECT * FROM tax_rates WHERE is_active=1 AND country=? AND (region='' OR region=?)",
-                      ((country or "").upper(), (region or "").upper()))
+        taxes = query("SELECT * FROM tax_rates WHERE is_active=1 AND seller_id IS ? AND country=? AND (region='' OR region=?)",
+                      (seller_id, (country or "").upper(), (region or "").upper()))
         for t in taxes:
             base = q.subtotal_koinu + (q.shipping_koinu if t["applies_to_shipping"] else 0)
             amt = apply_bp(base, t["rate_bp"])

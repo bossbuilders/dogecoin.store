@@ -59,7 +59,7 @@
 
       <div class="facts">
         {% if p.description %}<p>{{ p.description }}</p>{% endif %}
-        <p>Paid in Dogecoin, wallet to wallet. {% if p.requires_shipping %}Ships from our fulfillment partners; rates are shown at checkout.{% endif %}</p>
+        <p>Paid in Dogecoin, wallet to wallet. {% if p.requires_shipping %}{{ 'Shipped by ' ~ p.seller_name if p.seller_name and not p.seller_is_house else 'Ships from our fulfillment partners' }}; rates are shown at checkout.{% endif %}</p>
         {% if p.seller_name %}<p>Sold by <a href="{{ url_for('shop.seller', slug=p.seller_slug) }}">{{ p.seller_name }}</a>.</p>{% endif %}
       </div>
     </div>

@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Shipping{% endblock %}
 {% block admin %}
 <h1>Shipping</h1>
-<p class="muted">Enter the rates your carriers or fulfillment partners actually charge. Checkout only offers destinations that have an active rate.</p>
+<p class="muted">{% if seller %}These are {{ seller.name }}'s own shipping prices, paid to your wallet with the order. Add a zone, then a rate. Customers can only order to places that have an active rate, so nothing ships from your shop until you add one.{% else %}Enter the rates your carriers or fulfillment partners actually charge. Checkout only offers destinations that have an active rate. These apply to the store's own products. Other sellers set their own.{% endif %}</p>
 {% for z in zones %}
 <div class="panel section-h"><h3>{{ z.name }} <span class="help">{{ 'Rest of world' if z.countries == '*' else z.countries }}</span></h3>
   <table class="tbl"><tr><th>Rate</th><th class="num">Price</th><th>Note</th><th>Active</th></tr>
@@ -12,6 +12,7 @@
     <input name="name" placeholder="Rate name" required aria-label="Rate name"><input name="price" placeholder="Price" required aria-label="Price">
     <select name="currency" aria-label="Currency"><option>DOGE</option><option>CAD</option><option>USD</option></select>
     <input name="carrier_note" placeholder="Carrier / source" aria-label="Carrier note"><button class="btn ghost sm">Add rate</button></form>
+  <form method="post" class="inline">{{ m.csrf() }}<input type="hidden" name="kind" value="delete_zone"><input type="hidden" name="id" value="{{ z.id }}"><button class="link">Remove this zone and its rates</button></form>
 </div>
 {% endfor %}
 <h3 class="section-h">Add a zone</h3>

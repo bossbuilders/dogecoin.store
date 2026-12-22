@@ -108,5 +108,5 @@ PAGES = {
 def info(page):
     from ..db import query
     zones = query("SELECT z.*, (SELECT COUNT(*) FROM shipping_rates r WHERE r.zone_id=z.id AND r.is_active=1) AS n "
-                  "FROM shipping_zones z ORDER BY sort_order") if page == "shipping-returns" else []
+                  "FROM shipping_zones z WHERE z.seller_id IS NULL ORDER BY sort_order") if page == "shipping-returns" else []
     return render_template(f"pages/{page}.html", title=PAGES[page], zones=zones)

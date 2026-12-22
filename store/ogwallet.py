@@ -1,72 +1,32 @@
-"""OG Wallet "To Sign" client.
+"""OG Wallet approvals.
 
-Dogecoin.Store puts a sign-in request into the user's OG Wallet To Sign queue through the
-existing public BossOS API (no BossOS code changes):
+The store writes a DOGE-ACTION message, sends the person's browser to OG Wallet's approval page with
+it, and gets the signature back in the browser:
 
-  POST {BOSSOS_URL}/api/signed-actions/create   -> request_id
-  GET  {BOSSOS_URL}/api/signed-actions/<id>     -> status, signed_address, signature
+  store page -> {BOSSOS_URL}/wallet/approve#r=<message, return page>
+             -> the person reads it and signs with their own key, inside OG Wallet
+             -> back to the store page with #ogw_sig=<signature>  (static/js/wallet.js posts the form)
 
-The user approves it inside OG Wallet (their key never leaves the wallet). We trust nothing
-BossOS returns except the signature bytes: the store re-verifies the signature itself against
-the exact message it generated, for the exact address, single use, bound to the browser session.
+Both halves travel in the URL fragment, which browsers never send to a server, so neither site's
+server or logs see them on the way. There is no server-to-server call and nothing to trust: the
+store verifies the signature itself against the exact message it wrote, for the exact address,
+single use, bound to the browser session that asked. A signature can only return to this site, so
+approving a request someone else started doesn't let them in.
 """
-import requests
+import base64
+import json
+
 from flask import current_app
 
-APP_NAME = "Dogecoin.Store"
+
+def approve_url(message, return_url):
+    raw = json.dumps({"message": message, "return_url": return_url}, ensure_ascii=False).encode()
+    return (current_app.config["BOSSOS_URL"].rstrip("/") + "/wallet/approve#r="
+            + base64.urlsafe_b64encode(raw).decode().rstrip("="))
 
 
-class OGWalletUnavailable(Exception):
-    pass
-
-
-def _base():
-    return current_app.config.get("BOSSOS_URL", "https://bossbuilders.ca").rstrip("/")
-
-
-def sign_page_url(request_id, address):
-    from urllib.parse import quote
-    return f"{_base()}/wallet/sign-action/{quote(request_id)}?address={quote(address)}"
-
-
-def create_request(address, message, action, title, summary, minutes=5):
-    fake = current_app.config.get("OG_WALLET_FAKE")
-    if fake is not None:
-        if fake.get("down"):
-            raise OGWalletUnavailable("fake outage")
-        rid = "sa_fake%04d" % (len(fake.setdefault("requests", {})) + 1)
-        fake["requests"][rid] = {"request_id": rid, "status": "PENDING", "requested_address": address, "message": message,
-                                 "action_type": action}
-        return rid
-    try:
-        r = requests.post(_base() + "/api/signed-actions/create", timeout=current_app.config.get("CHAIN_TIMEOUT", 8), json={
-            "app": APP_NAME, "action_type": action, "title": title, "summary": summary,
-            "requested_address": address, "message": message, "risk_level": "low",
-            "payload": {"site": APP_NAME}, "expires_minutes": minutes,
-        })
-        j = r.json()
-    except (requests.RequestException, ValueError) as e:
-        raise OGWalletUnavailable(str(e)) from e
-    if not j.get("success") or not (j.get("request") or {}).get("request_id"):
-        raise OGWalletUnavailable(j.get("error") or "create failed")
-    return j["request"]["request_id"]
-
-
-def fetch(request_id):
-    """Return dict(status, signed_address, signature) or raise OGWalletUnavailable."""
-    fake = current_app.config.get("OG_WALLET_FAKE")
-    if fake is not None:
-        if fake.get("down"):
-            raise OGWalletUnavailable("fake outage")
-        item = fake.get("requests", {}).get(request_id)
-        if not item:
-            raise OGWalletUnavailable("not found")
-        return item
-    try:
-        r = requests.get(_base() + "/api/signed-actions/" + request_id, timeout=current_app.config.get("CHAIN_TIMEOUT", 8))
-        j = r.json()
-    except (requests.RequestException, ValueError) as e:
-        raise OGWalletUnavailable(str(e)) from e
-    if not j.get("success"):
-        raise OGWalletUnavailable(j.get("error") or "lookup failed")
-    return j["request"]
+def return_page(endpoint, **values):
+    """This site's own address for a page, always https in production (OG Wallet refuses to return to http)."""
+    from flask import url_for
+    scheme = "https" if current_app.config["SESSION_COOKIE_SECURE"] else None
+    return url_for(endpoint, _external=True, _scheme=scheme, **values)

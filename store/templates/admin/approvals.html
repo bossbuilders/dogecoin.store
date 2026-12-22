@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Approvals{% endblock %}
 {% block admin %}
 <h1>Approvals</h1>
-<p class="muted">Every decision opens a To Sign request in OG Wallet. It only takes effect once you sign it with your admin wallet{% if me.wallet_address %} (<code>{{ me.wallet_address[:6] }}…{{ me.wallet_address[-4:] }}</code>){% endif %}.</p>
+<p class="muted">Every decision is approved in OG Wallet. It only takes effect once you sign it with your admin wallet{% if me.wallet_address %} (<code>{{ me.wallet_address[:6] }}…{{ me.wallet_address[-4:] }}</code>){% endif %}.</p>
 {% if not me.wallet_address %}<div class="errors"><p>Link an OG Wallet to your account to approve anything.</p></div>{% endif %}
 
 <h2 class="section-h">Seller applications</h2>
@@ -9,6 +9,7 @@
 <div class="panel approval">
   <h3>{{ s.name }}</h3>
   <p>{{ s.description or 'No description.' }}</p>
+  {% if s.enterprise_id %}<p class="small">ShopBuilder business <code>{{ s.enterprise_id }}</code>. The wallet was checked with BossOS when they applied.</p>{% endif %}
   <p class="small muted">Paid to <code>{{ s.receiving_address }}</code>{% if s.website %} · <a href="{{ s.website }}" rel="noopener nofollow" target="_blank">{{ s.website }}</a>{% endif %} · applied {{ s.applied_at|when }}</p>
   {% with target='seller', id=s.id %}{% include "admin/_decide.html" %}{% endwith %}
 </div>
