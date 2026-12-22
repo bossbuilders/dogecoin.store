@@ -21,14 +21,19 @@ class LandError(Exception):
 
 
 def _parcel_rows(city):
-    rows = query("SELECT i.inscription_id, i.attrs, l.public_id, l.status, l.kind, l.price_koinu, l.seller_address, l.buyer_address, l.id AS lid, d.slug "
-                 "FROM drop_items i JOIN drops d ON d.id=i.drop_id LEFT JOIN doginal_listings l ON l.id=i.listing_id "
+    rows = query("SELECT i.inscription_id, i.attrs, l.public_id, l.status, l.kind, l.price_koinu, l.seller_address, l.buyer_address, l.id AS lid, d.slug, "
+                 "d.creator_address FROM drop_items i JOIN drops d ON d.id=i.drop_id LEFT JOIN doginal_listings l ON l.id=i.listing_id "
                  "WHERE d.utility='land' AND d.status IN ('live','ended')")
+    from . import cities
+    c = cities.get(city)
     out = []
     for r in rows:
         a = json.loads(r["attrs"] or "{}")
-        if (a.get("city") or "doge-city") == city:
-            out.append((r, a))
+        if (a.get("city") or "doge-city") != city:
+            continue
+        if c and not c["is_house"] and r["creator_address"] != c["founder_address"]:
+            continue                                   # only the founder's own land counts in a founded city
+        out.append((r, a))
     return out
 
 
@@ -108,7 +113,7 @@ def city(name, user=None):
     return {"city": name, "parcels": parcels}
 
 
-def build(user, iid, style, color, title):
+def build(user, iid, style, color, title, dry_run=False):
     if style not in STYLES or not COLOR.match(str(color or "")):
         raise LandError("Pick a building and a colour.")
     title = re.sub(r"[\x00-\x1f<>]", "", str(title or ""))[:32].strip()
@@ -118,6 +123,8 @@ def build(user, iid, style, color, title):
     o = owner_of(iid)
     if not o or o not in collections.addresses(user):
         raise LandError("Only the parcel's owner can build on it. Link the ÐWallet that holds it in your wardrobe.")
+    if dry_run:
+        return {"id": iid, "style": style, "color": color.lower(), "title": title}
     execute("INSERT INTO land_builds(inscription_id, style, color, title, user_id, updated_at) VALUES (?,?,?,?,?,?) "
             "ON CONFLICT(inscription_id) DO UPDATE SET style=excluded.style, color=excluded.color, title=excluded.title, "
             "user_id=excluded.user_id, updated_at=excluded.updated_at", (iid, style, color.lower(), title, user["id"], now()))
@@ -165,7 +172,7 @@ def _my_parcel(user, parcel):
         raise LandError("Only the parcel's owner can place things on it.")
 
 
-def place(user, parcel, slot, item, size="medium", rot=0):
+def place(user, parcel, slot, item, size="medium", rot=0, dry_run=False):
     try:
         slot, rot = int(slot), int(rot) % 4
     except (TypeError, ValueError):
@@ -179,6 +186,8 @@ def place(user, parcel, slot, item, size="medium", rot=0):
         raise LandError("You don't hold that Doginal, or its collection isn't approved for placing.")
     if not _kind(item):
         raise LandError("Only pictures and small 3D models (.glb) can be placed.")
+    if dry_run:
+        return {"parcel": parcel, "slot": slot, "item": item, "size": size, "rot": rot}
     execute("DELETE FROM land_items WHERE item_id=? OR (parcel_id=? AND slot=?)", (item, parcel, slot))
     execute("INSERT INTO land_items(parcel_id, slot, item_id, size, rot, user_id, updated_at) VALUES (?,?,?,?,?,?,?)",
             (parcel, slot, item, size, rot, user["id"], now()))

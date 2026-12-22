@@ -138,7 +138,9 @@ export function createWorldServer({ secret, zones = {}, allowedOrigins = [], all
   const byUid = new Map();         // uid -> pid  (one live session per account)
   const usedNonces = new Map();    // nonce -> exp
   const pendingHighfives = new Map(); // `${from}>${to}` -> time
-  const zoneCfg = (z) => zones[z] || null;
+  // Founded cities are zones too ("city-<slug>"). The store only issues signed tickets for cities that exist.
+  const CITY_ZONE = /^city-[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
+  const zoneCfg = (z) => zones[z] || (CITY_ZONE.test(z) ? { name: z.slice(5).replace(/-/g, ' '), max_players: 40 } : null);
   const club = new FightClub({ secret, storeUrl, storeCall, players, log, rules: fightRules,
     send: (p, m) => p.conn.send(m), broadcast: (zone, m) => broadcast(zone, m) });
   const arcade = new Arcade({ secret, storeUrl, storeCall, players, log, rules: gameRules,

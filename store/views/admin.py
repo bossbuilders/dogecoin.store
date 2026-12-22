@@ -593,6 +593,16 @@ def settings_page():
                 raw = request.form[k]
             else:
                 continue
+            if k == "fee_address" and raw.strip() and not is_address(raw.strip()):
+                flash("The platform fee address isn't a valid Dogecoin address. Nothing was saved.", "err")
+                return redirect(request.url)
+            if k.startswith("fee_") and k.endswith("_doge"):
+                try:
+                    v = float(raw.strip() or "0")
+                    assert 0 <= v <= 1_000_000
+                except (ValueError, AssertionError):
+                    flash(f"{settings.DEFAULTS[k][2]} must be a DOGE amount like 1 or 0.5. Nothing was saved.", "err")
+                    return redirect(request.url)
             if k == "receiving_address" and raw.strip() and not is_address(raw.strip()):
                 flash("The receiving address isn't a valid Dogecoin address. Nothing was saved.", "err")
                 return redirect(request.url)
@@ -631,7 +641,9 @@ def settings_page():
     from .wallet import preview_code
     h = (current_app.config.get("WALLET_HOST") or "").strip()
     wallet_test = (f"https://{h}" if h else request.host_url.rstrip("/")) + "/wallet/?preview=" + preview_code()
-    return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings(), wallet_test=wallet_test)
+    from .. import actionfees
+    return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings(), wallet_test=wallet_test,
+                           fees=actionfees.collected(50), fee_to=actionfees.address())
 
 
 def shipping_page(seller, endpoint):

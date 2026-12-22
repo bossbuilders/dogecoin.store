@@ -3,7 +3,7 @@
 <head>{% include "wallet/_head.html" %}<title>ÐWallet</title></head>
 <body class="dsw">
 <header class="dsw-top"><span class="d" aria-hidden="true">Ð</span><b>Wallet</b><span class="dsw-by">by Dogecoin.Store</span><span class="dsw-beta">Beta</span></header>
-<main class="dsw-main" id="main" data-open="{{ 1 if is_open else 0 }}" data-indexer="{{ 1 if indexer else 0 }}"
+<main class="dsw-main" id="main" data-open="{{ 1 if is_open else 0 }}" data-indexer="{{ 1 if indexer else 0 }}" data-ins-fee="{{ ins_fee_koinu }}" data-ins-fee-to="{{ ins_fee_to }}"
       data-market="{{ 1 if market_open else 0 }}" data-store="{{ store_origins[0] if store_origins else '' }}"
       data-max="{{ limits.max_send_koinu }}" data-daily="{{ limits.daily_koinu }}">
 
@@ -97,7 +97,7 @@
       <ul class="dsw-list" id="h-tlist"></ul>
       <button class="linkbtn" id="h-tkey" type="button">My key for shared wallets</button>
       <div class="dsw-addr hidden" id="h-tkey-box"><code id="h-tkey-v"></code><button class="btn sm ghost" type="button" data-copy="h-tkey-v">Copy</button></div></div>
-    <div class="dsw-card"><div class="dsw-row"><b>Inscribe</b><button class="btn sm" id="h-inscribe" type="button">New Doginal</button></div>
+    <div class="dsw-card"><div class="dsw-row"><b>Inscribe</b><span class="small muted">a Dogecoin asset (Doginal)</span><button class="btn sm" id="h-inscribe" type="button">New asset</button></div>
       <span class="small muted">Put an image or text on Dogecoin. It lands in your vault.</span>
       <p class="small hidden" id="h-ins-pending"><button class="btn sm ghost" id="h-ins-resume" type="button">Finish the last inscription</button></p></div>
     <div class="dsw-card hidden" id="h-drops-card"><div class="dsw-row"><b>Drops</b><button class="btn sm" id="h-drop-new" type="button">Create a drop</button></div>
@@ -181,24 +181,24 @@
   </section>
 
   <section id="v-inscribe" class="hidden">
-    <h1>Inscribe</h1>
-    <p class="small muted">Everything you inscribe is public and permanent on Dogecoin. Smaller files cost less: about 0.01 DOGE per KB in network fees, plus 0.001 DOGE that stays with the Doginal.</p>
-    <div class="field"><label for="in-files">Files (images up to 30 KB each)</label>
+    <h1>Inscribe a Dogecoin asset</h1>
+    <p class="small muted">A Dogecoin asset, also called a Doginal, is a file written onto Dogecoin itself: public and permanent. Cost: about 0.01 DOGE per KB in network fees, 0.001 DOGE that stays with the asset{% if ins_fee_koinu != '0' %}, and a Ð{{ ins_fee_doge }} Dogecoin.Store platform fee per asset{% endif %}.</p>
+    <div class="field"><label for="in-files">Files (up to 500 KB each; over 30 KB is sent one block at a time)</label>
       <input id="in-files" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,text/plain,application/json,model/gltf-binary,.glb"></div>
     <details><summary class="small">Or write text / JSON</summary>
       <div class="field"><label for="in-type">Type</label><select id="in-type"><option value="text/plain;charset=utf-8">Text</option><option value="application/json">JSON</option></select></div>
       <div class="field"><label for="in-text">Content</label><textarea id="in-text" rows="5" spellcheck="false"></textarea></div>
     </details>
     <details><summary class="small">DogeWorld land parcels</summary>
-      <p class="small muted">Makes one small land file per parcel: a grid with a 5×5 plaza in the middle and a main street (premium).</p>
-      <div class="field"><label for="in-city">City</label><input id="in-city" value="doge-city" autocomplete="off"></div>
+      <p class="small muted">Makes one small land file per parcel: a grid with a 5×5 plaza in the middle and a main street (premium). Use a city you founded in DogeWorld (Travel → Found a city); only its founder can drop its land.</p>
+      <div class="field"><label for="in-city">City</label><input id="in-city" value="" placeholder="your-city" autocomplete="off"></div>
       <div class="field"><label for="in-w">Width × height</label><input id="in-w" inputmode="numeric" value="21" size="4"> × <input id="in-h" inputmode="numeric" value="20" size="4"></div>
       <button class="btn sm ghost" id="in-land" type="button">Make parcels</button>
     </details>
     <details><summary class="small">Prepare coins for a big batch</summary>
-      <p class="small muted">Each Doginal in a batch is paid from its own coin. Split your DOGE into enough small coins first, then wait about a minute for them to confirm.</p>
+      <p class="small muted">Each asset in a batch is paid from its own coin, which must cover the network fee{% if ins_fee_koinu != '0' %} and the platform fee{% endif %}. Split your DOGE into enough coins first, then wait about a minute for them to confirm.</p>
       <div class="field"><label for="in-split-n">Coins</label><input id="in-split-n" inputmode="numeric" value="420"></div>
-      <div class="field"><label for="in-split-v">Each (DOGE)</label><input id="in-split-v" inputmode="decimal" value="0.05"></div>
+      <div class="field"><label for="in-split-v">Each (DOGE)</label><input id="in-split-v" inputmode="decimal" value="{{ '1.1' if ins_fee_koinu != '0' else '0.05' }}"></div>
       <button class="btn sm ghost" id="in-split" type="button">Split coins</button>
     </details>
     <dl class="dsw-sum" id="in-sum"></dl>

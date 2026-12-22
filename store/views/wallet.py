@@ -9,7 +9,7 @@ import hmac
 
 from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for)
 
-from .. import doginals, settings, trades, treasury, walletchain
+from .. import doginals, money, settings, trades, treasury, walletchain
 from .. import wallet as W
 from ..chain import ChainError
 from ..doge import is_address, is_p2pkh
@@ -89,8 +89,12 @@ def _market_open():
 
 
 def _ctx(**kw):
+    from .. import actionfees
+    fee = actionfees.required("inscribe")
     return dict(csrf=csrf_token(), is_open=_open(), limits=W.limits(), store_origins=store_origins(), market_open=_market_open(),
-                indexer=bool(current_app.config.get("DOGINALS_INDEXER_URL")), **kw)
+                indexer=bool(current_app.config.get("DOGINALS_INDEXER_URL")),
+                ins_fee_koinu=str(fee[0]) if fee else "0", ins_fee_to=fee[1] if fee else "",
+                ins_fee_doge=money.doge_str(fee[0]) if fee else "0", **kw)
 
 
 @bp.get("/")
@@ -284,17 +288,27 @@ def api_hide(pid):
     return jsonify(ok=True)
 
 
+MAX_INSCRIBE_TXS = 420        # about 600 KB; past ~24 parts the rest waits for blocks (Dogecoin's unconfirmed-chain limit)
+
+
+def _chain_limit(msg):
+    m = msg.lower()
+    return any(w in m for w in ("too-long-mempool-chain", "too long mempool chain", "mempool chain", "too many unconfirmed"))
+
+
 @bp.post("/api/inscribe")
 def api_inscribe():
     """Send an inscription chain built in ÐWallet. Each transaction spends the previous one's coin; the last one
-    delivers the new Doginal to one of the wallet's own addresses. `start` resumes a chain that stopped part-way."""
+    delivers the new asset to one of the wallet's own addresses. The first one also pays the platform's inscription
+    fee (when set). `start` resumes a chain that stopped part-way, e.g. while waiting for a block on a big file."""
+    from .. import actionfees
     if not _open():
         return jsonify(ok=False, error="The wallet isn't open yet."), 403
     rate_limit("wallet_inscribe")
     body = request.get_json(silent=True) or {}
     hexes, own = body.get("hexes"), [a for a in (body.get("own") or []) if isinstance(a, str) and is_p2pkh(a)][:4]
     start = body.get("start") or 0
-    if not isinstance(hexes, list) or not 2 <= len(hexes) <= 24 or not own or not isinstance(start, int) or not 0 <= start < len(hexes):
+    if not isinstance(hexes, list) or not 2 <= len(hexes) <= MAX_INSCRIBE_TXS or not own or not isinstance(start, int) or not 0 <= start < len(hexes):
         return jsonify(ok=False, error="That isn't an inscription."), 400
     try:
         txs = [W.parse_tx(bytes.fromhex(str(h))) for h in hexes]
@@ -305,22 +319,33 @@ def api_inscribe():
         v0 = txs[k]["vin"][0]
         if v0["txid"] != ids[k - 1] or v0["vout"] != 0 or W.address_of_script(txs[k - 1]["vout"][0]["script"]) is None:
             return jsonify(ok=False, error="That isn't an inscription."), 400
-    for t in txs:                                   # only the chain's own coins and change to this wallet
+    fee = actionfees.required("inscribe")
+    fee_paid = 0
+    for k, t in enumerate(txs):                     # only the chain's own coins, change to this wallet, and the platform fee
         for i, o in enumerate(t["vout"]):
             a = W.address_of_script(o["script"])
+            if fee and k == 0 and i > 0 and a == fee[1]:
+                fee_paid += o["value"]
+                continue
             if not (a in own or (i == 0 and a and a.startswith(("9", "A")))):
                 return jsonify(ok=False, error="An inscription can only pay this wallet."), 400
+    if fee and fee_paid < fee[0]:
+        return jsonify(ok=False, fee_koinu=str(fee[0]), fee_to=fee[1],
+                       error=f"Each inscription includes a Ð{fee[0] / 100_000_000:g} platform fee. Update ÐWallet and try again."), 400
     if W.address_of_script(txs[-1]["vout"][0]["script"]) not in own or txs[-1]["vout"][0]["value"] > 1_000_000:
-        return jsonify(ok=False, error="The new Doginal must go to this wallet."), 400
+        return jsonify(ok=False, error="The new asset must go to this wallet."), 400
     sent = start
     try:
         for h in hexes[start:]:
             walletchain.broadcast(str(h))
             sent += 1
     except ChainError as e:
-        return jsonify(ok=False, sent=sent, txids=ids, error="The network didn't take every part yet. Your wallet will finish it: press Continue.",
+        waiting = _chain_limit(str(e)) or (sent > start and sent - start >= 20)
+        return jsonify(ok=False, sent=sent, txids=ids, waiting=waiting,
+                       error=("Big file: waiting for the next block to send the rest. Keep this page open; it continues by itself."
+                              if waiting else "The network didn't take every part yet. Your wallet will finish it: press Continue."),
                        detail=str(e)[:300]), 502
-    audit("wallet.inscribe", "wallet", ids[-1], parts=len(hexes))
+    audit("wallet.inscribe", "wallet", ids[-1], parts=len(hexes), fee_koinu=fee_paid)
     return jsonify(ok=True, sent=sent, txids=ids, id=ids[-1] + "i0")
 
 
@@ -359,6 +384,11 @@ def api_send():
                 "The Dogecoin network didn't accept it right now. Nothing was sent. Try again in a minute.")
         return jsonify(ok=False, error=nice, detail=msg[:300]), 502
     W.record(txid, body["own"][0], info["out_koinu"])
+    try:
+        from .. import actionfees
+        actionfees.observe(info["tx"], txid)               # platform fees for DogeWorld actions (OP_RETURN DSF:<token>)
+    except Exception:
+        current_app.logger.exception("action fee check failed for %s", txid)
     if bought:
         doginals.mark_sold(bought, txid, body["hex"])
     elif hit:

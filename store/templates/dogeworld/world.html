@@ -34,13 +34,27 @@
 
   <section class="dw-panel hidden" id="panel-travel" role="dialog" aria-label="Travel">
     <div class="dw-panel-head"><h2>Travel</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
-    <div class="dw-items">
-      <button type="button" class="dw-item" data-travel="genesis-plaza">Genesis Plaza</button>
-      <button type="button" class="dw-item" data-travel="doge-city">Doge City</button>
+    <div class="dw-items" id="travel-list">
+      <button type="button" class="dw-item" disabled>Genesis Plaza</button>
     </div>
-    <h3>Your plots in Doge City</h3>
+    <button type="button" class="dw-btn ghost" id="btn-found">Found a city</button>
+    <h3>Your plots</h3>
     <div class="dw-items" id="plot-list"></div>
     <p class="dw-note" id="plot-none">You don't own land yet. Land comes from the Doge City drop{% if dsw_origin %} (<a href="{{ url_for('drops.drops_home') }}">Drops</a>){% endif %}. Link the ÐWallet that holds it in your wardrobe.</p>
+  </section>
+
+  <section class="dw-panel hidden" id="panel-found" role="dialog" aria-label="Found a city">
+    <div class="dw-panel-head"><h2>Found a city</h2><button class="dw-x" type="button" data-close aria-label="Close">×</button></div>
+    <p class="dw-note">Your city gets its own zone in DogeWorld. Only you can drop its land, as Dogecoin assets (Doginals) sold from your ÐWallet.</p>
+    <label class="dw-field">Name <input id="found-name" maxlength="32" placeholder="e.g. Shibe Town"></label>
+    <label class="dw-field">About <input id="found-desc" maxlength="200" placeholder="One line about your city"></label>
+    <label class="dw-field">Founder wallet <select id="found-founder"></select></label>
+    <p class="dw-note hidden" id="found-none">Link a ÐWallet in your wardrobe first. The founder wallet is the one that drops the land.</p>
+    <p class="dw-note" id="found-fee"></p>
+    <button type="button" class="dw-btn" id="found-go">Found it</button>
+    <p class="dw-note" id="found-msg" role="status"></p>
+    <h3 class="hidden" id="found-mine-h">Your cities</h3>
+    <ul class="dw-note" id="found-mine"></ul>
   </section>
 
   <section class="dw-panel hidden" id="panel-plot" role="dialog" aria-label="Build on your plot">
@@ -49,6 +63,7 @@
     <label class="dw-field">Colour <input type="color" id="plot-color" value="#c98a3a"></label>
     <label class="dw-field">Sign <input id="plot-name" maxlength="32" placeholder="e.g. Much Coffee"></label>
     <button type="button" class="dw-btn" id="plot-save">Build</button>
+    <p class="dw-note">Building and placing each cost the platform fee, paid from your ÐWallet. Taking something off is free.</p>
     <h3>Place your Doginals</h3>
     <p class="dw-note" id="place-none">Pictures and 3D models from approved collections you hold can stand on your plot.</p>
     <div class="dw-items" id="place-items"></div>

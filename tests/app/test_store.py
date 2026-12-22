@@ -821,3 +821,18 @@ def test_drip_launch_products_ship_as_drafts(app, client):
         assert query("SELECT bps FROM split_groups WHERE product_id=?", (rows["drip-hoodie"]["id"],), one=True)["bps"] == 1000
     assert client.get("/product/drip-hoodie").status_code == 404  # not public until published
     assert client.get("/static/img/products/drip/tuque-black.svg").status_code == 200
+
+
+def test_admin_sets_platform_fees(client, app):
+    _make_user(app, "boss@example.com", "admin")
+    _login(client, "boss@example.com")
+    page = client.get("/admin/settings").data.decode()
+    assert "Platform fee address" in page and "Fees are off" in page and 'name="fee_city_doge" value="1"' in page
+    assert b"must be a DOGE amount" in post(client, "/admin/settings", {"fee_city_doge": "lots"}, follow_redirects=True).data
+    assert b"isn" in post(client, "/admin/settings", {"fee_address": "nope"}, follow_redirects=True).data
+    post(client, "/admin/settings", {"fee_address": addr_of(778), "fee_city_doge": "2.5", "fee_place_doge": "0"})
+    with app.app_context():
+        from store import actionfees
+        assert actionfees.required("city") == (250_000_000, addr_of(778))
+        assert actionfees.required("place") is None and actionfees.required("build")[0] == 100_000_000
+    assert addr_of(778) in client.get("/admin/settings").data.decode()

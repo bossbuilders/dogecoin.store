@@ -60,7 +60,7 @@ def api_me():
                    "wallet": u["wallet_address"][:5] + "…" + u["wallet_address"][-4:]},
         "owned": sorted(owned),
         "items": dogeworld.items(),
-        "zones": [{"id": k, **v} for k, v in dogeworld.ZONES.items()],
+        "zones": [{"id": k, **v} for k, v in dogeworld.all_zones().items()],
         "live": {"enabled": bool(current_app.config.get("DOGEWORLD_TICKET_SECRET")),
                  "url": current_app.config.get("DOGEWORLD_REALTIME_URL")},
         "links": {"shop": url_for("shop.category", slug="dogeworld"), "account": url_for("account.home")},
@@ -216,12 +216,35 @@ def internal_fight_result():
     return jsonify({"ok": True, "status": f["status"], "cards": cards})
 
 
-# ---------- Doge City land ----------
+# ---------- cities and land (every change has a platform fee, paid from ÐWallet) ----------
+def _paid(u, kind, run, check):
+    """Run an action that costs a platform fee. Without a paid fee token: check it, then answer 402 with what to pay.
+    With one: run the action with the details saved when the fee was asked for, then spend the fee."""
+    from .. import actionfees
+    b = request.get_json(silent=True) or {}
+    if not actionfees.required(kind):
+        run(check(b))
+        return jsonify({"ok": True})
+    token = b.get("fee_token")
+    if not token:
+        pay = actionfees.create(u, kind, check(b))
+        return jsonify({"ok": False, "pay": pay, "error": f"This costs a Ð{pay['doge']} platform fee. Approve it in ÐWallet."}), 402
+    try:
+        r, payload = actionfees.claim(u, kind, token)
+    except actionfees.FeeError as e:
+        return jsonify({"ok": False, "error": str(e)}), 409
+    out = run(payload, r["txid"])
+    actionfees.use(r)
+    return jsonify({"ok": True, **(out or {})})
+
+
 @bp.get("/api/city/<name>")
 def api_city(name):
-    from .. import land
+    from .. import cities, land
     u = _api_player()
     rate_limit("dogeworld_profile")
+    if not cities.get(name):
+        return jsonify({"ok": False, "error": "Unknown city."}), 404
     return jsonify({"ok": True, **land.city(name, u)})
 
 
@@ -230,12 +253,12 @@ def api_city_plot():
     from .. import land
     u = _api_player()
     rate_limit("dogeworld_profile")
-    b = request.get_json(silent=True) or {}
+    check = lambda b: land.build(u, str(b.get("id") or ""), b.get("style"), b.get("color"), b.get("title"), dry_run=True)
+    run = lambda p, txid=None: land.build(u, p["id"], p["style"], p["color"], p["title"])
     try:
-        land.build(u, str(b.get("id") or ""), b.get("style"), b.get("color"), b.get("title"))
+        return _paid(u, "build", run, check)
     except land.LandError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
-    return jsonify({"ok": True})
 
 
 @bp.get("/api/city/placeables")
@@ -253,13 +276,53 @@ def api_city_place():
     rate_limit("dogeworld_profile")
     b = request.get_json(silent=True) or {}
     try:
-        if b.get("item"):
-            land.place(u, str(b.get("parcel") or ""), b.get("slot"), str(b["item"]), str(b.get("size") or "medium"), b.get("rot") or 0)
-        else:
-            land.unplace(u, str(b.get("parcel") or ""), b.get("slot") or 0)
+        if not b.get("item") and not b.get("fee_token"):
+            land.unplace(u, str(b.get("parcel") or ""), b.get("slot") or 0)       # taking something off is free
+            return jsonify({"ok": True})
+        check = lambda b: land.place(u, str(b.get("parcel") or ""), b.get("slot"), str(b.get("item") or ""),
+                                     str(b.get("size") or "medium"), b.get("rot") or 0, dry_run=True)
+        run = lambda p, txid=None: land.place(u, p["parcel"], p["slot"], p["item"], p["size"], p["rot"])
+        return _paid(u, "place", run, check)
     except land.LandError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
-    return jsonify({"ok": True})
+
+
+@bp.get("/api/cities")
+def api_cities():
+    from .. import actionfees, cities, collections
+    u = _api_player()
+    fee = actionfees.required("city")
+    return jsonify({"ok": True, "cities": [{"slug": c["slug"], "name": c["name"], "zone": "doge-city" if c["is_house"] else cities.ZONE_PREFIX + c["slug"],
+                                            "house": bool(c["is_house"]), "founder": c["founder_address"]} for c in cities.active()],
+                    "mine": [c["slug"] for c in cities.mine(u)], "addresses": collections.addresses(u),
+                    "fee_doge": (str(fee[0] / 100_000_000).rstrip("0").rstrip(".") if fee else None)})
+
+
+@bp.post("/api/cities")
+def api_city_found():
+    from .. import cities
+    u = _api_player()
+    rate_limit("dogeworld_profile")
+    check = lambda b: cities.check_found(u, b.get("name"), b.get("founder"), b.get("description"))
+    def run(p, txid=None):
+        c = cities.found(u, p, txid)
+        return {"city": {"slug": c["slug"], "name": c["name"], "zone": cities.ZONE_PREFIX + c["slug"]}}
+    try:
+        return _paid(u, "city", run, check)
+    except cities.CityError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
+@bp.get("/api/cities/<slug>/snapshot.json")
+def api_city_snapshot(slug):
+    from .. import cities, collections
+    u = _api_player()
+    c = cities.get(slug) or abort(404)
+    if not (c["founder_address"] in collections.addresses(u) or (c["is_house"] and u["role"] == "admin")):
+        abort(403, description="Only the city's founder can take a snapshot.")
+    resp = current_app.response_class(cities.snapshot_bytes(slug), mimetype="application/json")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{slug}-snapshot.json"'
+    return resp
 
 
 # ---------- Doginal collectibles (approved collections) ----------
