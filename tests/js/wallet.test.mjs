@@ -63,6 +63,17 @@ test('payments never spend coins that may hold a Doginal', async () => {
   await assert.rejects(W.buildPayment({ key: k, utxos, to: [{ address: to.address, koinu: '1000' }] }), /0\.01/);
 });
 
+test('an order payment and its store fee go out in one transaction', async () => {
+  const k = await W.generateKey(), seller = await W.generateKey(), store = await W.generateKey();
+  const utxos = [{ txid: rnd(), vout: 0, koinu: String(100n * W.KOINU), inscriptions: false }];
+  const p = await W.buildPayment({ key: k, utxos, to: [{ address: seller.address, koinu: String(50n * W.KOINU) }, { address: store.address, koinu: String(W.KOINU) }], opReturn: 'BUY|H:1' });
+  const t = W.parseTx(p.hex);
+  assert.deepEqual([t.vout[0].value, t.vout[1].value], [50n * W.KOINU, W.KOINU]);
+  assert.equal(await W.addressOfScript(t.vout[0].script), seller.address);
+  assert.equal(await W.addressOfScript(t.vout[1].script), store.address);
+  assert.equal(p.sent, 51n * W.KOINU);
+});
+
 test('a listing signature (SINGLE|ANYONECANPAY) survives the buyer adding inputs and outputs', async () => {
   const k = await W.generateKey(), prev = W.p2pkhScript(await W.hash160(k.pub));
   const base = { version: 1, locktime: 0, vin: [{ txid: 'aa'.repeat(32), vout: 0, script: new Uint8Array(0) }], vout: [{ value: 5n * W.KOINU, script: prev }] };
@@ -172,7 +183,23 @@ test('inscribing: a chain of transactions that carries the file and pays the vau
   const spent = 50n * W.KOINU - last.vout.slice(1).reduce((a, o) => a + o.value, 0n);
   assert.equal(spent, r.total);
   assert.ok(r.fee < W.KOINU / 2n);
-  await assert.rejects(W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'image/png', data: new Uint8Array(40000) }));
+  await assert.rejects(W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'image/png', data: new Uint8Array(600000) }));
+  // the platform fee rides in the first transaction, after its change (vout 1 stays the chain's change)
+  const feeAddr = (await W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + 41), true))).address;
+  const rf = await W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'image/png', data, storeFee: { address: feeAddr, koinu: W.KOINU } });
+  const t0 = W.parseTx(rf.hexes[0]);
+  assert.equal(t0.vout.length, 3);
+  assert.equal(await W.addressOfScript(t0.vout[2].script), feeAddr);
+  assert.equal(t0.vout[2].value, W.KOINU);
+  assert.equal(rf.platformFee, W.KOINU);
+  assert.deepEqual(W.readInscription(rf.hexes).data, data);
+  const lastF = W.parseTx(rf.hexes.at(-1));
+  assert.equal(50n * W.KOINU - lastF.vout.slice(1).reduce((a, o) => a + o.value, 0n), rf.total);
+  for (let i = 1; i < rf.hexes.length; i++) assert.equal(W.parseTx(rf.hexes[i]).vin[1].vout, 1);
+  // big files: longer chains than one block allows (sent in batches)
+  const big = await W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'image/png', data: Uint8Array.from({ length: 60000 }, (_, i) => i % 251) });
+  assert.ok(big.txCount > W.INSCRIBE.perBlock + 1);
+  assert.equal(W.readInscription(big.hexes).data.length, 60000);
   // small text (e.g. a land parcel) fits in two transactions
   const land = new TextEncoder().encode('{"p":"dogeworld","op":"land","city":"doge-city","x":4,"y":7}');
   const r2 = await W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'application/json', data: land });
@@ -267,4 +294,18 @@ test('accounts: the single-wallet format moves in; accounts are added, switched 
   V.siteUsed('https://dogecoin.store', 'sign', a.address); assert.equal(V.sites()[0].kinds.sign, 1);
   V.revokeSite('https://dogecoin.store'); assert.ok(V.siteRevoked('https://dogecoin.store')); assert.equal(V.sites().length, 0);
   V.allowSite('https://dogecoin.store'); assert.ok(!V.siteRevoked('https://dogecoin.store'));
+});
+
+test('a trade can never sign away coins that aren’t in my own offer', async () => {
+  const k = async (n) => W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + n), true));
+  const thief = await k(1), me = await k(50), t = (c) => c.repeat(32);
+  const D = 100_000_000;
+  // the thief lists my 1,000 DOGE coin as part of what THEY give, with the change going to them
+  const theirs = { doginals: [], funding: [{ txid: t('a1'), vout: 0, koinu: 2 * D, address: thief.address }, { txid: t('b1'), vout: 0, koinu: 1000 * D, address: me.address }], doge_koinu: 5 * D, vault: thief.address, change: thief.address };
+  const mine = { doginals: [], funding: [{ txid: t('b2'), vout: 0, koinu: 10 * D, address: me.address }], doge_koinu: D, vault: me.address, change: me.address };
+  assert.throws(() => W.checkTheirOffer(theirs, [me.address]), /your own address/);
+  assert.throws(() => W.checkTheirOffer({ ...theirs, funding: theirs.funding.slice(0, 1), vault: me.address }, [me.address]));
+  W.checkTheirOffer({ ...theirs, funding: theirs.funding.slice(0, 1) }, [me.address]);
+  const signed = W.parseTx(await W.signTrade(await W.buildTrade(theirs, mine), [me], mine));
+  assert.deepEqual(signed.vin.map((v) => v.script.length > 0), [false, false, true]);      // only my own offer's coin
 });

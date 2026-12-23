@@ -16,7 +16,8 @@ DEFAULTS = {
                           "Bâtisseurs Entrepreneurs' own Dogecoin address for house products. "
                           "Payments go wallet-to-wallet; the store never holds keys."),
     "ecosystem_fee_koinu": ("int", 100_000_000, "Ecosystem fee per order (koinu)",
-                            "Shown as its own line at checkout. 100000000 = 1 DOGE. 0 disables."),
+                            "Shown as its own line at checkout and always paid to the store's wallet (the house receiving address). "
+                            "0 turns it off; otherwise at least 0.01."),
     "ecosystem_fee_label": ("str", "Ecosystem fee", "Ecosystem fee label", ""),
     "payment_window_minutes": ("int", 20, "Payment window (minutes)", "Also how long a CAD→DOGE rate stays locked."),
     "required_confirmations": ("int", 6, "Confirmations before an order counts as paid", "Dogecoin targets ~1 block per minute."),
@@ -48,6 +49,12 @@ DEFAULTS = {
     "market_enabled": ("bool", False, "Doginals marketplace open", "Listings and purchases in ÐWallet. Needs the Doginals indexer."),
     "market_fee_bps": ("int", 250, "Marketplace fee (basis points)", "250 = 2.5% of the price, paid by the buyer on top. Minimum 0.01 DOGE."),
     "market_fee_address": ("str", "", "Marketplace fee address", "Your Dogecoin address that receives marketplace fees. Blank = no fee."),
+    "fee_address": ("str", "", "Platform fee address",
+                    "Your Dogecoin address that receives the fees below. Blank = the marketplace fee address. If both are blank, these fees are off."),
+    "fee_inscribe_doge": ("str", "1", "Fee per inscription (DOGE)", "Paid inside the inscription itself, once per Dogecoin asset. 0 = no fee."),
+    "fee_city_doge": ("str", "1", "Fee to found a city (DOGE)", "A city charter in DogeWorld. 0 = no fee."),
+    "fee_build_doge": ("str", "1", "Fee to build or change a building (DOGE)", "Each save of a building on a plot. 0 = no fee."),
+    "fee_place_doge": ("str", "1", "Fee to place an item (DOGE)", "Each time an asset is placed on a plot. 0 = no fee."),
     "artist_enabled": ("bool", False, "DogeAI Artist open", "Paid AI design in the Studio (uses the OpenAI key). Credits are bought as a product with “Artist credits” set."),
     "artist_cost_base": ("int", 2, "Artist: credits for a base character", "The first picture a collection's traits are drawn onto."),
     "artist_cost_trait": ("int", 1, "Artist: credits for one trait or background", ""),

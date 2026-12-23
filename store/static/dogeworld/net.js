@@ -16,6 +16,24 @@ export async function api(path, body) {
   return data;
 }
 
+// Actions with a platform fee: the store answers 402 with what to pay. ÐWallet pays it (the user approves),
+// then we retry with the fee token until the store has seen the payment.
+export async function paidApi(path, body, { pay, call = api, wait = (ms) => new Promise((r) => setTimeout(r, ms)), tries = 40, every = 3000, onPaying = () => {} } = {}) {
+  try { return await call(path, body); } catch (e) {
+    if (e.status !== 402 || !e.data?.pay) throw e;
+    const p = e.data.pay;
+    if (!pay) throw Object.assign(new Error('Open ÐWallet to pay the platform fee.'), { status: 402, data: e.data });
+    await pay({ kind: 'pay', to: p.to, koinu: p.koinu, op_return: p.op_return, memo: `Dogecoin.Store fee · Ð${p.doge}` });
+    onPaying(p);
+    for (let i = 0; ; i++) {
+      try { return await call(path, { ...body, fee_token: p.token }); } catch (e2) {
+        if (e2.status !== 409 || !/hasn.t arrived/i.test(e2.data?.error || '') || i >= tries) throw e2;
+        await wait(every);
+      }
+    }
+  }
+}
+
 export function wsUrl(url, loc = globalThis.location) {
   if (/^wss?:\/\//.test(url)) return url;
   return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}${url.startsWith('/') ? url : '/' + url}`;

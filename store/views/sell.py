@@ -3,10 +3,10 @@ import re
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
-from .. import actions, orders
+from .. import actions, delivery, orders, shopbuilder
 from ..catalog import slugify
 from ..db import execute, get_db, now, query, transaction
-from ..security import audit, current_user, login_required, role_required
+from ..security import audit, current_user, login_required, rate_limit, role_required
 
 bp = Blueprint("sell", __name__, url_prefix="/sell")
 WEBSITE = re.compile(r"^https?://[^\s<>\"']{3,200}$")
@@ -30,13 +30,26 @@ def _approved_seller():
 def home():
     me = current_user()
     s = my_seller(me)
-    ctx = {"s": s}
+    ctx = {"s": s, "enterprise": "", "biz": None, "biz_error": None}
+    if request.args.get("enterprise"):                 # "Open my shop" in ShopBuilder
+        ctx["enterprise"] = eid = request.args["enterprise"][:64]
+        if s and s["enterprise_id"] == eid:
+            ctx["enterprise"] = ""                     # already linked: just show the shop
+        elif me and me["wallet_address"]:
+            rate_limit("shopbuilder")
+            try:
+                ctx["biz"] = shopbuilder.business(eid, me["wallet_address"])
+            except shopbuilder.ShopBuilderError as e:
+                ctx["biz_error"] = str(e)
     if s and s["status"] == "approved":
         ctx.update(
-            products=query("SELECT status, COUNT(*) n FROM products WHERE seller_id=? GROUP BY status", (s["id"],)),
+            counts={r["status"]: r["n"] for r in
+                    query("SELECT status, COUNT(*) n FROM products WHERE seller_id=? GROUP BY status", (s["id"],))},
             in_review=query("SELECT COUNT(*) n FROM products WHERE seller_id=? AND review_requested_at IS NOT NULL "
                             "AND status!='active'", (s["id"],), one=True)["n"],
-            recent=_seller_orders(s["id"], limit=8))
+            recent=_seller_orders(s["id"], limit=8),
+            needs_shipping=not delivery.has_rate(s["id"]) and bool(query(
+                "SELECT 1 FROM products WHERE seller_id=? AND requires_shipping=1 LIMIT 1", (s["id"],), one=True)))
     return render_template("sell/home.html", **ctx)
 
 
@@ -60,20 +73,70 @@ def apply():
         errors.append("Enter your business name.")
     if web and not WEBSITE.match(web):
         errors.append("The website must start with https://")
+    eid = (f.get("enterprise") or "").strip()
     if errors:
         for e in errors:
             flash(e, "err")
-        return redirect(url_for("sell.home"))
-    token = actions.start("seller.apply", me, {
-        "business": name, "description": desc, "website": web, "receiving_address": me["wallet_address"]},
-        title="Apply to sell on Dogecoin.Store",
-        summary=f"Apply as {name}. Customer payments for your products will go to this wallet.")
+        return redirect(url_for("sell.home", enterprise=eid or None))
+    details = {"business": name, "description": desc, "website": web, "receiving_address": me["wallet_address"]}
+    if eid:
+        try:
+            details.update(_business_details(eid, me))
+        except shopbuilder.ShopBuilderError as e:
+            flash(str(e), "err")
+            return redirect(url_for("sell.home"))
+    token = actions.start("seller.apply", me, details, title="Apply to sell on Dogecoin.Store")
     return redirect(url_for("act.show", token=token))
+
+
+def _business_details(eid, me):
+    rate_limit("shopbuilder")
+    return {"shopbuilder_business": shopbuilder.business(eid, me["wallet_address"])["name"], "enterprise_id": eid}
+
+
+def _confirm_business(payload, user, seller_id):
+    """Checked again when the signature arrives. Returns the enterprise ID to store, or None."""
+    eid = payload.get("enterprise_id")
+    if not eid:
+        return None
+    try:
+        shopbuilder.business(eid, user["wallet_address"])
+    except shopbuilder.ShopBuilderError as e:
+        raise actions.ActionError(str(e))
+    if query("SELECT 1 FROM sellers WHERE enterprise_id=? AND id IS NOT ?", (eid, seller_id), one=True):
+        raise actions.ActionError("That business already has a shop.")
+    return eid
+
+
+@bp.post("/link")
+@role_required("merchant")
+def link():
+    """Connect a shop that is already open to its owner's ShopBuilder business."""
+    s, me = _approved_seller(), current_user()
+    eid = (request.form.get("enterprise") or "").strip()
+    try:
+        details = dict(_business_details(eid, me), shop=s["name"])
+        token = actions.start("seller.link", me, details, title="Connect your shop to your business")
+    except (shopbuilder.ShopBuilderError, actions.ActionError) as e:
+        flash(str(e), "err")
+        return redirect(url_for("sell.home"))
+    return redirect(url_for("act.show", token=token))
+
+
+@actions.handler("seller.link")
+def _link(payload, user, a):
+    s = my_seller(user)
+    if not s or s["status"] != "approved":
+        raise actions.ActionError("Your shop isn't open.")
+    execute("UPDATE sellers SET enterprise_id=? WHERE id=?", (_confirm_business(payload, user, s["id"]), s["id"]))
+    flash("Your shop is connected to your ShopBuilder business.", "ok")
+    return url_for("sell.home")
 
 
 @actions.handler("seller.apply")
 def _apply(payload, user, a):
     s = my_seller(user)
+    eid = _confirm_business(payload, user, s["id"] if s else None)
     t = now()
     con = get_db()
     with transaction(con):
@@ -81,16 +144,16 @@ def _apply(payload, user, a):
             raise actions.ActionError("You already have an application or a shop.")
         if s:
             con.execute("UPDATE sellers SET name=?, description=?, website=?, receiving_address=?, status='pending', applied_at=?,"
-                        " review_note='' WHERE id=?",
-                        (payload["business"], payload["description"], payload["website"], payload["receiving_address"], t, s["id"]))
+                        " review_note='', enterprise_id=COALESCE(?, enterprise_id) WHERE id=?",
+                        (payload["business"], payload["description"], payload["website"], payload["receiving_address"], t, eid, s["id"]))
         else:
             slug = slugify(payload["business"]) or "shop"
             while con.execute("SELECT 1 FROM sellers WHERE slug=?", (slug,)).fetchone():
                 slug += "-2"
             con.execute("INSERT INTO sellers(slug, name, description, website, receiving_address, owner_user_id, status, applied_at,"
-                        " created_at) VALUES (?,?,?,?,?,?, 'pending', ?, ?)",
+                        " created_at, enterprise_id) VALUES (?,?,?,?,?,?, 'pending', ?, ?, ?)",
                         (slug, payload["business"], payload["description"], payload["website"], payload["receiving_address"],
-                         user["id"], t, t))
+                         user["id"], t, t, eid))
     flash("Application signed and sent. You'll be able to add products as soon as it's approved.", "ok")
     return url_for("sell.home")
 
@@ -131,6 +194,21 @@ def order(number):
     nxt = [st for st in SHIP_STATES if st in orders.TRANSITIONS.get(o["status"], set())]
     return render_template("sell/order.html", s=s, o=o, items=orders.items(o["id"]), events=orders.events(o["id"]),
                            next_states=nxt, labels=orders.LABELS)
+
+
+# ---------- each seller's own shipping and taxes ----------
+@bp.route("/shipping", methods=["GET", "POST"])
+@role_required("merchant")
+def shipping():
+    from .admin import shipping_page
+    return shipping_page(_approved_seller(), "sell.shipping")
+
+
+@bp.route("/taxes", methods=["GET", "POST"])
+@role_required("merchant")
+def taxes():
+    from .admin import taxes_page
+    return taxes_page(_approved_seller(), "sell.taxes")
 
 
 # ---------- ÐTag payouts: pay stakeholders from your own wallet, then record the transaction ----------

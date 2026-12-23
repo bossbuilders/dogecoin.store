@@ -153,3 +153,13 @@ test('only admins can remove players; look refresh requires the same account', a
   assert.equal((await u.closed).code, 4007);
   mod.close();
 });
+
+test('founded cities are their own zones; odd zone names are refused', async () => {
+  const a = client(ticket(71, { zone: 'city-shibe-town' }));
+  const w = await a.hello();
+  assert.equal(w.t, 'welcome');
+  const b = client(ticket(72, { zone: 'city-Bad_Name' }));
+  await b.opened; b.send({ t: 'hello', ticket: ticket(72, { zone: 'city-Bad_Name' }) });
+  assert.equal((await b.closed).code, 4004);
+  a.close();
+});

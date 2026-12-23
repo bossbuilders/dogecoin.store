@@ -2,8 +2,8 @@
 // No keys, tokens or balances reach this code; purchases happen on normal store pages.
 import * as THREE from './vendor/three.module.min.js';
 import { Avatar } from './avatar.js';
-import { ZONES, setupSky, CITY } from './world.js';
-import { Live, Interp, api } from './net.js';
+import { ZONES, setupSky, CITY, buildDogeCity, buildSimpleZone } from './world.js';
+import { Live, Interp, api, paidApi } from './net.js';
 import { DogeAINPC } from './npc.js';
 import { loadModels } from './models.js';
 import { createFightUI } from './fight-ui.js';
@@ -102,7 +102,8 @@ async function boot() {
   local.root.position.copy(zone.spawn);
   scene.add(local.root);
   buildEmoteBar(); buildWardrobe();
-  api('/dogeworld/api/city/doge-city').then((c) => buildPlotList(c.parcels)).catch(() => {});
+  api('/dogeworld/api/city/doge-city').then((c) => buildPlotList(c.parcels, 'doge-city')).catch(() => {});
+  buildTravel();
   npc = new DogeAINPC(scene, { serverOffsetMs: (me.server_time_ms || Date.now()) - Date.now() });
   setupDogeAI();
   fightUI = createFightUI({ $, api, toast, getLive: () => live, getNpc: () => npc, local, remotes, me, closePanels, openPanel,
@@ -124,11 +125,13 @@ async function boot() {
 
 function enterZone(id) {
   if (zone) scene.remove(zone.group);
-  zone = ZONES[id](scene, { low: prefs.low });
-  zone.id = id;
+  const z = me.zones.find((x) => x.id === id);
+  zone = ZONES[id] ? ZONES[id](scene, { low: prefs.low })
+    : z?.city ? buildDogeCity(scene, { low: prefs.low }) : buildSimpleZone(scene, z?.name || id);
+  zone.id = id; zone.city = z?.city || null;
   $('#zone-name').textContent = me.zones.find((z) => z.id === id)?.name || id;
   if (npc) npc.avatar.root.visible = id === 'genesis-plaza';
-  if (id === 'doge-city') loadCity();
+  if (zone.city) loadCity();
 }
 
 // ---------- travelling between zones ----------
@@ -144,16 +147,18 @@ async function travel(id) {
 const walletBase = (document.querySelector('meta[name=dsw-origin]')?.content || '') + '/wallet/';
 async function loadCity({ keepPlace = false } = {}) {
   try {
-    const c = await api('/dogeworld/api/city/doge-city');
-    if (zone?.id !== 'doge-city') return;
+    const slug = zone?.city; if (!slug) return;
+    const c = await api(`/dogeworld/api/city/${slug}`);
+    if (zone?.city !== slug) return;
     zone.setParcels(c.parcels, { buyUrl: document.querySelector('meta[name=dsw-origin]') ? walletBase : '' });
     if (!keepPlace) local.root.position.copy(zone.spawn);
     if (pendingPlot) { goPlot(pendingPlot); pendingPlot = null; }
     const mine = c.parcels.filter((p) => p.owner?.me).length;
-    if (!c.parcels.length) toast('Doge City opens with the first land drop.');
+    const cname = me.zones.find((z) => z.id === zone.id)?.name || slug;
+    if (!c.parcels.length) toast(slug === 'doge-city' ? 'Doge City opens with the first land drop.' : `${cname} opens when its founder drops land.`);
     else toast(`${c.parcels.length} parcels · ${c.parcels.filter((p) => p.owner).length} owned${mine ? ` · ${mine} yours` : ''}`);
-    buildPlotList(c.parcels);
-  } catch (e) { toast('Could not load Doge City. Try again in a moment.'); }
+    buildPlotList(c.parcels, slug);
+  } catch (e) { toast('Could not load this city. Try again in a moment.'); }
 }
 
 // ---------- your plots ----------
@@ -162,13 +167,14 @@ function goPlot(id) {
   const p = zone.byId?.(id); if (!p) return;
   const w = zone.worldOf(p); local.root.position.set(w.x, 0, w.z + CITY.plot / 2 + 0.6); openPlot(id);
 }
-function buildPlotList(parcels) {
+function buildPlotList(parcels, slug = 'doge-city') {
   const host = $('#plot-list'); if (!host) return; host.textContent = '';
   const mine = parcels.filter((p) => p.owner?.me);
   $('#plot-none').classList.toggle('hidden', mine.length > 0);
   for (const p of mine) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'dw-item'; b.textContent = `(${p.x}, ${p.y})${p.build?.title ? ' · ' + p.build.title : ''}`;
-    b.addEventListener('click', () => { closePanels(); if (zone.id === 'doge-city') goPlot(p.id); else { pendingPlot = p.id; travel('doge-city'); } });
+    const zid = slug === 'doge-city' ? 'doge-city' : `city-${slug}`;
+    b.addEventListener('click', () => { closePanels(); if (zone.id === zid) goPlot(p.id); else { pendingPlot = p.id; travel(zid); } });
     host.appendChild(b);
   }
 }
@@ -202,7 +208,7 @@ async function loadPlaceables() {
 $('#place-go')?.addEventListener('click', async () => {
   if (!placing || !editingPlot) return;
   try {
-    await api('/dogeworld/api/city/place', { parcel: editingPlot.id, slot: placeSlot, item: placing.id, size: $('#place-size').value, rot: +$('#place-rot').value });
+    await paid('/dogeworld/api/city/place', { parcel: editingPlot.id, slot: placeSlot, item: placing.id, size: $('#place-size').value, rot: +$('#place-rot').value });
     closePanels(); toast('Placed!'); loadCity({ keepPlace: true });
   } catch (e) { toast(e.data?.error || e.message); }
 });
@@ -217,11 +223,53 @@ function openPlot(id) {
   $('#plot-title-h').textContent = `Your plot (${p.x}, ${p.y})${p.tier !== 'regular' ? ' · ' + p.tier : ''}`;
   $('#plot-style').value = p.build?.style || 'cottage'; $('#plot-color').value = p.build?.color || '#c98a3a'; $('#plot-name').value = p.build?.title || '';
 }
-document.querySelectorAll('[data-travel]').forEach((b) => b.addEventListener('click', () => travel(b.dataset.travel)));
+// Platform fees: the store asks for the fee, ÐWallet pays it, then the action goes through.
+function paid(url, body) {
+  return paidApi(url, body, { pay: window.dswAsk, onPaying: (p) => toast(`Fee of Ð${p.doge} sent. Waiting for the network…`) });
+}
+
+// ---------- travel list + founding a city ----------
+function buildTravel() {
+  const host = $('#travel-list'); if (!host) return; host.textContent = '';
+  for (const z of me.zones.filter((x) => x.id === 'genesis-plaza' || x.city)) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'dw-item'; b.textContent = z.name;
+    b.addEventListener('click', () => travel(z.id)); host.appendChild(b);
+  }
+}
+async function openFound() {
+  openPanel('found');
+  $('#found-msg').textContent = '';
+  let r; try { r = await api('/dogeworld/api/cities'); } catch (e) { $('#found-msg').textContent = e.message; return; }
+  const sel = $('#found-founder'); sel.textContent = '';
+  for (const a of r.addresses) { const o = document.createElement('option'); o.value = a; o.textContent = a; sel.appendChild(o); }
+  $('#found-none').classList.toggle('hidden', r.addresses.length > 0);
+  $('#found-go').disabled = !r.addresses.length;
+  $('#found-fee').textContent = r.fee_doge ? `Founding a city costs Ð${r.fee_doge}, paid from your ÐWallet.` : '';
+  const mine = $('#found-mine'); mine.textContent = '';
+  for (const slug of r.mine) {
+    const c = r.cities.find((x) => x.slug === slug); if (!c) continue;
+    const li = document.createElement('li');
+    const go = document.createElement('button'); go.type = 'button'; go.className = 'dw-link'; go.textContent = c.name;
+    go.addEventListener('click', () => travel(c.zone));
+    const snap = document.createElement('a'); snap.href = `/dogeworld/api/cities/${slug}/snapshot.json`; snap.textContent = 'Snapshot (JSON to inscribe)';
+    li.append(go, ' · ', snap); mine.appendChild(li);
+  }
+  $('#found-mine-h').classList.toggle('hidden', !r.mine.length);
+}
+$('#btn-found')?.addEventListener('click', openFound);
+$('#found-go')?.addEventListener('click', async () => {
+  const msg = $('#found-msg');
+  try {
+    const r = await paid('/dogeworld/api/cities', { name: $('#found-name').value, description: $('#found-desc').value, founder: $('#found-founder').value });
+    Object.assign(me, await api('/dogeworld/api/me')); buildTravel(); closePanels();
+    toast(`${r.city.name} is founded. Drop its land from ÐWallet → Drops.`);
+    travel(r.city.zone);
+  } catch (e) { msg.textContent = e.data?.error || e.message || 'Could not found the city.'; }
+});
 $('#plot-save')?.addEventListener('click', async () => {
   if (!editingPlot) return;
   try {
-    await api('/dogeworld/api/city/plot', { id: editingPlot.id, style: $('#plot-style').value, color: $('#plot-color').value, title: $('#plot-name').value });
+    await paid('/dogeworld/api/city/plot', { id: editingPlot.id, style: $('#plot-style').value, color: $('#plot-color').value, title: $('#plot-name').value });
     closePanels(); toast('Built!'); loadCity({ keepPlace: true });
   } catch (e) { toast(e.data?.error || e.message); }
 });
@@ -536,6 +584,7 @@ function goSpot(spot) {
   if (h === '#arcade') return gamesUI?.open();
   if (h === '#city') return travel('doge-city');
   if (h === '#plaza') return travel('genesis-plaza');
+  if (/^#city-[a-z0-9-]+$/.test(h)) return travel(h.slice(1));
   if (h.startsWith('#plot:')) return openPlot(h.slice(6));
   if (h.startsWith('#')) return;
   if (/^https?:/.test(h) && !h.startsWith(location.origin)) window.open(h, '_blank', 'noopener'); else location.href = h;

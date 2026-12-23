@@ -1,4 +1,4 @@
-"""Wallet-signed actions through OG Wallet's To Sign queue.
+"""Wallet-signed actions through OG Wallet.
 
 Any important step on the store (apply to sell, approve a seller, book an ad, change an ad's
 image, approve or reject anything) is turned into a DOGE-ACTION message that the person signs
@@ -7,14 +7,13 @@ in OG Wallet. The store then verifies the signature itself and only then runs th
 * The message names the action and its details in plain JSON, so the wallet shows what is signed.
 * It is bound to this domain, to the signed-in account and its wallet address, expires in
   5 minutes and can run once.
-* Nothing returned by BossOS is trusted except the signature bytes.
+* The signature comes back through the person's own browser (ogwallet.py); only the signature is used.
 """
 import json
 import secrets
 
 from flask import request
 
-from . import ogwallet
 from .db import get_db, now, query, transaction
 from .doge import build_action_message, canonical_json, verify_message
 
@@ -34,7 +33,7 @@ def handler(kind):
     return deco
 
 
-def start(kind, user, payload, title, summary):
+def start(kind, user, payload, title):
     if kind not in HANDLERS:
         raise ActionError("unknown action")
     if not user or not user["wallet_address"]:
@@ -43,16 +42,11 @@ def start(kind, user, payload, title, summary):
     nonce, t = secrets.token_hex(16), now()
     action = "store." + kind
     message = build_action_message(action, addr, nonce, t, domain=request.host, details=payload)
-    rid = None
-    try:
-        rid = ogwallet.create_request(addr, message, action, title=title, summary=summary, minutes=TTL // 60)
-    except ogwallet.OGWalletUnavailable:
-        rid = None
     token = secrets.token_urlsafe(18)
     get_db().execute(
-        "INSERT INTO wallet_actions(token, kind, user_id, address, message, payload, title, ogw_request_id, created_at, expires_at)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?)",
-        (token, kind, user["id"], addr, message, canonical_json(payload), title, rid, t, t + TTL))
+        "INSERT INTO wallet_actions(token, kind, user_id, address, message, payload, title, created_at, expires_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?)",
+        (token, kind, user["id"], addr, message, canonical_json(payload), title, t, t + TTL))
     return token
 
 
@@ -91,27 +85,6 @@ def _run(a, user, sig):
     return "done", url
 
 
-def poll(a, user):
-    """Called by the waiting page. Checks OG Wallet for the signature and runs the action."""
-    if a["status"] != "pending" or a["expires_at"] < now():
-        return _run(a, user, "")
-    if not a["ogw_request_id"]:
-        return "manual", None
-    try:
-        item = ogwallet.fetch(a["ogw_request_id"])
-    except ogwallet.OGWalletUnavailable:
-        return "pending", None
-    status = str(item.get("status") or "").upper()
-    if status in ("REJECTED", "EXPIRED"):
-        get_db().execute("UPDATE wallet_actions SET status='expired', error=? WHERE id=?",
-                         ("Declined in OG Wallet." if status == "REJECTED" else "Expired in OG Wallet.", a["id"]))
-        return status.lower(), None
-    if status not in ("SIGNED", "EXECUTED"):
-        return "pending", None
-    if (item.get("signed_address") or a["address"]) != a["address"] or item.get("message") != a["message"]:
-        return "error", "OG Wallet returned a different request."
-    return _run(a, user, item.get("signature") or "")
-
-
-def manual(a, user, sig):
+def approve(a, user, sig):
+    """The signature came back from the wallet: verify it and run the action."""
     return _run(a, user, (sig or "").strip())

@@ -71,7 +71,7 @@ def book():
             "space": sl["name"], "slot_id": sl["id"], "weeks": weeks,
             "price": f"Ð{money.doge_str(total)} ({weeks} × Ð{money.doge_str(sl['price_koinu_week'])})",
             "title": title, "link": link, "image": image, "alt": alt},
-            title=f"Book an ad: {sl['name']}", summary=f"{weeks} week(s) of '{sl['name']}' on Dogecoin.Store for Ð{money.doge_str(total)}.")
+            title=f"Book an ad: {sl['name']}")
     except actions.ActionError as e:
         flash(str(e), "err")
         return redirect(url_for("ads.index"))
@@ -141,7 +141,7 @@ def creative(ad_id):
     try:
         token = actions.start("ad.creative", current_user(), {
             "ad": ad["id"], "space": ad["slot_name"], "title": title, "link": link, "image": image, "alt": alt},
-            title=f"Update ad image: {ad['title']}", summary="Send a new image and link for review. The current one stays up meanwhile.")
+            title=f"Update ad image: {ad['title']}")
     except actions.ActionError as e:
         flash(str(e), "err")
         return redirect(url_for("ads.show", ad_id=ad_id))

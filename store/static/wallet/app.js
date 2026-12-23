@@ -193,7 +193,7 @@ function afterUnlock() {
   if (m) return openBuy(m[1]);
   const st = location.hash.match(/^#studio=([\w-]{6,40})\.([\w-]{10,60})$/);
   if (st) return openStudio(st[1], st[2]);
-  const t = location.hash.match(/^#trade=([\w-]{6,40})$/);
+  const t = location.hash.match(/^#trade=(new|[\w-]{6,40})$/);
   if (t) return openTrade(t[1] === 'new' ? null : t[1]);
   show('home'); home();
   openPayLink();
@@ -306,7 +306,7 @@ $('#dd-hide').addEventListener('click', (e) => busy(e.target, async () => {
   const ts = Math.floor(Date.now() / 1000);
   const sig = await W.signMessage(current.key, V.action({ action: 'market.doginal.hide', listing: current.listing, ts }));
   await V.hideListing(current.listing, { seller: current.key.address, ts, sig });
-  current.listing = null; openDoginal(current); msg('Listing hidden.');
+  current.listing = null; openDoginal(current); msg('Listing hidden. Someone may have saved your signed price. To cancel it for certain, send the Doginal to yourself.');
 }));
 
 // ---------- buying ----------
@@ -532,6 +532,7 @@ $('#tr-agree').addEventListener('click', (e) => busy(e.target, async () => {
   const r = room, me = sideOf(r), them = me === 'a' ? 'b' : 'a';
   const ah = await W.offerHash(r.a_offer), bh = await W.offerHash(r.b_offer);
   if (ah !== r.a_hash || bh !== r.b_hash) throw new Error('The offers don’t match their fingerprints. Refresh and look again.');
+  W.checkTheirOffer(r[them + '_offer'], myAddrs());
   await W.buildTrade(r.a_offer, r.b_offer);                          // throws if either side can't cover it
   const t = r[them + '_offer'];
   const what = [`${t.doginals.length} Doginal${t.doginals.length === 1 ? '' : 's'}`, t.doge_koinu ? doge(BigInt(t.doge_koinu)) : ''].filter(Boolean).join(' + ');
@@ -546,16 +547,17 @@ $('#tr-sign').addEventListener('click', (e) => busy(e.target, async () => {
   const me = sideOf(r), keyList = [keys.spend, keys.vault].filter(Boolean);
   const mine = r[me + '_offer'], saved = V.notes().offers[r.id];
   if (!saved || W.canon(saved) !== W.canon(mine)) throw new Error('Your offer changed on the store. Don’t sign.');
+  W.checkTheirOffer(r[me === 'a' ? 'b_offer' : 'a_offer'], myAddrs());
   const tx = await W.buildTrade(r.a_offer, r.b_offer);               // my own copy of what we agreed
   if (r.tx_hex) {
     if (W.stripScripts(r.tx_hex) !== W.hex(W.serialize(tx))) throw new Error('Their signed transaction isn’t the agreed trade. Don’t sign.');
     const t = W.parseTx(r.tx_hex); t.vin.forEach((v, i) => { v.address = tx.vin[i].address; });
-    const full = await W.signTrade(t, keyList);
+    const full = await W.signTrade(t, keyList, saved);
     if (!confirm('Sign and send the trade? This can’t be undone.')) return;
     const s = await V.send(full, myAddrs(), 'Trade');
     $('#d-txid').textContent = s.txid; $('#d-link').href = V.explorer(s.txid); show('done'); return;
   }
-  const half = await W.signTrade(tx, keyList);
+  const half = await W.signTrade(tx, keyList, saved);
   const { ts, sig } = await signAct({ action: 'trade.sign', room: r.id, tx: await W.sha256hex(W.unhex(half)) });
   await V.tradeDo(r.id, 'signed', { address: keys.spend.address, tx_hex: half, ts, sig });
   await refreshRoom(r.id); msg('Signed. When they sign, the trade is sent.');
@@ -572,13 +574,20 @@ $('#tr-back').addEventListener('click', () => { clearInterval(roomTimer); $('#tr
 // ---------- inscribing ----------
 const INS_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml', 'text/plain', 'application/json', 'model/gltf-binary'];
 let insJobs = [];
+const insFee = () => { const k = BigInt(main.dataset.insFee || '0'); return k > 0n && main.dataset.insFeeTo ? { address: main.dataset.insFeeTo, koinu: k } : null; };
 $('#h-inscribe').addEventListener('click', () => { insJobs = []; $('#in-files').value = ''; $('#in-text').value = ''; $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = ''; $('#in-done').innerHTML = ''; show('inscribe'); });
 $('#in-back').addEventListener('click', () => { show('home'); home(); });
 function insSummary() {
   $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = '';
   const bytes = insJobs.reduce((a, j) => a + j.data.length, 0);
-  const est = insJobs.reduce((a, j) => a + W.feeFor(Math.ceil(j.data.length * 1.08) + 500 * (Math.ceil(j.data.length / 1400) + 1)) + W.INSCRIBE.coin, 0n);
-  for (const [k, v] of [['Doginals', String(insJobs.length)], ['Size', `${(bytes / 1000).toFixed(1)} KB`], ['Cost (about)', doge(est)], ['Goes to', keys.vault ? 'Your vault' : 'Your spending address']]) {
+  const pf = insFee()?.koinu || 0n;
+  const est = insJobs.reduce((a, j) => a + W.feeFor(Math.ceil(j.data.length * 1.08) + 500 * (Math.ceil(j.data.length / 1400) + 1)) + W.INSCRIBE.coin + pf, 0n);
+  const blocks = Math.max(...insJobs.map((j) => Math.ceil((Math.ceil(j.data.length / 1400) + 1) / W.INSCRIBE.perBlock)), 1);
+  const rows = [['Dogecoin assets', String(insJobs.length)], ['Size', `${(bytes / 1000).toFixed(1)} KB`]];
+  if (pf) rows.push(['Platform fee', `${doge(pf)} each (${doge(pf * BigInt(insJobs.length))})`]);
+  rows.push(['Total cost (about)', doge(est)], ['Goes to', keys.vault ? 'Your vault' : 'Your spending address']);
+  if (blocks > 1) rows.push(['Time', `About ${blocks} minutes (big files go one block at a time)`]);
+  for (const [k, v] of rows) {
     const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#in-sum').append(dt, dd);
   }
   for (const j of insJobs.slice(0, 60)) {
@@ -593,7 +602,7 @@ $('#in-files').addEventListener('change', async (e) => {
   for (const f of [...e.target.files].slice(0, 20)) {
     const type = f.type || (f.name.endsWith('.glb') ? 'model/gltf-binary' : '');
     if (!INS_TYPES.includes(type)) { msg(`${f.name}: that file type can't be inscribed here.`, true); continue; }
-    if (f.size > W.INSCRIBE.maxBytes) { msg(`${f.name} is over 30 KB. Make it smaller first.`, true); continue; }
+    if (f.size > W.INSCRIBE.maxBytes) { msg(`${f.name} is over ${W.INSCRIBE.maxBytes / 1000} KB. Make it smaller first.`, true); continue; }
     insJobs.push({ name: f.name, type, data: new Uint8Array(await f.arrayBuffer()) });
   }
   insSummary();
@@ -604,14 +613,19 @@ $('#in-text').addEventListener('input', () => {
   insSummary();
 });
 async function sendChain(job) {
-  try {
-    const r = await V.inscribe(job.hexes, myAddrs(), job.sent || 0);
-    (r.txids || []).forEach((t, i) => V.labelTx(t, i === r.txids.length - 1 ? `Inscribed ${job.name || 'a Doginal'}` : 'Inscription (part)'));
-    V.note((n) => { delete n.inscribing; });
-    return r.id;
-  } catch (e) {
-    job.sent = e.sent ?? job.sent; V.note((n) => { n.inscribing = job; });   // "Finish the last inscription" resumes here
-    throw e;
+  for (;;) {
+    try {
+      const r = await V.inscribe(job.hexes, myAddrs(), job.sent || 0);
+      (r.txids || []).forEach((t, i) => V.labelTx(t, i === r.txids.length - 1 ? `Inscribed ${job.name || 'a Dogecoin asset'}` : 'Inscription (part)'));
+      V.note((n) => { delete n.inscribing; });
+      return r.id;
+    } catch (e) {
+      job.sent = e.sent ?? job.sent; V.note((n) => { n.inscribing = job; });   // "Finish the last inscription" resumes here
+      if (!e.waiting) throw e;
+      // Big file: nodes only relay ~25 unconfirmed parts in a row, so wait for a block and send the next batch.
+      msg(`${job.name || 'Asset'}: ${job.sent} of ${job.hexes.length} parts sent. Waiting for the next block (about a minute)… keep this page open.`);
+      await new Promise((ok) => setTimeout(ok, 60_000));
+    }
   }
 }
 $('#in-go').addEventListener('click', (e) => busy(e.target, async () => {
@@ -621,7 +635,7 @@ $('#in-go').addEventListener('click', (e) => busy(e.target, async () => {
   let coins = c.coins;
   const built = [];
   for (const j of insJobs) {                    // each Doginal is paid from different coins, so the chains don't stack up
-    const r = await W.buildInscription({ key: keys.spend, utxos: coins, to: keys.vault?.address || keys.spend.address, contentType: j.type, data: j.data });
+    const r = await W.buildInscription({ key: keys.spend, utxos: coins, to: keys.vault?.address || keys.spend.address, contentType: j.type, data: j.data, storeFee: insFee() });
     const check = W.readInscription(r.hexes);
     if (W.hex(check.data) !== W.hex(j.data)) throw new Error('Self-check failed. Nothing was sent.');
     const used = new Set(r.hexes.map((h) => W.parseTx(h)).flatMap((t) => t.vin.map((v) => `${v.txid}:${v.vout}`)));
@@ -629,7 +643,8 @@ $('#in-go').addEventListener('click', (e) => busy(e.target, async () => {
     built.push({ ...j, ...r });
   }
   const total = built.reduce((a, b) => a + b.total, 0n);
-  if (!confirm(`Inscribe ${built.length} Doginal${built.length === 1 ? '' : 's'} for ${doge(total)} in total? This is permanent and public.`)) return;
+  const pfTotal = built.reduce((a, b) => a + (b.platformFee || 0n), 0n);
+  if (!confirm(`Inscribe ${built.length} Dogecoin asset${built.length === 1 ? '' : 's'} (Doginal${built.length === 1 ? '' : 's'}) for ${doge(total)} in total${pfTotal ? `, including ${doge(pfTotal)} in platform fees` : ''}? This is permanent and public.`)) return;
   for (const b of built) {
     const job = { hexes: b.hexes, sent: 0, id: b.id, name: b.name };
     V.note((n) => { n.inscribing = job; });
@@ -638,7 +653,7 @@ $('#in-go').addEventListener('click', (e) => busy(e.target, async () => {
     const li = document.createElement('li'); li.textContent = `${b.name}: ${id.slice(0, 12)}…`;
     $('#in-done').appendChild(li);
   }
-  msg('Done. Your new Doginals show in your vault once the indexer sees them (usually a minute or two).');
+  msg('Done. Your new Dogecoin assets show in your vault once the indexer sees them (usually a minute or two).');
 }));
 $('#h-ins-resume').addEventListener('click', (e) => busy(e.target, async () => {
   const job = V.notes().inscribing; if (!job) return;
@@ -649,7 +664,7 @@ $('#h-ins-resume').addEventListener('click', (e) => busy(e.target, async () => {
 // ---------- land parcels and coin splitting (inscribe view) ----------
 $('#in-land').addEventListener('click', () => {
   const w = Math.round(+$('#in-w').value), h = Math.round(+$('#in-h').value), city = $('#in-city').value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
-  if (!(w > 0 && h > 0 && w * h <= 1000) || !city) { msg('Pick a city name and a grid of up to 1,000 parcels.', true); return; }
+  if (!(w > 0 && h > 0 && w * h <= 1000) || !city) { msg('Pick a city name and a grid of up to 1,000 parcels. Use a city you founded in DogeWorld (Travel → Found a city).', true); return; }
   insJobs = W.landParcels({ city, w, h }).map((p) => ({ name: `${city} (${p.x},${p.y})`, type: 'application/json', data: new TextEncoder().encode(W.canon(p)) }));
   insSummary(); $('#in-preview').innerHTML = '';
   msg(`${insJobs.length} parcels ready. Each needs its own coin: use “Prepare coins” first if you haven't.`);

@@ -75,7 +75,7 @@ export function parseKeyFile(text) {
 async function api(path, opts = {}) {
   const r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'X-CSRF-Token': csrf(), ...(opts.headers || {}) } });
   let j = {}; try { j = await r.json(); } catch { /* not json */ }
-  if (!r.ok || !j.ok) throw Object.assign(new Error(j.error || 'Something went wrong. Try again.'), { sent: j.sent });
+  if (!r.ok || !j.ok) throw Object.assign(new Error(j.error || 'Something went wrong. Try again.'), { sent: j.sent, waiting: !!j.waiting });
   return j;
 }
 export const coins = (address) => api(`/wallet/api/coins?address=${encodeURIComponent(address)}`);
@@ -95,10 +95,10 @@ export function summarize(list) {
 }
 
 // Build, sign and send a payment from the spending key, with the server's limits checked first.
-export async function pay(keys, { to, koinu, opReturn = null, feePerKb = W.FEE_PER_KB }) {
+export async function pay(keys, { to, koinu, fee = null, opReturn = null, feePerKb = W.FEE_PER_KB }) {
   const c = await coins(keys.spend.address);
   const own = [keys.spend.address, keys.vault?.address].filter(Boolean);
-  const built = await W.buildPayment({ key: keys.spend, utxos: c.coins, to: [{ address: to, koinu }], opReturn, feePerKb });
+  const built = await W.buildPayment({ key: keys.spend, utxos: c.coins, to: [{ address: to, koinu }, ...(fee ? [fee] : [])], opReturn, feePerKb });
   return { built, limits: c.limits, sentToday: c.sent_today, own };
 }
 export const explorer = (txid) => `https://blockchair.com/dogecoin/transaction/${txid}`;

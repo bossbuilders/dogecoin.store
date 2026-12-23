@@ -8,7 +8,7 @@ import hashlib
 import json
 import secrets
 
-from . import walletchain
+from . import chain, walletchain
 from .db import execute, now, query
 from .doge import is_p2pkh
 from .dogecrypto import verify_message
@@ -67,7 +67,11 @@ def create(a, b, ts, sig):
     return pid
 
 
-def _valid_offer(o):
+def _coins(o):
+    return o["doginals"] + o["funding"]
+
+
+def _clean(o):
     if not isinstance(o, dict):
         raise TradeError("Bad offer.")
     items = o.get("doginals") or []
@@ -83,13 +87,34 @@ def _valid_offer(o):
             raise TradeError("Bad address in the offer.")
     if not isinstance(o.get("doge_koinu", 0), int) or o.get("doge_koinu", 0) < 0:
         raise TradeError("Bad DOGE amount.")
-    for it in items:                                 # the other side sees exactly what's on each coin
-        ids = walletchain.output_ids(it["txid"], it["vout"])
-        if ids is not None and it.get("id") not in ids:
-            raise TradeError("One of those Doginals isn't on that coin.")
     return {"doginals": [{k: it[k] for k in ("id", "txid", "vout", "koinu", "address", "content_type") if k in it} for it in items],
             "funding": [{k: c[k] for k in ("txid", "vout", "koinu", "address")} for c in funding],
             "doge_koinu": int(o.get("doge_koinu") or 0), "vault": o["vault"], "change": o["change"]}
+
+
+def _check_coins(o, address):
+    """An offer may only hold its owner's own coins, unspent, at their real value, with the Doginals really on them.
+      * Someone else's coin in an offer would be signed by that person's wallet and paid to the offer's owner.
+      * Doginals are delivered by position, so one wrong value shifts the next Doginal into the wrong hands.
+      * If the indexer can't confirm a Doginal, nobody should agree to pay for it."""
+    if any(c["address"] != address for c in o["funding"]) or any(c["address"] not in (address, o["vault"]) for c in o["doginals"]) or o["change"] != address:
+        raise TradeError("An offer can only use your own coins.")
+    refs = [(c["txid"], c["vout"]) for c in _coins(o)]
+    if len(set(refs)) != len(refs):
+        raise TradeError("The same coin is in the offer twice.")
+    try:
+        have = {(u["txid"], u["vout"], a): int(u["koinu"]) for a in {c["address"] for c in _coins(o)} for u in walletchain.utxos(a)}
+    except chain.ChainError:
+        raise TradeError("Couldn't check the coins on Dogecoin right now. Try again in a minute.")
+    for c in _coins(o):
+        if have.get((c["txid"], c["vout"], c["address"])) != c["koinu"]:
+            raise TradeError("One of the coins was spent or isn't what the offer says. Refresh and set the offer again.")
+    for it in o["doginals"]:
+        ids = walletchain.output_ids(it["txid"], it["vout"])
+        if ids is None:
+            raise TradeError("Couldn't check that Doginal with the indexer right now, so it can't be traded yet. Try again later.")
+        if it.get("id") not in ids:
+            raise TradeError("One of those Doginals isn't on that coin.")
 
 
 def set_offer(pid, address, offer, ts, sig):
@@ -97,8 +122,11 @@ def set_offer(pid, address, offer, ts, sig):
     if r["status"] != "open":
         raise TradeError("This trade is finished.")
     side = _side(r, address)
-    clean = _valid_offer(offer)
+    clean = _clean(offer)
+    if clean["vault"] == r["b_address" if side == "a" else "a_address"]:
+        raise TradeError("Bad address in the offer.")
     _auth(address, {"action": "trade.offer", "room": pid, "offer": offer_hash(clean)}, ts, sig)
+    _check_coins(clean, address)
     execute(f"UPDATE trade_rooms SET {side}_offer=?, a_locked=0, b_locked=0, tx_hex=NULL, updated_at=? WHERE id=?",
             (json.dumps(clean, sort_keys=True), now(), r["id"]))
 
@@ -111,8 +139,16 @@ def lock(pid, address, a_hash, b_hash, ts, sig):
         raise TradeError("Both sides need an offer first.")
     if a_hash != pub["a_hash"] or b_hash != pub["b_hash"]:
         raise TradeError("The offers changed. Look again before agreeing.")
+    a, b = pub["a_offer"], pub["b_offer"]
+    if {c["address"] for c in _coins(a)} & {c["address"] for c in _coins(b)} or a["vault"] == b["vault"]:
+        raise TradeError("Both offers use the same address. Don't continue with this trade.")
     _auth(address, {"action": "trade.agree", "room": pid, "a": a_hash, "b": b_hash}, ts, sig)
-    execute(f"UPDATE trade_rooms SET {side}_locked=1, updated_at=? WHERE id=?", (now(), r["id"]))
+    _check_coins(a, r["a_address"])                      # again: a coin may have moved since the offer was made
+    _check_coins(b, r["b_address"])
+    done = execute(f"UPDATE trade_rooms SET {side}_locked=1, updated_at=? WHERE id=? AND status='open' AND a_offer=? AND b_offer=?",
+                   (now(), r["id"], r["a_offer"], r["b_offer"])).rowcount
+    if done != 1:
+        raise TradeError("The offers changed. Look again before agreeing.")
 
 
 def coin_set(pub):
@@ -123,6 +159,8 @@ def post_signed(pid, address, tx_hex, ts, sig):
     r = _row(pid)
     _side(r, address)
     pub = public(r)
+    if r["status"] != "open":
+        raise TradeError("This trade is finished.")
     if not (pub["a_locked"] and pub["b_locked"]):
         raise TradeError("Both sides must agree first.")
     try:

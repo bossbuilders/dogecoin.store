@@ -10,9 +10,10 @@ Layout of a purchase (same as Ordinals marketplaces, so the Doginal lands on the
 """
 import hashlib
 import json
+import re
 import secrets
 
-from . import settings, walletchain
+from . import chain, settings, walletchain
 from .db import execute, now, query
 from .doge import _b58decode, is_p2pkh
 from .dogecrypto import G, N, P, _add, _mul, verify_message
@@ -46,6 +47,8 @@ def _der(sig):
     if len(sig) < 8 or sig[0] != 0x30 or sig[1] != len(sig) - 2 or sig[2] != 2:
         raise MarketError("bad signature")
     lr = sig[3]
+    if 6 + lr > len(sig):
+        raise MarketError("bad signature")
     r = int.from_bytes(sig[4:4 + lr], "big")
     if sig[4 + lr] != 2:
         raise MarketError("bad signature")
@@ -122,12 +125,22 @@ def fee_for(price_koinu):
 def _coin(outpoint):
     try:
         txid, vout = outpoint.split(":")
-        vout = int(vout)
-        bytes.fromhex(txid)
-        assert len(txid) == 64
-        return txid, vout
-    except (ValueError, AssertionError):
+    except ValueError:
         raise MarketError("Bad coin reference.")
+    # one way to write each coin: later checks look it up by this exact text
+    if not re.fullmatch(r"[0-9a-f]{64}", txid) or not re.fullmatch(r"0|[1-9]\d{0,8}", vout):
+        raise MarketError("Bad coin reference.")
+    return txid, int(vout)
+
+
+def _coin_value(st, iid, outpoint):
+    """The coin's real value in koinu, from the indexer; None if it doesn't say. Never the seller's word: a purchase is
+    laid out by this number, and a wrong one can send the Doginal to the seller's own output."""
+    if st.get("value"):
+        return st["value"]
+    meta = walletchain.inscription(iid) or {}
+    v = meta.get("value")
+    return v if isinstance(v, int) and v > 0 and meta.get("output") in (None, outpoint) else None
 
 
 def _check_owner(iid, outpoint, seller):
@@ -139,7 +152,7 @@ def _check_owner(iid, outpoint, seller):
         raise MarketError("That Doginal isn't on that coin any more.")
     if st["address"] and st["address"] != seller:
         raise MarketError("That Doginal belongs to another address.")
-    return txid, vout
+    return txid, vout, _coin_value(st, iid, outpoint)
 
 
 def _check_sale_sig(script_sig, txid, vout, seller, price):
@@ -208,14 +221,12 @@ def create_listing(body, drop=None):
         extra = {"ends_at": ends}
     if not verify_message(seller, listing_message(iid, outpoint, price, seller, ts, kind, extra), str(body.get("message_sig") or "")):
         raise MarketError("The listing isn't signed by that address.")
-    txid, vout = _check_owner(iid, outpoint, seller)
+    txid, vout, value = _check_owner(iid, outpoint, seller)
     meta = walletchain.inscription(iid) or {}
-    try:
-        value = int(body.get("value_koinu") or meta.get("value") or 0)
-    except (TypeError, ValueError):
-        value = 0
-    if value <= 0:
-        raise MarketError("Couldn't read the Doginal's coin value.")
+    if not value:
+        raise MarketError("Couldn't read the Doginal's coin value. Try again later.")
+    if body.get("value_koinu") not in (None, value, str(value)):
+        raise MarketError("That isn't the coin's real value. Refresh your wallet and try again.")
     if kind == "fixed":
         _check_sale_sig(body.get("script_sig"), txid, vout, seller, price)
         sig = body["script_sig"]
@@ -322,13 +333,26 @@ def active(limit=60):
 
 
 def refresh(pid):
-    """Close a listing whose coin has moved (sold elsewhere, or the seller moved it)."""
+    """Close a listing whose coin has moved (sold elsewhere, or the seller moved it), or whose value was misstated."""
     r = query("SELECT * FROM doginal_listings WHERE public_id=?", (pid,), one=True)
     if not r or r["status"] != "active":
         return
     txid, vout = r["outpoint"].split(":")
     st = walletchain.output_state(txid, int(vout))
-    if st and (st["spent"] or r["inscription_id"] not in st["inscriptions"]):
+    if not st:
+        return
+    if st["spent"] or r["inscription_id"] not in st["inscriptions"]:
+        # an indexer that is behind says "spent" too, so end the sale only if the coin is really gone from the seller
+        try:
+            if any(u["txid"] == txid and u["vout"] == int(vout) for u in walletchain.utxos(r["seller_address"])):
+                return
+        except chain.ChainError:
+            return
+        gone = True
+    else:
+        value = _coin_value(st, r["inscription_id"], r["outpoint"])
+        gone = value is not None and value != r["value_koinu"]
+    if gone:
         execute("UPDATE doginal_listings SET status='gone', updated_at=? WHERE id=?", (now(), r["id"]))
 
 
@@ -393,19 +417,25 @@ def _sale_sigs(r):
 
 def check_purchase(raw_hex):
     """If a transaction spends a listed Doginal: either it's a fair purchase of that listing (returns (row, 'sold')),
-    or the owner is moving it with their own signature, which ends the listing (returns (row, 'gone')). None otherwise."""
+    or the owner is moving it with their own signature, which ends the listing (returns (row, 'gone')). None otherwise.
+    A sale that was cancelled, replaced or has expired can't be completed here with its old signature."""
     tx = parse_tx(bytes.fromhex(raw_hex))
+    sold = gone = None
     for i, vin in enumerate(tx["vin"]):
-        r = query("SELECT * FROM doginal_listings WHERE outpoint=? AND status='active'", (f"{vin['txid']}:{vin['vout']}",), one=True)
+        rows = query("SELECT * FROM doginal_listings WHERE outpoint=?", (f"{vin['txid']}:{vin['vout']}",))
+        r = next((x for x in rows if x["status"] == "active"), None)
+        script = vin["script"].hex()
+        uses_listing = bool(r) and (i == 1 and _matching_bid(r, tx) is not None if r["kind"] == "english" else script in _sale_sigs(r))
+        if uses_listing and r["expires_at"] <= now() or not uses_listing and any(
+                script in _sale_sigs(x) or (x["kind"] == "english" and i == 1 and _matching_bid(x, tx, live=False) is not None) for x in rows):
+            raise MarketError("That Doginal is no longer for sale on those terms. Refresh and look again.")
         if not r:
             continue
-        uses_listing = vin["script"].hex() in _sale_sigs(r)
-        if r["kind"] == "english":
-            uses_listing = i == 1 and _matching_bid(r, tx) is not None
         if not uses_listing:
             sg = p2pkh_signer(vin["script"])
             if sg and sg[3] == r["seller_address"] and sg[1] == 1:
-                return r, "gone"                      # the owner moving their own Doginal
+                gone = gone or r                      # the owner moving their own Doginal
+                continue
             if r["kind"] == "english":
                 raise MarketError("That isn't one of this auction's bids.")
             raise MarketError("That purchase isn't put together the right way.")
@@ -428,8 +458,14 @@ def check_purchase(raw_hex):
             if not bid:
                 raise MarketError("That isn't one of this auction's bids.")
             _pays_seller_and_fee(tx, r, bid["amount_koinu"])
-        return r, "sold"
-    return None
+        sold = r
+    return (sold, "sold") if sold else (gone, "gone") if gone else None
+
+
+def end_moved(raw_hex):
+    """After a transaction was sent: every other active listing whose coin it spent is over."""
+    for vin in parse_tx(bytes.fromhex(raw_hex))["vin"]:
+        execute("UPDATE doginal_listings SET status='gone', updated_at=? WHERE outpoint=? AND status='active'", (now(), f"{vin['txid']}:{vin['vout']}"))
 
 
 # ---------- bidding auctions ----------
@@ -447,9 +483,12 @@ def _strip_seller(tx):
     return serialize({**tx, "vin": [{**x, "script": b""} if k == 1 else x for k, x in enumerate(tx["vin"])]}).hex()
 
 
-def _matching_bid(row, tx):
+def _matching_bid(row, tx, live=True):
+    """The live bid this transaction completes (live=False: a bid that was withdrawn, or any bid of an ended sale)."""
+    if len(tx["vin"]) < 2:
+        return None
     key = _strip_seller(tx)
-    for b in query("SELECT * FROM doginal_bids WHERE listing_id=? AND status='active' ORDER BY amount_koinu DESC", (row["id"],)):
+    for b in query(f"SELECT * FROM doginal_bids WHERE listing_id=? AND {'' if live else 'NOT '}(status='active' AND {int(row['status'] == 'active')}) ORDER BY amount_koinu DESC", (row["id"],)):
         if b["tx_hex"] == key:
             return b
     return None

@@ -86,6 +86,7 @@ class Config:
         "checkout": (20, 600),
         "payment_check": (60, 300),
         "wallet_challenge": (20, 600),
+        "shopbuilder": (30, 600),
         "upload": (30, 3600),
         "dogeworld_ticket": (60, 600),
         "dogeai_exec": (60, 3600),

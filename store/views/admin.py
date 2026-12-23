@@ -1,7 +1,7 @@
 """Administration. Staff: catalog + orders. Admin: also settings, money settings, users, sellers, audit log."""
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 
-from .. import catalog, chain, fx, orders, payments, settings
+from .. import catalog, chain, delivery, fees, fx, orders, payments, settings
 from ..catalog import slugify
 from ..db import execute, get_db, now, query, transaction
 from ..doge import is_address
@@ -27,6 +27,13 @@ def _split_groups(p):
         return []
     from .. import splits
     return splits.groups(p["id"])
+
+
+def _fee_koinu(text):
+    v = parse_doge((text or "").strip() or "0")
+    if 0 < v < payments.MIN_SEND:
+        raise ValueError("wallets can't send less than 0.01 DOGE. Use 0 for no fee.")
+    return str(v)
 
 
 def _seller_scope():
@@ -59,9 +66,10 @@ def dashboard():
         "paid_koinu": query("SELECT COALESCE(SUM(total_koinu),0) s FROM orders WHERE status IN ('paid','processing','shipped','delivered')", one=True)["s"],
     }
     checks = []
+    stats["fees_koinu"] = fees.totals()["received"]
     if not is_address(settings.get("receiving_address") or ""):
         checks.append(("Set the house receiving address so customers can pay.", url_for("admin.settings_page")))
-    if not query("SELECT 1 FROM shipping_rates WHERE is_active=1 LIMIT 1", one=True):
+    if not delivery.has_rate(None):
         checks.append(("Add at least one shipping rate, or customers can't check out physical items.", url_for("admin.shipping")))
     if query("SELECT 1 FROM products WHERE status='active' AND price_currency!='DOGE' LIMIT 1", one=True) and not fx.latest("CAD"):
         checks.append(("Some prices are in CAD/USD but there's no current exchange rate.", url_for("admin.rates")))
@@ -308,8 +316,8 @@ def orders_list():
 @role_required("staff")
 def order_detail(number):
     o = query("SELECT * FROM orders WHERE number=?", (number,), one=True) or abort(404)
-    pr = payments.for_order(o["id"])
-    return render_template("admin/order.html", o=o, pr=pr, pays=payments.payments_for(pr["id"]) if pr else [],
+    parts = [dict(p, pays=payments.payments_for(p["id"])) for p in payments.parts(o["id"])]
+    return render_template("admin/order.html", o=o, parts=parts,
                            items=orders.items(o["id"]), events=orders.events(o["id"]),
                            refunds=query("SELECT * FROM refunds WHERE order_id=? ORDER BY id DESC", (o["id"],)),
                            next_states=sorted(orders.TRANSITIONS.get(o["status"], set())), labels=orders.LABELS)
@@ -353,9 +361,8 @@ def order_note(number):
 @role_required("staff")
 def order_check_payment(number):
     o = query("SELECT * FROM orders WHERE number=?", (number,), one=True) or abort(404)
-    pr = payments.for_order(o["id"])
     try:
-        payments.check(pr["id"])
+        payments.check_order(o["id"])
         flash("Checked the blockchain.", "ok")
     except chain.ChainError as e:
         flash(f"Couldn't read the blockchain: {e}", "err")
@@ -366,7 +373,9 @@ def order_check_payment(number):
 @role_required("admin")
 def order_attach_payment(number):
     o = query("SELECT * FROM orders WHERE number=?", (number,), one=True) or abort(404)
-    pr = payments.for_order(o["id"])
+    pr = payments.fee_for_order(o["id"]) if request.form.get("part") == "fee" else payments.for_order(o["id"])
+    if not pr:
+        abort(404)
     txid = (request.form.get("txid") or "").strip().lower()
     try:
         status = payments.attach_manual(pr["id"], txid, int(request.form.get("vout") or 0), current_user()["id"])
@@ -463,7 +472,7 @@ def approvals_decide():
     try:
         token = actions.start("admin.decide", current_user(), {
             "decision": decision, "target": target, "id": tid, "name": name, "note": (f.get("note") or "").strip()[:300]},
-            title=f"{decision.capitalize()} {label}: {name}", summary=f"Dogecoin.Store admin decision: {decision} {label} '{name}'.")
+            title=f"{decision.capitalize()} {label}: {name}")
     except actions.ActionError as e:
         flash(str(e), "err")
         return redirect(url_for("admin.approvals"))
@@ -584,6 +593,16 @@ def settings_page():
                 raw = request.form[k]
             else:
                 continue
+            if k == "fee_address" and raw.strip() and not is_address(raw.strip()):
+                flash("The platform fee address isn't a valid Dogecoin address. Nothing was saved.", "err")
+                return redirect(request.url)
+            if k.startswith("fee_") and k.endswith("_doge"):
+                try:
+                    v = float(raw.strip() or "0")
+                    assert 0 <= v <= 1_000_000
+                except (ValueError, AssertionError):
+                    flash(f"{settings.DEFAULTS[k][2]} must be a DOGE amount like 1 or 0.5. Nothing was saved.", "err")
+                    return redirect(request.url)
             if k == "receiving_address" and raw.strip() and not is_address(raw.strip()):
                 flash("The receiving address isn't a valid Dogecoin address. Nothing was saved.", "err")
                 return redirect(request.url)
@@ -604,7 +623,7 @@ def settings_page():
                     return redirect(request.url)
             if k == "ecosystem_fee_koinu":
                 try:
-                    raw = str(parse_doge(raw))
+                    raw = _fee_koinu(raw)
                 except ValueError as e:
                     flash(f"Ecosystem fee: {e}", "err")
                     return redirect(request.url)
@@ -622,62 +641,50 @@ def settings_page():
     from .wallet import preview_code
     h = (current_app.config.get("WALLET_HOST") or "").strip()
     wallet_test = (f"https://{h}" if h else request.host_url.rstrip("/")) + "/wallet/?preview=" + preview_code()
-    return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings(), wallet_test=wallet_test)
+    from .. import actionfees
+    return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings(), wallet_test=wallet_test,
+                           fees=actionfees.collected(50), fee_to=actionfees.address())
+
+
+def shipping_page(seller, endpoint):
+    """Shipping zones and rates. seller None = the store's own; the seller portal passes its own seller."""
+    sid = seller["id"] if seller else None
+    if request.method == "POST":
+        try:
+            delivery.update_shipping(request.form, sid)
+        except delivery.DeliveryError as e:
+            flash(str(e), "err")
+        else:
+            audit("shipping.update", "shipping", request.form.get("kind"), seller=sid)
+            flash("Shipping updated.", "ok")
+        return redirect(url_for(endpoint))
+    return render_template("admin/shipping.html", zones=delivery.zones(sid), rates=delivery.rates(sid), seller=seller)
+
+
+def taxes_page(seller, endpoint):
+    sid = seller["id"] if seller else None
+    if request.method == "POST":
+        try:
+            delivery.update_taxes(request.form, sid)
+        except delivery.DeliveryError as e:
+            flash(str(e), "err")
+        else:
+            audit("tax.update", "tax", request.form.get("kind") or "add", seller=sid)
+            flash("Taxes updated.", "ok")
+        return redirect(url_for(endpoint))
+    return render_template("admin/taxes.html", rows=delivery.taxes(sid), seller=seller)
 
 
 @bp.route("/shipping", methods=["GET", "POST"])
 @role_required("admin")
 def shipping():
-    if request.method == "POST":
-        f = request.form
-        try:
-            if f.get("kind") == "zone":
-                countries = ",".join(c.strip().upper() for c in (f.get("countries") or "").split(",") if c.strip())
-                execute("INSERT INTO shipping_zones(name, countries, sort_order) VALUES (?,?,?)",
-                        ((f.get("name") or "")[:60], countries or "*", int(f.get("sort_order") or 0)))
-            elif f.get("kind") == "rate":
-                cur = f.get("currency") if f.get("currency") in ("DOGE", "CAD", "USD") else "DOGE"
-                execute("INSERT INTO shipping_rates(zone_id, name, currency, price_minor, carrier_note) VALUES (?,?,?,?,?)",
-                        (int(f["zone_id"]), (f.get("name") or "")[:60], cur, _price_from_form(cur, f.get("price")),
-                         (f.get("carrier_note") or "")[:200]))
-            elif f.get("kind") == "toggle_rate":
-                execute("UPDATE shipping_rates SET is_active = 1 - is_active WHERE id=?", (int(f["id"]),))
-            elif f.get("kind") == "delete_zone":
-                execute("DELETE FROM shipping_zones WHERE id=?", (int(f["id"]),))
-        except (ValueError, KeyError) as e:
-            flash(f"Couldn't save: {e}", "err")
-        else:
-            audit("shipping.update", "shipping", f.get("kind"))
-            flash("Shipping updated.", "ok")
-        return redirect(request.url)
-    zones = query("SELECT * FROM shipping_zones ORDER BY sort_order, id")
-    rates = query("SELECT * FROM shipping_rates ORDER BY zone_id, price_minor")
-    return render_template("admin/shipping.html", zones=zones, rates=rates)
+    return shipping_page(None, "admin.shipping")
 
 
 @bp.route("/taxes", methods=["GET", "POST"])
 @role_required("admin")
 def taxes():
-    if request.method == "POST":
-        f = request.form
-        if f.get("kind") == "toggle":
-            execute("UPDATE tax_rates SET is_active = 1 - is_active WHERE id=?", (int(f["id"]),))
-        else:
-            try:
-                from decimal import Decimal
-                bp_ = int(Decimal(f.get("rate_percent") or "0") * 100)
-                if not 0 <= bp_ <= 10000:
-                    raise ValueError("rate must be 0–100%")
-                execute("INSERT INTO tax_rates(country, region, name, rate_bp, applies_to_shipping) VALUES (?,?,?,?,?)",
-                        ((f.get("country") or "").upper()[:2], (f.get("region") or "").upper()[:3], (f.get("name") or "")[:40],
-                         bp_, 1 if f.get("applies_to_shipping") else 0))
-            except Exception as e:
-                flash(f"Couldn't save: {e}", "err")
-                return redirect(request.url)
-        audit("tax.update", "tax", f.get("kind") or "add")
-        flash("Taxes updated.", "ok")
-        return redirect(request.url)
-    return render_template("admin/taxes.html", rows=query("SELECT * FROM tax_rates ORDER BY country, region"))
+    return taxes_page(None, "admin.taxes")
 
 
 @bp.route("/rates", methods=["GET", "POST"])
@@ -697,6 +704,29 @@ def rates():
         return redirect(request.url)
     return render_template("admin/rates.html", rows=query("SELECT * FROM fx_rates ORDER BY fetched_at DESC LIMIT 50"),
                            cad=fx.latest("CAD"), usd=fx.latest("USD"))
+
+
+# ---------------- store fees ----------------
+@bp.route("/fees", methods=["GET", "POST"])
+@role_required("admin")
+def fees_page():
+    if request.method == "POST":
+        try:
+            new = {"ecosystem_fee_koinu": _fee_koinu(request.form.get("amount"))}
+        except ValueError as e:
+            flash(f"Store fee: {e}", "err")
+            return redirect(request.url)
+        if (request.form.get("label") or "").strip():
+            new["ecosystem_fee_label"] = request.form["label"].strip()[:40]
+        changed = {}
+        for k, raw in new.items():
+            old, val = settings.get(k), settings.set_value(k, raw, current_user()["id"])
+            if val != old:
+                changed[k] = {"from": old, "to": val}
+        audit("settings.update", "settings", "", changed=changed)
+        flash("Store fee saved. It applies to new orders." if changed else "No changes.", "ok")
+        return redirect(request.url)
+    return render_template("admin/fees.html", rows=fees.rows(), totals=fees.totals(), values=settings.all_settings())
 
 
 # ---------------- users, sellers, audit ----------------

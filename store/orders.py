@@ -21,7 +21,6 @@ LABELS = {
     "delivered": "Delivered", "cancelled": "Cancelled", "expired": "Payment window closed",
     "refund_requested": "Refund requested", "refunded": "Refunded", "needs_review": "Being reviewed",
 }
-OPEN_INVENTORY_STATES = ("pending_payment",)
 
 
 class OrderError(Exception):
@@ -43,7 +42,7 @@ def create(quote, email, user_id=None, ship=None, note=""):
         raise OrderError(" ".join(quote.errors))
     if quote.requires_shipping and not ship:
         raise OrderError("A shipping address is required.")
-    address = payments.receiving_address_for(quote)
+    pay_plan = payments.plan(quote)
     ship = ship or {}
     t = now()
     con = get_db()
@@ -76,7 +75,8 @@ def create(quote, email, user_id=None, ship=None, note=""):
                         (oid, l.product["id"], l.variant["id"], l.product["seller_id"], l.product["title"], l.label,
                          l.quantity, l.unit_currency, l.unit_minor, l.unit_koinu, l.line_koinu))
         add_event(oid, "pending_payment", "Order placed.", con=con)
-        payments.create_request(con, oid, number, address, quote.total_koinu)
+        for kind, address, koinu in pay_plan:
+            payments.create_request(con, oid, number, address, koinu, kind)
     return query("SELECT * FROM orders WHERE id=?", (oid,), one=True)
 
 
@@ -95,8 +95,13 @@ def set_status(order_id, new, message="", actor_user_id=None, con=None, force=Fa
     if not force and new not in TRANSITIONS.get(o["status"], set()):
         raise OrderError(f"Can't move an order from {LABELS[o['status']]} to {LABELS[new]}.")
     con.execute("UPDATE orders SET status=?, updated_at=? WHERE id=?", (new, now(), order_id))
-    if new in ("cancelled", "expired") and o["status"] in OPEN_INVENTORY_STATES:
+    held = holds_stock(order_id, con)
+    if new in ("cancelled", "expired") and held:
         release_stock(order_id, con)
+    elif new == "paid" and not held:                  # paid after its stock went back on sale: take it again
+        short = retake_stock(order_id, con)
+        if short:
+            message = (message + " " if message else "") + "Not enough stock left for: " + ", ".join(short) + ". Check before sending."
     from . import artist, dogeworld, fightclub, splits
     if new == "paid":
         splits.allocate(con, order_id)
@@ -110,6 +115,24 @@ def set_status(order_id, new, message="", actor_user_id=None, con=None, force=Fa
         artist.revoke_for_order(con, order_id)
     add_event(order_id, new, message, actor_user_id, con=con)
     return con.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
+
+
+def holds_stock(order_id, con):
+    """Is this order's stock set aside for it? It is from when it's placed until it's cancelled or expires, and again once paid."""
+    r = con.execute("SELECT status FROM order_events WHERE order_id=? AND status IN ('pending_payment','paid','cancelled','expired') "
+                    "ORDER BY id DESC LIMIT 1", (order_id,)).fetchone()
+    return bool(r) and r["status"] in ("pending_payment", "paid")
+
+
+def retake_stock(order_id, con):
+    """Take stock for an order again. Returns what there wasn't enough of (stock never goes below zero)."""
+    short = []
+    for it in con.execute("SELECT i.variant_id, i.quantity, i.title, v.inventory FROM order_items i JOIN product_variants v ON v.id=i.variant_id "
+                          "WHERE i.order_id=? AND v.inventory IS NOT NULL", (order_id,)).fetchall():
+        if it["inventory"] < it["quantity"]:
+            short.append(it["title"])
+        con.execute("UPDATE product_variants SET inventory = MAX(0, inventory - ?) WHERE id=?", (it["quantity"], it["variant_id"]))
+    return short
 
 
 def release_stock(order_id, con):

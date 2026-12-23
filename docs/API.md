@@ -7,9 +7,10 @@ Money in the API: `minor` is koinu for DOGE (1 DOGE = 100,000,000) and cents for
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/v1/products?category=&q=&sort=new\|price_asc\|price_desc\|name&limit=&offset=` | Active products |
+| GET | `/api/v1/products?category=&seller=&q=&sort=new\|price_asc\|price_desc\|name&limit=&offset=` | Active products |
 | GET | `/api/v1/products/<slug>` | Product with variants (`in_stock`, effective price) |
 | GET | `/api/v1/categories` | Active categories with product counts |
+| GET | `/api/v1/shops/<enterprise_id>` | The shop of a ShopBuilder business: `status`, and once approved its name, link and newest 12 products. BossOS reads this |
 | GET | `/api/v1/orders/<token>` | Order + payment status for the holder of the order's private tracking token |
 | GET | `/healthz` | `{"ok": true, "service": "dogecoin.store", "env", "time"}` |
 
@@ -25,6 +26,8 @@ Example: `GET /api/v1/orders/<token>`
 }
 ```
 
+`fee_payment` has the same shape. It is `null` unless another seller's order carries a store fee, which is paid separately to the store's wallet. The order is paid when both are confirmed.
+
 `payment.proof` is the BossPay-compatible OP_RETURN text (`BUY|H:<sha256d(order)>`).
 BossOS can use it to link an OG Wallet payment to the order once OG Wallet checkout is integrated.
 
@@ -39,7 +42,8 @@ BossOS can use it to link an OG Wallet payment to the order once OG Wallet check
 | Orders | `GET /orders/<token>`, `GET|POST /track` |
 | Account | `/account/login`, `/account/register`, `POST /account/logout`, `POST /account/wallet/challenge`, `POST /account/wallet/verify`, `/account/`, `POST /account/orders/<token>/refund` |
 | Admin (staff+) | `/admin/`, `/admin/orders`, `/admin/orders/<number>` (+ `/status`, `/note`, `/check-payment`), `/admin/products`, `/admin/products/new`, `/admin/products/<id>` (+ `/variants`, `/images`), `/admin/categories`, `/admin/collections` |
-| Admin (admin only) | `/admin/settings`, `/admin/rates`, `/admin/shipping`, `/admin/taxes`, `/admin/users`, `/admin/sellers`, `/admin/audit`, `POST /admin/orders/<number>/attach-payment`, `POST /admin/refunds/<id>` |
+| Seller | `/sell/`, `/sell/?enterprise=<id>` (from ShopBuilder), `/sell/shipping`, `/sell/taxes`, `/sell/orders`, `/sell/payouts` |
+| Admin (admin only) | `/admin/settings`, `/admin/fees`, `/admin/rates`, `/admin/shipping`, `/admin/taxes`, `/admin/users`, `/admin/sellers`, `/admin/audit`, `POST /admin/orders/<number>/attach-payment`, `POST /admin/refunds/<id>` |
 | Media | `GET /media/<file>` (sanitized uploads) |
 
 ## CLI (`flask --app store.app …`)
