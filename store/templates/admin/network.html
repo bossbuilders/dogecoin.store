@@ -12,7 +12,7 @@
   <tr>
     <td>{{ n.name }}<br><span class="small muted">{{ n.public_id }} · {{ n.os }} · v{{ n.version }}</span></td>
     <td><code class="small">{{ n.owner_address }}</code></td>
-    <td>{% if n.status != 'active' %}{{ n.status }}{% elif online(n) %}Online{% if n.indexer %} · indexer{% if not index_ready(n) %} <b>not in use</b> ({% if index_lag(n) is none %}height unknown{% else %}{{ '{:,}'.format(index_lag(n)) }} blocks behind{% endif %}){% endif %}{% endif %}{% else %}Offline{% endif %}{% if n.trusted %} · <b>trusted</b>{% endif %}</td>
+    <td>{% if n.status != 'active' %}{{ n.status }}{% elif online(n) %}Online{% if n.indexer %} · {{ 'ÐAWG' if n.software == 'dawg' else 'indexer' }}{% if not index_ready(n) %} <b>not in use</b> ({% if not kind_allowed(n) %}on trial{% elif index_lag(n) is none %}height unknown{% else %}{{ '{:,}'.format(index_lag(n)) }} blocks behind{% endif %}){% endif %}{% endif %}{% else %}Offline{% endif %}{% if n.trusted %} · <b>trusted</b>{% endif %}</td>
     <td>{{ '{:,}'.format(n.height) if n.height else '—' }}</td>
     <td>{{ n.checks_ok }} ok / {{ n.checks_bad }} bad</td>
     <td>{{ '%.1f' % (n.points / 3600) }}</td>

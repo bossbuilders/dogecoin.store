@@ -875,5 +875,5 @@ def network_nodes():
     return render_template("admin/network.html", nodes=network.nodes(active_only=False), online=network.online,
                            rewards=network.split_pool(pool_koinu) if pool_koinu else network.reward_table(),
                            pool=pool, stats=network.stats(), enabled=network.enabled(), payouts=payouts,
-                           tip=network.chain_tip(), index_lag=network.index_lag, index_ready=network.index_ready,
+                           tip=network.chain_tip(), index_lag=network.index_lag, index_ready=network.index_ready, kind_allowed=network.kind_allowed,
                            hub_ready=bool(current_app.config.get("NETWORK_HUB_SECRET")))

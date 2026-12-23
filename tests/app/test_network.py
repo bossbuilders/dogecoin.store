@@ -365,3 +365,25 @@ def test_indexer_version_is_pinned_everywhere():
         pins.add(re.search(pat, s)[1])
         assert "build --release --locked" in s
     assert len(pins) == 1 and re.fullmatch(r"[0-9a-f]{40}", pins.pop())
+
+
+def test_dawg_is_not_believed_until_the_owner_says_so(app, client, monkeypatch):
+    _on(app)
+    N, t = _clock(monkeypatch)
+    mac = _node(app, client, 0xF4, trusted=True)
+    at = {"height": 5_500_000, "indexer": True, "index_height": 5_500_000}
+    monkeypatch.setattr(N, "_hub_ask", lambda ids, path, **k: {i: {"status": 200, "ctype": "application/json", "body": base64.b64encode(b'{"inscriptions":[]}').decode()} for i in ids})
+    path = f"/output/{'cd' * 32}:0"
+    from store import tokens
+    _sync(app, client, {mac: {**at, "software": "dawg"}})
+    with app.test_request_context():
+        assert not N.index_ready(_row(app, mac)) and N.ask(path) is None and N.stats()["indexers"] == 0
+        from store import settings
+        settings.set_value("network_dawg_ok", "1")
+        assert N.index_ready(_row(app, mac)) and N.ask(path)
+        settings.set_value("network_dawg_ok", "0")
+    for other in ("ord", None, "DAWG?", 5):
+        _sync(app, client, {mac: {**at, "software": other}})
+        with app.app_context():
+            assert _row(app, mac)["software"] == ("ord" if other == "ord" else "") and N.index_ready(_row(app, mac))
+    assert tokens

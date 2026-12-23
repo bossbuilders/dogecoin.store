@@ -68,6 +68,9 @@ DEFAULTS = {
                        "When no trusted indexer answers, this many community indexers must give the same answer. Otherwise the wallet stays in safe mode."),
     "network_max_index_lag": ("int", 6, "Ðnode: blocks an indexer may be behind",
                               "An indexer further behind than this isn't asked about Doginals until it catches up."),
+    "network_dawg_ok": ("bool", False, "Ðnode: use answers from ÐAWG indexers",
+                        "Keep off until ÐAWG matches the current indexer over the whole chain, places included. While off, "
+                        "nodes running only ÐAWG are connected but never asked about Doginals."),
     "dnode_asset_max_mb": ("int", 5, "Largest multi-part asset (MB)",
                            "Files over 500 KB are inscribed in parts with a manifest. About 13 DOGE in network fees per MB."),
     "dnode_asset_confirmations": ("int", 6, "Confirmations before an asset counts as published",

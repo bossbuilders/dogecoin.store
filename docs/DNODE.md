@@ -10,6 +10,7 @@ store's Doginals lookups. **Payouts are paused** until rewards are based on veri
 curl -fsSL https://dogecoin.store/network/install.sh | bash                              # node + indexer
 curl -fsSL https://dogecoin.store/network/install.sh | bash -s -- --data /Volumes/MySSD/dnode
 curl -fsSL https://dogecoin.store/network/install.sh | bash -s -- --node-only
+curl -fsSL https://dogecoin.store/network/install.sh | bash -s -- --indexer both         # also ÐAWG, on trial
 ```
 The installer (macOS and Linux) needs Dogecoin Core already installed. It:
 1. checks `dogecoin.conf`. An existing one is never changed unless you pass `--yes`, which backs it up first and
@@ -20,7 +21,21 @@ The installer (macOS and Linux) needs Dogecoin Core already installed. It:
 3. builds the Doginals indexer (ord-dogecoin, a fixed commit with locked dependencies) on 127.0.0.1 and runs it in the background.
 4. installs the agent (checksum-pinned), shows a link and a code, and waits while you approve with ÐWallet
    (or any wallet that signs messages). That address is the node's owner and receives rewards.
-Existing services and files are left as they are; re-running is safe.
+Existing services and files are left as they are; re-running is safe. Run again without options, it keeps the same
+`dogecoin.conf`, indexer choice, data folders and ports.
+
+## ÐAWG in the installer (on trial)
+`--indexer` takes `ord` (default), `dawg` or `both`. ÐAWG is one fixed commit of this repo (`DAWG_REF`), built on the computer,
+and runs as its own background service (`dnode-dawg`, port 8090), so it starts again after a restart.
+- **both:** ord answers the network, ÐAWG runs beside it. `dnode.py status` shows both. This is the way to compare them.
+- **dawg:** the node connects, but nothing asks it about Doginals, even if it's trusted, until **Ðnode: use answers from ÐAWG
+  indexers** (`network_dawg_ok`, off) is switched on. Keep it off until `dawg compare` agrees over the whole chain, places included.
+- `--dawg-data DIR` uses data ÐAWG already has, e.g. a trial started by hand. Stop that one first: `pkill -f 'target/release/dawg run'`.
+- The node says which program it runs, so this protects against our mistakes, not against someone lying about it. Agents older
+  than 1.3.0 don't say: don't point one at ÐAWG.
+- Linux also needs `libsqlite3-dev`. If this repo becomes private, the installer can't fetch ÐAWG any more.
+
+When ÐAWG becomes the default, keep ord-dogecoin on a node or two. Two different programs agreeing says more than two copies of one.
 
 ## How it works
 - **Agent** (`deploy/node/dnode.py`, standard library only): long-polls the hub over HTTPS (outgoing only, no

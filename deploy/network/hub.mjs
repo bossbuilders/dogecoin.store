@@ -139,7 +139,7 @@ export function createHub({ secret, storeUrl = 'http://127.0.0.1:5080', pollMs =
       const a = agent(pid);
       a.lastSeen = Date.now();
       if (fresh && syncMs) { clearTimeout(soon); soon = setTimeout(sync, 500); }   // tell the store right away
-      a.info = { height: height(b.height), index_height: height(b.index_height), indexer: !!b.indexer, paused: b.paused === true, version: String(b.version || '').slice(0, 20) };
+      a.info = { height: height(b.height), index_height: height(b.index_height), indexer: !!b.indexer, software: ['dawg', 'ord'].includes(b.software) ? b.software : '', paused: b.paused === true, version: String(b.version || '').slice(0, 20) };
       if (a.waiting) { const old = a.waiting; clearTimeout(old._t); send(old, 200, { jobs: [] }); }
       a.waiting = res;
       res._t = setTimeout(() => { if (a.waiting === res) { a.waiting = null; send(res, 200, { jobs: [] }); } }, pollMs);

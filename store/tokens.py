@@ -115,7 +115,7 @@ def _measure():
                 seen.append((n - 1, tip))
     if network.enabled():
         for r in network.nodes():
-            if network.online(r) and r["trusted"] and r["indexer"] and r["index_height"] is not None:
+            if network.online(r) and r["trusted"] and r["indexer"] and network.kind_allowed(r) and r["index_height"] is not None:
                 seen.append((r["index_height"], max(tip or 0, r["height"] or 0)))
     if not seen:
         out = {"state": "off", "block": None, "behind": None, "indexers": 0, "both": False}

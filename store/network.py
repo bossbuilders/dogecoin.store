@@ -276,9 +276,14 @@ def index_lag(r):
     return max(0, max(tip or 0, r["height"] or 0) - r["index_height"])
 
 
+def kind_allowed(r):
+    """ÐAWG is on trial: its answers aren't used, not even from a trusted node, until the owner switches them on."""
+    return r["software"] != "dawg" or settings.get("network_dawg_ok")
+
+
 def index_ready(r):
-    """This node's indexer answers and is close enough to the tip to be asked about Doginals."""
-    lag = index_lag(r) if r["indexer"] else None
+    """This node's indexer answers, is a kind we rely on, and is close enough to the tip to be asked about Doginals."""
+    lag = index_lag(r) if r["indexer"] and kind_allowed(r) else None
     return lag is not None and lag <= settings.get("network_max_index_lag")
 
 
@@ -329,14 +334,15 @@ def sync(report, hub="main"):
         h, ih = _height(info.get("height"), tip), _height(info.get("index_height"), tip)
         paused = info.get("paused") is True
         idx = bool(info.get("indexer")) and not paused
+        kind = info.get("software") if info.get("software") in ("dawg", "ord") else ""
         execute("INSERT INTO dnode_presence(node_id, hub, paused, at) VALUES (?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET "
                 "hub=excluded.hub, paused=excluded.paused, at=excluded.at", (r["id"], hub, int(paused), t))
-        new = {**dict(r), "height": h, "index_height": ih, "indexer": int(idx)}
+        new = {**dict(r), "height": h, "index_height": ih, "indexer": int(idx), "software": kind}
         # points = seconds online at the tip (x2 with an up-to-date indexer). No independent tip = nothing to compare with = no points.
         synced = tip is not None and h is not None and tip - h <= NODE_LAG_OK
         earned = gap * (2 if index_ready(new) else 1) if synced and not paused and 0 < gap < ONLINE_SECS and reliable(r) else 0
-        execute("UPDATE network_nodes SET last_seen=?, height=?, index_height=?, indexer=?, version=?, points=points+? WHERE id=?",
-                (t, h, ih, int(idx), str(info.get("version") or r["version"])[:20], earned, r["id"]))
+        execute("UPDATE network_nodes SET last_seen=?, height=?, index_height=?, indexer=?, software=?, version=?, points=points+? WHERE id=?",
+                (t, h, ih, int(idx), kind, str(info.get("version") or r["version"])[:20], earned, r["id"]))
     return [r["public_id"] for r in query("SELECT public_id FROM network_nodes WHERE status!='active'")]
 
 

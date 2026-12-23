@@ -34,7 +34,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
 PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
@@ -547,6 +547,7 @@ def local_get(cfg, path, timeout=20):
 
 
 def _read_index_height(cfg):
+    _indexer["kind"] = ""
     st, _, body = local_get(cfg, "/status", timeout=5)
     if st == 200:
         try:
@@ -555,6 +556,7 @@ def _read_index_height(cfg):
             s = None                            # older indexers have a plain-text status page
         if isinstance(s, dict) and s.get("unrecoverably_reorged") is True:
             return None                         # its data can't be trusted any more: it has to be rebuilt
+        _indexer["kind"] = "dawg" if isinstance(s, dict) and s.get("service") == "dawg" else "ord"
     for path in ("/block-count", "/blockcount"):    # the name changed between indexer versions
         st, _, body = local_get(cfg, path, timeout=5)
         if st == 200 and body.strip().isdigit() and int(body) > 0:
@@ -849,7 +851,7 @@ def cmd_run(a):
             last_offer = cfg.get("share")
         paused = bool(cfg.get("paused"))
         idx = None if paused else index_height(cfg)
-        st, j = call(cfg, cfg["hub"], "/poll", {"height": node_height(cfg), "indexer": idx is not None, "index_height": idx,
+        st, j = call(cfg, cfg["hub"], "/poll", {"height": node_height(cfg), "indexer": idx is not None, "index_height": idx, "software": _indexer.get("kind", ""),
                                                 "paused": paused, "version": VERSION})
         if st == 200 and j is not None:
             wait = 2
@@ -890,7 +892,11 @@ def cmd_status(a):
     elif idx is None:
         print("Indexer: not answering")
     else:
-        print(f"Indexer height: {idx}" + (f" ({max(0, node - idx)} blocks behind your node)" if node is not None else ""))
+        print(f"Indexer height: {idx}" + (f" ({max(0, node - idx)} blocks behind your node)" if node is not None else "")
+              + (" · ÐAWG, on trial: the network doesn't use its answers yet" if _indexer.get("kind") == "dawg" else ""))
+    if cfg.get("dawg") and cfg["dawg"] != cfg.get("indexer"):        # running beside the main one, only to compare
+        h = _read_index_height({"indexer": cfg["dawg"]})
+        print("ÐAWG (on trial): " + ("not answering" if h is None else f"{h}" + (f" ({max(0, node - h)} blocks behind your node)" if node is not None else "")))
 
 
 def cmd_share(a):
@@ -974,7 +980,7 @@ def cmd_rebuild(a):
 
 def cmd_set(a):
     cfg = load()
-    for k in ("conf", "datadir", "indexer"):
+    for k in ("conf", "datadir", "indexer", "dawg"):
         v = getattr(a, k)
         if v is not None:
             cfg[k] = v
@@ -1001,7 +1007,7 @@ def main():
     c.add_argument("--jobs", help="job types to accept, separated by commas, or all, or none")
     c.add_argument("--off", action="store_true", help="share nothing")
     s = sub.add_parser("set")
-    for k in ("conf", "datadir", "indexer"):
+    for k in ("conf", "datadir", "indexer", "dawg"):
         s.add_argument("--" + k)
     s.add_argument("--no-indexer", choices=("yes", "no"))
     a = ap.parse_args()

@@ -8,6 +8,9 @@
 #   --data DIR     Where to keep NEW node and indexer data (an external SSD is ideal). Default: Dogecoin's usual folder.
 #   --conf FILE    Your existing dogecoin.conf (default: the usual place, or DIR/dogecoin/dogecoin.conf with --data).
 #   --node-only    Connect just the node, without the Doginals indexer.
+#   --indexer KIND Which Doginals indexer: ord (default the first time, the one the network uses), dawg (ÐAWG, our own faster one, ON TRIAL:
+#                  the network doesn't use its answers yet), or both (ord answers, ÐAWG runs beside it so you can compare).
+#   --dawg-data DIR  Where ÐAWG keeps its data, or already has it. Default: next to the other indexer data.
 #   --name NAME    A name for this node on the network page.
 #   --yes          Let the installer ADD missing lines to an existing dogecoin.conf (it backs the file up first).
 #
@@ -19,10 +22,20 @@ STORE="__STORE__"
 AGENT_SHA="__AGENT_SHA256__"
 ORD_REPO="https://github.com/bitcoinuniverseio/ord-dogecoin"
 ORD_REF="94d0cc8d9af58c2fc63087893f936add6c6fdae4"   # a fixed version, so every node builds the same code; change it only after testing a newer one
-DATA=""; CONF=""; NODE_ONLY=0; NAME=""; YES=0
+DAWG_REPO="https://github.com/bossbuilders/dogecoin.store"
+DAWG_REF="361a9a6f5799205b81cdd6e0541b5d29a616d76f"
+DATA=""; CONF=""; NODE_ONLY=0; KIND=""; DAWG_DATA=""; NAME=""; YES=0
 while [ $# -gt 0 ]; do case "$1" in
   --data) DATA="$2"; shift 2;; --conf) CONF="$2"; shift 2;; --node-only) NODE_ONLY=1; shift;;
-  --name) NAME="$2"; shift 2;; --yes) YES=1; shift;; *) echo "Unknown option: $1"; exit 1;; esac; done
+  --name) NAME="$2"; shift 2;; --yes) YES=1; shift;;
+  --indexer) KIND="${2:-}"; shift 2;; --dawg-data) DAWG_DATA="${2:-}"; shift 2;; *) echo "Unknown option: $1"; exit 1;; esac; done
+
+if [ -z "$KIND" ]; then     # running it again keeps the choice made before
+  KIND=ord
+  if [ -f "$HOME/.dnode/run-dawg.sh" ]; then if [ -f "$HOME/.dnode/run-indexer.sh" ]; then KIND=both; else KIND=dawg; fi; fi
+fi
+case "$KIND" in ord|dawg|both) ;; *) echo "--indexer takes ord, dawg or both."; exit 1;; esac
+case "$DAWG_DATA" in ""|/*) ;; *) echo "--dawg-data needs a full path, starting with /."; exit 1;; esac
 
 say() { printf '\n== %s\n' "$*"; }
 stop() { printf '\n!! %s\n' "$*"; exit 1; }
@@ -46,6 +59,11 @@ echo "Found: $NODE_BIN"
 RUNNING=0; { pgrep -x dogecoind >/dev/null || pgrep -f "Dogecoin-Qt" >/dev/null; } && RUNNING=1
 [ $RUNNING = 1 ] && echo "A Dogecoin node is already running."
 
+# Running this again without --conf or --data: keep using the dogecoin.conf chosen last time.
+if [ -z "$CONF$DATA" ] && [ -f "$BN/config.json" ]; then
+  OLD="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("conf") or "")' "$BN/config.json" 2>/dev/null || true)"
+  if [ -n "$OLD" ] && [ -f "$OLD" ]; then CONF="$OLD"; echo "Using the same dogecoin.conf as last time: $CONF"; fi
+fi
 if [ "$OS" = "Darwin" ]; then DEF_DIR="$HOME/Library/Application Support/Dogecoin"; else DEF_DIR="$HOME/.dogecoin"; fi
 if [ -n "$CONF" ]; then DATADIR="$(cd "$(dirname "$CONF")" && pwd)"
 elif [ -n "$DATA" ]; then DATADIR="$DATA/dogecoin"; CONF="$DATADIR/dogecoin.conf"
@@ -130,6 +148,9 @@ PL
     loginctl show-user "${USER:-$(id -un)}" 2>/dev/null | grep -q 'Linger=yes' || echo "Tip: to keep it running after you log out: sudo loginctl enable-linger ${USER:-$(id -un)}"
   fi
 }
+saved() {  # saved SCRIPT SED: a setting from a script made by an earlier run, or nothing
+  if [ -f "$BN/$1" ]; then sed -n "$2" "$BN/$1" | tail -n1; fi
+}
 newfile() {  # newfile PATH: fail instead of overwriting something that isn't ours
   if [ -f "$1" ] && ! grep -q 'Ðnode' "$1"; then stop "$1 already exists and isn't ours; not touching it."; fi
 }
@@ -151,18 +172,26 @@ else
 fi
 
 # ---------- 3. Doginals indexer ----------
-IDX_URL=""
+IDX_URL=""; DAWG_URL=""
 if [ $NODE_ONLY = 0 ]; then
-  say "Building the Doginals indexer (first time: 20-60 minutes)"
-  IDX_HOME="${DATA:-$BN}/ord"; mkdir -p "$IDX_HOME"
   if [ "$OS" = "Darwin" ]; then xcode-select -p >/dev/null 2>&1 || stop "Apple's command line tools are needed: run 'xcode-select --install', then this again."
-  else command -v cc >/dev/null && command -v pkg-config >/dev/null && pkg-config --exists openssl || stop "Build tools are needed: sudo apt-get install -y build-essential pkg-config libssl-dev git   (then run this again)"; fi
+  else
+    command -v cc >/dev/null || stop "Build tools are needed: sudo apt-get install -y build-essential git   (then run this again)"
+    if [ $KIND != dawg ]; then command -v pkg-config >/dev/null && pkg-config --exists openssl || stop "Build tools are needed: sudo apt-get install -y build-essential pkg-config libssl-dev git   (then run this again)"; fi
+    if [ $KIND != ord ]; then echo 'int main(void){return 0;}' | cc -x c - -o /dev/null -lsqlite3 2>/dev/null || stop "SQLite is needed: sudo apt-get install -y libsqlite3-dev   (then run this again)"; fi
+  fi
   command -v git >/dev/null || stop "git is needed."
   if [ ! -x "$HOME/.cargo/bin/cargo" ] && ! command -v cargo >/dev/null; then
     echo "Installing Rust for your user (rustup, official)…"
     curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
   fi
   CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
+fi
+if [ $NODE_ONLY = 0 ] && [ $KIND != dawg ]; then
+  say "Building the Doginals indexer (first time: 20-60 minutes)"
+  IDX_HOME=""
+  [ -n "$DATA" ] || IDX_HOME="$(saved run-indexer.sh 's|.*--data-dir="\(.*\)/data".*|\1|p')"   # same place as last time
+  IDX_HOME="${IDX_HOME:-${DATA:-$BN}/ord}"; mkdir -p "$IDX_HOME"
   [ -d "$IDX_HOME/src/.git" ] || git clone -q "$ORD_REPO" "$IDX_HOME/src"
   (cd "$IDX_HOME/src" && git fetch -q origin "$ORD_REF" && git checkout -q --detach "$ORD_REF" && nice "$CARGO" build --release --locked -q)
   ORD="$(find "$IDX_HOME/src/target/release" -maxdepth 1 -type f -perm -u+x -name 'ord*' | head -n1)"
@@ -173,8 +202,9 @@ if [ $NODE_ONLY = 0 ]; then
   [ -f "$SUBS" ] || SUBS="$(find "$IDX_HOME/src" -maxdepth 3 -type f -iname '*subsid*.json' | head -n1)"
   [ -f "$SATS" ] || SATS="$(find "$IDX_HOME/src" -maxdepth 3 -type f -iname '*starting*sat*.json' | head -n1)"
   [ -n "$SUBS" ] && [ -n "$SATS" ] || stop "Couldn't find the indexer's subsidies / starting-sats files in its source."
-  PORT=8080
-  if (lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1); then PORT=8089; fi
+  # On a second run the indexer is already listening: keep its port, or the agent would look for it in the wrong place.
+  PORT="$(saved run-indexer.sh 's/.*--http-port=\([0-9]*\).*/\1/p')"
+  if [ -z "$PORT" ]; then PORT=8080; if (lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1); then PORT=8089; fi; fi
   newfile "$BN/run-indexer.sh"
   cat > "$BN/run-indexer.sh" <<RUN
 #!/bin/bash
@@ -191,6 +221,54 @@ RUN
   IDX_URL="http://127.0.0.1:$PORT"
 fi
 
+# ÐAWG, our own indexer. On trial, so it's only installed when asked for.
+if [ $NODE_ONLY = 0 ] && [ $KIND != ord ]; then
+  say "Building ÐAWG (on trial; a few minutes)"
+  OLD="$(saved run-dawg.sh 's|.* --data "\([^"]*\)".*|\1|p')"
+  if [ -z "$DAWG_DATA" ]; then if [ -z "$DATA" ] && [ -n "$OLD" ]; then DAWG_DATA="$OLD"; else DAWG_DATA="${DATA:-$BN}/dawg/data"; fi; fi
+  case "$DAWG_DATA" in /Volumes/*/*) [ -d "/Volumes/$(echo "$DAWG_DATA" | cut -d/ -f3)" ] || stop "The drive for $DAWG_DATA isn't connected.";; esac
+  DAWG_HOME="$BN/dawg"; mkdir -p "$DAWG_HOME" "$DAWG_DATA"
+  # Only this one version is fetched. Its name is a fingerprint of its contents, so git refuses anything else.
+  [ -d "$DAWG_HOME/src/.git" ] || git init -q "$DAWG_HOME/src"
+  (cd "$DAWG_HOME/src" && git fetch -q --depth 1 "$DAWG_REPO" "$DAWG_REF" && git checkout -q --detach "$DAWG_REF" \
+    && cd dawg && nice "$CARGO" build --release --locked --offline -q) \
+    || stop "ÐAWG didn't build. If the messages above mention the Rust version, run: rustup update   (then this again)"
+  NEW="$DAWG_HOME/src/dawg/target/release/dawg"; CHANGED=0
+  if ! cmp -s "$NEW" "$DAWG_HOME/dawg"; then CHANGED=1; cp "$NEW" "$DAWG_HOME/dawg.new"; mv "$DAWG_HOME/dawg.new" "$DAWG_HOME/dawg"; fi
+  is_dawg() { curl -fsS -m 5 "http://127.0.0.1:$1/status" 2>/dev/null | grep -q '"service":"dawg"'; }
+  HAD=0; [ -f "$BN/run-dawg.sh" ] && HAD=1
+  DPORT="$(saved run-dawg.sh 's/.* --port \([0-9]*\).*/\1/p')"
+  if [ -z "$DPORT" ]; then
+    DPORT=8090
+    if is_dawg $DPORT; then
+      echo "ÐAWG is already running from a Terminal window. Stop that one and the background service takes over within a minute:"
+      echo "  pkill -f 'target/release/dawg run'"
+    elif (lsof -nP -iTCP:$DPORT -sTCP:LISTEN >/dev/null 2>&1); then DPORT=8091; fi
+  fi
+  newfile "$BN/run-dawg.sh"
+  cat > "$BN/run-dawg.sh" <<RUN
+#!/bin/bash
+# Ðnode: ÐAWG, our own Doginals indexer (on trial), on this computer only (127.0.0.1:$DPORT).
+until [ -d "$DATADIR" ] && [ -d "$DAWG_DATA" ]; do sleep 30; done
+exec nice -n 10 "$DAWG_HOME/dawg" run --conf "$CONF" --data "$DAWG_DATA" --port $DPORT
+RUN
+  chmod 700 "$BN/run-dawg.sh"
+  service dawg "$BN/run-dawg.sh"
+  if [ $HAD = 1 ] && [ $CHANGED = 1 ]; then
+    if [ "$OS" = "Darwin" ]; then launchctl kickstart -k "gui/$(id -u)/store.dogecoin.dnode.dawg" || true
+    else systemctl --user restart dnode-dawg || true; fi
+    echo "Restarted ÐAWG with the new version."
+  fi
+  DAWG_URL="http://127.0.0.1:$DPORT"
+  if [ $KIND = dawg ]; then
+    IDX_URL="$DAWG_URL"
+    echo "Your node is connected, but the network won't use ÐAWG's answers until its trial is over."
+    if [ -f "$BN/run-indexer.sh" ]; then echo "The other indexer is still installed and running; nothing was removed."; fi
+  else
+    echo "Compare the two at any time:  \"$DAWG_HOME/dawg\" compare --data \"$DAWG_DATA\" --ord $IDX_URL"
+  fi
+fi
+
 # ---------- 4. the agent ----------
 say "Installing the Ðnode agent"
 curl -fsSL "$STORE/network/dnode.py" -o "$BN/dnode.py.new"
@@ -199,7 +277,7 @@ GOT="$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb"
 AGENT_UPDATED=0; if [ -f "$BN/dnode.py" ] && ! cmp -s "$BN/dnode.py.new" "$BN/dnode.py"; then AGENT_UPDATED=1; fi
 mv "$BN/dnode.py.new" "$BN/dnode.py"; chmod 700 "$BN/dnode.py"
 A="python3 $BN/dnode.py"
-$A set --conf "$CONF" --datadir "$DATADIR" ${IDX_URL:+--indexer "$IDX_URL"} --no-indexer $([ $NODE_ONLY = 1 ] && echo yes || echo no)
+$A set --conf "$CONF" --datadir "$DATADIR" ${IDX_URL:+--indexer "$IDX_URL"} ${DAWG_URL:+--dawg "$DAWG_URL"} --no-indexer $([ $NODE_ONLY = 1 ] && echo yes || echo no)
 # Nodes paired before agent 1.2.0 used a shared token; they pair once more to get their own key.
 if ! python3 -c 'import json,os,sys;sys.exit(0 if json.load(open(os.path.expanduser("~/.dnode/config.json"))).get("signed") else 1)' 2>/dev/null; then
   $A pair --store "$STORE" ${NAME:+--name "$NAME"}
