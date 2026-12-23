@@ -12,12 +12,13 @@
 use crate::chain::{hex_rev, parse_tx, Block, Hash, Tx};
 use crate::db::{Db, V};
 use crate::envelope::{first, may_start, next, Step};
+use crate::tokens::{owner, scan, Event, Kv, Ledger, Owner, FIRST_DUNE};
 use std::collections::{BTreeMap, HashMap};
 
 pub const FIRST_HEIGHT: u32 = 4_609_723; // the block of the first Doginal
 const SUBSIDY: u64 = 10_000 * 100_000_000; // every block since 600,000
 pub const UNDO: u32 = 2_000; // how many of the newest blocks can be undone
-const SCHEMA: i64 = 1;
+const SCHEMA: i64 = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rec {
@@ -84,9 +85,18 @@ impl Filter {
 }
 
 const PARTIAL_KEY: u32 = u32::MAX; // never a real output number
+const DUNE_COIN: u32 = 1 << 31; // added to an output number: this coin holds Dunes
+
+/// A DRC-20 transfer waiting in this Doginal.
+fn waiting_key(num: u64) -> u64 {
+    let mut h = [0; 32];
+    h[..8].copy_from_slice(&num.to_le_bytes());
+    key64(&h, u32::MAX - 1)
+}
 
 struct Flot {
     offset: u64,
+    tx: usize, // the transaction in this block that moves or makes it
     num: Option<u64>, // None: new, gets its number when placed
     fresh: Option<(Partial, Hash)>,
 }
@@ -105,7 +115,10 @@ pub struct Index {
     coins: HashMap<(Hash, u32), Vec<u64>>,
     partials: HashMap<Hash, Option<Partial>>,
     blocks: Vec<(u32, Hash, u32)>,
-    undo: Vec<(u32, Vec<u8>)>,
+    undo: Vec<(u32, Vec<u8>, Vec<u8>)>,
+    kv: Kv,
+    events: Vec<Event>,
+    block_num: u64, // the first number this block can give out
     // Undo notes for the block being read:
     note: Option<Vec<u8>>,
     noted: std::collections::HashSet<u64>,
@@ -194,10 +207,11 @@ impl Index {
             CREATE TABLE IF NOT EXISTS ids(h INTEGER NOT NULL, num INTEGER NOT NULL, PRIMARY KEY(h, num)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS coins(h INTEGER NOT NULL, vout INTEGER NOT NULL, num INTEGER NOT NULL, PRIMARY KEY(h, vout, num)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS partials(txid BLOB PRIMARY KEY, first BLOB NOT NULL, left BLOB NOT NULL, parts INTEGER NOT NULL, body INTEGER NOT NULL) WITHOUT ROWID;
-            CREATE TABLE IF NOT EXISTS undo(height INTEGER PRIMARY KEY, notes BLOB NOT NULL);")?;
+            CREATE TABLE IF NOT EXISTS tokens(k BLOB PRIMARY KEY, v BLOB NOT NULL) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS undo(height INTEGER PRIMARY KEY, notes BLOB NOT NULL, tokens BLOB NOT NULL);")?;
         db.exec(&format!("INSERT OR IGNORE INTO meta VALUES('schema',{SCHEMA}),('first_height',{first_height}),('next',0)"))?;
         if db.int("SELECT v FROM meta WHERE k='schema'", &[])? != Some(SCHEMA) {
-            return Err("this database was made by a different ÐAWG version".into());
+            return Err("this database was made by a different ÐAWG version. Delete its data folder to start again".into());
         }
         if db.int("SELECT v FROM meta WHERE k='first_height'", &[])? != Some(first_height as i64) {
             return Err("this database starts at a different block".into());
@@ -205,7 +219,7 @@ impl Index {
         let next_num = db.int("SELECT v FROM meta WHERE k='next'", &[])?.unwrap_or(0) as u64;
         let mut ix = Index {
             height: None, hash: [0; 32], first_height, next_num, saved_num: next_num, filter: Filter::new(0), recs: HashMap::new(), saved_at: HashMap::new(),
-            coins: HashMap::new(), partials: HashMap::new(), blocks: vec![], undo: vec![], note: None, noted: Default::default(), db,
+            coins: HashMap::new(), partials: HashMap::new(), blocks: vec![], undo: vec![], kv: Kv::default(), events: vec![], block_num: 0, note: None, noted: Default::default(), db,
         };
         ix.load_tip()?;
         ix.load_filter()?;
@@ -220,7 +234,7 @@ impl Index {
     }
 
     fn load_filter(&mut self) -> Result<(), String> {
-        let n = self.db.int("SELECT (SELECT count(*) FROM coins) + (SELECT count(*) FROM partials)", &[])?.unwrap_or(0) as usize;
+        let n = self.db.int("SELECT (SELECT count(*) FROM coins) + (SELECT count(*) FROM partials) + (SELECT count(*) FROM tokens WHERE k>=x'43' AND k<x'44') + (SELECT count(*) FROM tokens WHERE k>=x'58' AND k<x'59')", &[])?.unwrap_or(0) as usize;
         let mut f = Filter::new(n * 2);
         // `coins` holds the first 8 bytes, which is all the filter uses.
         self.db.each("SELECT h, vout FROM coins", &[], |s| {
@@ -230,6 +244,11 @@ impl Index {
             Ok(())
         })?;
         self.db.each("SELECT txid FROM partials", &[], |s| { f.add(key64(&h32(s.b(0))?, PARTIAL_KEY)); Ok(()) })?;
+        scan(&self.db, b"C", b"", u32::MAX, |k, _| {
+            f.add(key64(&h32(k[1..33].to_vec())?, u32::from_be_bytes(k[33..37].try_into().unwrap()) | DUNE_COIN));
+            Ok(())
+        })?;
+        scan(&self.db, b"X", b"", u32::MAX, |k, _| { f.add(waiting_key(u64::from_be_bytes(k[1..9].try_into().unwrap()))); Ok(()) })?;
         self.filter = f;
         Ok(())
     }
@@ -241,7 +260,7 @@ impl Index {
         self.next_num
     }
     pub fn pending(&self) -> usize {
-        self.recs.len() + self.blocks.len() + self.partials.len()
+        self.recs.len() + self.blocks.len() + self.partials.len() + self.kv.over.len()
     }
 
     fn rec(&self, num: u64) -> Result<Rec, String> {
@@ -341,10 +360,15 @@ impl Index {
         Ok(())
     }
 
-    fn place(&mut self, f: Flot, height: u32, at: Hash, vout: u32, off: u64, value: u64, lost: bool) -> Result<(), String> {
+    #[allow(clippy::too_many_arguments)]
+    fn place(&mut self, f: Flot, to: Option<Owner>, height: u32, at: Hash, vout: u32, off: u64, value: u64, lost: bool) -> Result<(), String> {
         let (num, mut r) = match (f.num, f.fresh) {
             (Some(n), _) => {
                 let r = self.rec(n)?;
+                // Only the first move of a one-part Doginal can carry a DRC-20 transfer.
+                if r.at == r.first && (n >= self.block_num || self.filter.has(waiting_key(n))) {
+                    self.events.push(Event { tx: f.tx, num: n, new: false, to });
+                }
                 self.note_rec(n, Some(&r));
                 (n, r)
             }
@@ -352,6 +376,9 @@ impl Index {
                 let n = self.next_num;
                 self.next_num += 1;
                 self.note_rec(n, None);
+                if f.tx > 0 && p.parts == 1 {
+                    self.events.push(Event { tx: f.tx, num: n, new: true, to });
+                }
                 (n, Rec { first: p.first, last, height, parts: p.parts, body: p.body, at, vout, off, value, lost })
             }
             _ => unreachable!(),
@@ -372,6 +399,9 @@ impl Index {
         }
         self.note = keep_undo.then(|| { let mut v = Vec::new(); v.extend(self.next_num.to_le_bytes()); v });
         self.noted.clear();
+        self.kv.start_block(keep_undo);
+        self.events.clear();
+        self.block_num = self.next_num;
         let mut to_fee: Vec<(usize, Flot)> = vec![];
         for i in 1..b.txs.len() {
             self.apply_tx(b, i, height, look, &mut to_fee)?;
@@ -400,14 +430,31 @@ impl Index {
         }
         let mut own = self.reveal(b, 0, &[])?;
         own.extend(late);
-        for f in self.spread(&b.txs[0], own, height)? {
-            self.place(f, height, [0; 32], u32::MAX, 0, 0, true)?;
+        for f in self.spread(b, 0, own, height)? {
+            self.place(f, None, height, [0; 32], u32::MAX, 0, 0, true)?;
         }
+        self.apply_tokens(b, height)?;
         if let Some(n) = self.note.take() {
-            self.undo.push((height, n));
+            self.undo.push((height, n, self.kv.notes.take().unwrap_or_default()));
         }
         self.blocks.push((height, b.hash, b.time));
         (self.height, self.hash) = (Some(height), b.hash);
+        Ok(())
+    }
+
+    fn apply_tokens(&mut self, b: &Block, height: u32) -> Result<(), String> {
+        let Index { db, kv, filter, events, .. } = self;
+        let mut l = Ledger { db, kv, height };
+        for n in l.drc20(b, std::mem::take(events))? {
+            filter.add(waiting_key(n));
+        }
+        if height >= FIRST_DUNE {
+            for i in 0..b.txs.len() {
+                for v in l.dunes(b, i, &|t, v| filter.has(key64(t, v | DUNE_COIN)))? {
+                    filter.add(key64(&b.txs[i].txid, v | DUNE_COIN));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -428,7 +475,7 @@ impl Index {
                 if h.peek().is_some_and(|(j, _)| *j == k) {
                     let (_, v) = h.next().unwrap();
                     let value = v[0].1.value;
-                    flots.extend(v.into_iter().map(|(n, r)| Flot { offset: before + r.off, num: Some(n), fresh: None }));
+                    flots.extend(v.into_iter().map(|(n, r)| Flot { offset: before + r.off, tx: i, num: Some(n), fresh: None }));
                     before += value;
                 } else {
                     before += match b.txs[..i].iter().rev().find(|p| p.txid == x.prev) {
@@ -443,7 +490,7 @@ impl Index {
             return Ok(());
         }
         let total: u64 = t.outs.iter().map(|o| o.value).sum();
-        for mut f in self.spread(t, flots, height)? {
+        for mut f in self.spread(b, i, flots, height)? {
             f.offset -= total;
             to_fee.push((i, f));
         }
@@ -481,13 +528,14 @@ impl Index {
                 if open.is_some() {
                     self.set_partial(&x.prev, None)?;
                 }
-                Ok(vec![Flot { offset: 0, num: None, fresh: Some((grown(0, body), t.txid)) }])
+                Ok(vec![Flot { offset: 0, tx: i, num: None, fresh: Some((grown(0, body), t.txid)) }])
             }
         }
     }
 
     /// Places Doginals in a transaction's outputs; returns the ones that fall past the end.
-    fn spread(&mut self, t: &Tx, mut flots: Vec<Flot>, height: u32) -> Result<Vec<Flot>, String> {
+    fn spread(&mut self, b: &Block, i: usize, mut flots: Vec<Flot>, height: u32) -> Result<Vec<Flot>, String> {
+        let t = &b.txs[i];
         flots.sort_by_key(|f| f.offset);
         let mut it = flots.into_iter().peekable();
         let mut start = 0u64;
@@ -496,7 +544,8 @@ impl Index {
             while it.peek().is_some_and(|f| f.offset < end) {
                 let f = it.next().unwrap();
                 let off = f.offset - start;
-                self.place(f, height, t.txid, v as u32, off, o.value, false)?;
+                let to = (f.tx == i).then(|| owner(&b.raw[o.script.0..o.script.1]));
+                self.place(f, to, height, t.txid, v as u32, off, o.value, false)?;
             }
             start = end;
         }
@@ -523,6 +572,7 @@ impl Index {
         self.partials.clear();
         self.blocks.clear();
         self.undo.clear();
+        self.kv.over.clear();
         self.saved_num = self.next_num;
         Ok(())
     }
@@ -586,9 +636,10 @@ impl Index {
             for (h, x, t) in &self.blocks {
                 s.run(&[V::I(*h as i64), V::B(x), V::I(*t as i64)])?;
             }
-            let mut s = db.prep("INSERT INTO undo VALUES(?,?)")?;
-            for (h, n) in &self.undo {
-                s.run(&[V::I(*h as i64), V::B(n)])?;
+            self.kv.write(db)?;
+            let mut s = db.prep("INSERT INTO undo VALUES(?,?,?)")?;
+            for (h, n, t) in &self.undo {
+                s.run(&[V::I(*h as i64), V::B(n), V::B(t)])?;
             }
             db.prep("UPDATE meta SET v=? WHERE k='next'")?.run(&[V::I(self.next_num as i64)])?;
             let h = self.height.unwrap_or(0) as i64;
@@ -602,8 +653,8 @@ impl Index {
         self.flush()?;
         let h = self.height.ok_or("nothing to undo")?;
         let mut notes = None;
-        self.db.each("SELECT notes FROM undo WHERE height=?", &[V::I(h as i64)], |s| { notes = Some(s.b(0)); Ok(()) })?;
-        let notes = notes.ok_or("the network replaced more blocks than ÐAWG can undo; it has to index again from the start")?;
+        self.db.each("SELECT notes, tokens FROM undo WHERE height=?", &[V::I(h as i64)], |s| { notes = Some((s.b(0), s.b(1))); Ok(()) })?;
+        let (notes, tokens) = notes.ok_or("the network replaced more blocks than ÐAWG can undo; it has to index again from the start")?;
         let next_num = u64::from_le_bytes(notes.get(..8).ok_or("damaged undo notes")?.try_into().unwrap());
         let mut items = vec![];
         let mut p = 8;
@@ -624,6 +675,7 @@ impl Index {
                 self.set_partial(&e[1..33].try_into().unwrap(), old)?;
             }
         }
+        self.kv.undo(&self.db, &tokens)?;
         self.next_num = next_num;
         // Doginals made in that block go away completely; the rest is written like any other change, in the same step.
         self.db.exec("BEGIN IMMEDIATE")?;
@@ -650,6 +702,7 @@ impl Index {
         self.saved_at.clear();
         self.coins.clear();
         self.partials.clear();
+        self.kv.over.clear();
         self.saved_num = self.next_num;
         self.load_tip()
     }

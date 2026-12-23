@@ -14,7 +14,7 @@ import pytest
 
 import sys
 sys.path.insert(0, str(Path(__file__).parent))
-from sim import Block, Checker, Node, Tx, SUBSIDY, num, push, random_block  # noqa: E402
+from sim import Block, Checker, Node, Tx, SUBSIDY, leb, letters, name_of, num, push, random_block  # noqa: E402
 
 HERE = Path(__file__).resolve().parents[1]
 if not shutil.which("cargo"):
@@ -80,6 +80,9 @@ class Dawg:
         coins = db.execute("SELECT count(*) FROM coins").fetchone()[0]
         ids = db.execute("SELECT count(*) FROM ids").fetchone()[0]
         opens = {bytes(r[0]) for r in db.execute("SELECT txid FROM partials")}
+        self.keys = {}
+        for (k,) in db.execute("SELECT k FROM tokens"):
+            self.keys.setdefault(k[:1], set()).add(bytes(k[1:]))
         db.close()
         return rows, coins, ids, opens
 
@@ -87,17 +90,17 @@ class Dawg:
 class Chain:
     """Grows random chains and can throw away the newest blocks and grow different ones."""
     def __init__(self, seed):
-        self.rng, self.blocks, self.states, self.salt = random.Random(seed), [], [({}, [], [])], 0
+        self.rng, self.blocks, self.states, self.salt = random.Random(seed), [], [({}, [], [], [])], 0
         for h in range(START - 25, START):
             self.grow(count=False)
 
     def grow(self, n=1, count=True):
         for _ in range(n):
-            coins, hot, opens = self.states[-1]
-            coins, hot, opens = dict(coins), list(hot), list(opens)
+            coins, hot, opens, dunes = self.states[-1]
+            coins, hot, opens, dunes = dict(coins), list(hot), list(opens), list(dunes)
             h = self.blocks[-1].height + 1 if self.blocks else START - 25
-            self.blocks.append(random_block(self.rng, h, self.blocks[-1].hash if self.blocks else b"\0" * 32, coins, hot, opens, count, self.salt))
-            self.states.append((coins, hot, opens))
+            self.blocks.append(random_block(self.rng, h, self.blocks[-1].hash if self.blocks else b"\0" * 32, coins, hot, opens, count, self.salt, dunes))
+            self.states.append((coins, hot, opens, dunes))
 
     def drop(self, n):
         del self.blocks[-n:], self.states[-n:]
@@ -107,6 +110,7 @@ class Chain:
         c = Checker()
         for b in self.blocks:
             c.apply(b, b.height >= START)
+        c.top = self.blocks[-1].height
         return c
 
 
@@ -120,9 +124,59 @@ def same(d, c):
     for g, w in zip(got, want):
         assert g == w
     assert coins == len(where) and ids == len(want) and opens == set(c.open)
+    same_tokens(d, c)
 
 
-@pytest.mark.parametrize("seed", range(int(os.environ.get("DAWG_SEEDS", "6"))))
+def pages(d, path, name):
+    out, cur = [], None
+    while cur is not None or not out:
+        code, j = d.js(f"/api/v1/{path}?behind=ok&limit=7" + (f"&cursor={cur}" if cur else ""))
+        assert code == 200, j
+        out += j[name]
+        cur = j["next_cursor"]
+        if cur is None:
+            return out
+
+
+def same_tokens(d, c):
+    """Every token, every balance, every holder and every coin."""
+    ident = lambda n: c.made[n]["id"][::-1].hex() + "i0"  # noqa: E731
+    toks = {t["ticker"].lower(): t for t in pages(d, "drc20/tokens", "tokens")}
+    assert set(toks) == set(c.drc.tokens)
+    held = {k: v for k, v in c.drc.held.items() if v[0]}
+    for k, w in c.drc.tokens.items():
+        t = toks[k]
+        assert (t["ticker"], t["deploy_inscription_id"], t["decimals"], t["max_atomic"], t["limit_atomic"], t["minted_atomic"], t["deployed_by"], t["deployed_height"], t["latest_mint_number"]) == \
+            (w["shown"], ident(w["n"]), w["dec"], str(w["max"]), str(w["lim"]), str(w["minted"]), w["by"], w["height"], str(w["last"]))
+        got = {h["address"]: (h["overall_atomic"], h["transferable_atomic"]) for h in pages(d, f"drc20/tokens/{urllib.request.quote(k)}/holders", "holders")}
+        assert got == {o: (str(v[0]), str(v[1])) for (o, x), v in held.items() if x == k}
+        assert sum(int(v[0]) for v in got.values()) == w["minted"]                    # nothing appears or disappears
+    for who in {o for o, _ in held}:
+        assert {b["ticker"].lower(): b["overall_atomic"] for b in pages(d, f"drc20/addresses/{who}", "balances")} == {x: str(v[0]) for (o, x), v in held.items() if o == who}
+        assert {(t["transfer_inscription_id"], t["ticker"].lower(), t["amount_atomic"]) for t in pages(d, f"drc20/transfers/{who}", "transfers")} == \
+            {(ident(n), x, str(a)) for n, (o, x, a) in c.drc.waiting.items() if o == who}
+    k = d.keys
+    assert {(x[:21], x[21:]) for x in k.get(b"B", ())} == {(x[-21:], x[1:-21]) for x in k.get(b"H", ())}
+    assert {x for x in k.get(b"X", ())} == {x[21:] for x in k.get(b"Y", ())} and len(k.get(b"X", ())) == len(c.drc.waiting)
+    assert {x for x in k.get(b"C", ())} == {x[21:] for x in k.get(b"A", ())} == {t + v.to_bytes(4, "big") for t, v in c.dune.coins}
+    got = {t["dune_id"]: t for t in pages(d, "dunes/tokens", "tokens")}
+    tag = lambda i: f"{i >> 16}:{i & 65535}"  # noqa: E731
+    assert set(got) == {tag(i) for i in c.dune.all}
+    for i, w in c.dune.all.items():
+        t = got[tag(i)]
+        name = letters(w["name"])
+        name = "".join(ch + "•" * (w["spacers"] >> x & 1 and x < len(name) - 1) for x, ch in enumerate(name))
+        assert (t["dune"], t["number"], t["divisibility"], t["symbol"], t["supply_atomic"], t["premine_atomic"], t["mints_atomic"], t["burned_atomic"], t["etching_txid"], t["mintable"]) == \
+            (name, str(w["n"]), w["places"], None if w["symbol"] is None else chr(w["symbol"]), str(w["supply"]), str(w["premine"]), str(w["mints"]), str(w["burned"]), w["etching"][::-1].hex(),
+             c.dune.open(i, c.top + 1) is not None)
+    coins = {}
+    for (t, v), g in c.dune.coins.items():
+        coins.setdefault(name_of(c.script((t, v))), {})[f"{t[::-1].hex()}:{v}"] = {tag(i): str(n) for i, n in g.items()}
+    for who, want in coins.items():
+        assert {x["output"]: {y["dune_id"]: y["amount_atomic"] for y in x["dunes"]} for x in pages(d, f"dunes/addresses/{who}", "coins")} == want
+
+
+@pytest.mark.parametrize("seed", range(int(os.environ.get("DAWG_SEEDS", "10"))))
 def test_matches_a_checker_that_follows_every_coin(exe, tmp_path, seed):
     ch, node = Chain(seed), Node()
     ch.grow(130)
@@ -132,6 +186,7 @@ def test_matches_a_checker_that_follows_every_coin(exe, tmp_path, seed):
         d.wait(ch.blocks[-1])
         c = ch.checked()
         assert len(c.made) > 100 and any(m["parts"] > 1 for m in c.made)
+        assert c.drc.tokens and c.dune.all
         same(d, c)
         for _ in range(4):                    # the network replaces blocks, again and again
             n = ch.rng.randint(1, 25)
@@ -179,6 +234,8 @@ def test_answers_match_for_every_coin_and_doginal(exe, tmp_path):
         for t, v in ch.rng.sample(coins, min(400, len(coins))) + list(held)[:200]:
             code, j = d.js(f"/output/{t[::-1].hex()}:{v}")
             assert code == 200 and sorted(j["inscriptions"]) == held.get((t, v), []) and j["spent"] is False and j["value"] == c.value[t, v], j
+            assert sorted(x["amount"] for x in j["runes"].values()) == sorted(c.dune.coins.get((t, v), {}).values())
+            assert {x["id"] for x in j["drc20_transfers"]} == {c.made[n]["id"][::-1].hex() + "i0" for _, n in c.at.get((t, v), []) if n in c.drc.waiting}
         where = {n: (coin, o) for coin, v in c.at.items() for o, n in v}
         for n, m in enumerate(c.made):
             i = m["id"][::-1].hex() + "i0"
@@ -307,7 +364,12 @@ def test_compare_finds_agreement_and_every_kind_of_difference(exe, tmp_path):
             pass
 
         def do_GET(self):
-            if self.path == "/block-count":
+            if self.path.startswith("/api/"):
+                if not lie.get("tokens"):
+                    self.send_response(400); self.end_headers(); return
+                req = urllib.request.Request(f"http://127.0.0.1:{d.port}{self.path}")
+                b = urllib.request.urlopen(req).read().decode().replace(*lie["tokens"])
+            elif self.path == "/block-count":
                 b = str(ch.blocks[-1].height + 1 + lie.get("blocks", 0))
             else:
                 n = byid[self.path.split("/")[-1]]
@@ -322,7 +384,14 @@ def test_compare_finds_agreement_and_every_kind_of_difference(exe, tmp_path):
     try:
         d.wait(ch.blocks[-1])
         r = run()
-        assert r.returncode == 0 and "60 the same, 0 different" in r.stdout, r.stdout
+        assert r.returncode == 0 and "60 the same, 0 different" in r.stdout and "Tokens NOT checked" in r.stdout, r.stdout
+        lie["tokens"] = ("", "")
+        r = run()
+        assert r.returncode == 0 and "Tokens: " in r.stdout and " 0 different.\n" in r.stdout.split("Tokens: ")[1], r.stdout
+        lie["tokens"] = ('"mints_atomic":"', '"mints_atomic":"9')
+        r = run()
+        assert r.returncode == 1 and "DIFFERENT Dune" in r.stdout
+        lie.pop("tokens")
         for k, v in (("number", 10**6), ("height", 1), ("content_length", 10**6), ("satpoint", "x")):
             lie["say"] = {k: v}
             r = run()
@@ -333,3 +402,23 @@ def test_compare_finds_agreement_and_every_kind_of_difference(exe, tmp_path):
     finally:
         d.kill()
         s.shutdown()
+
+
+def test_balances_are_refused_while_behind(exe, tmp_path):
+    ch, node = Chain(12), Node()
+    ch.grow(60)
+    node.set(ch.blocks)
+    d = Dawg(exe, node, tmp_path, **{"stop-at": ch.blocks[-10].height})
+    try:
+        d.wait(ch.blocks[-10])
+        for p in ("drc20/tokens", "dunes/tokens", "drc20/addresses/" + name_of(b"\x51")):
+            assert d.get("/api/v1/" + p)[0] == 503
+            code, j = d.js(f"/api/v1/{p}?behind=ok")
+            assert code == 200 and j["block_count"] == ch.blocks[-10].height + 1
+        for p, want in (("drc20/addresses/nobody", 404), ("drc20/tokens/zzzz", 404), ("dunes/tokens/ZZZZZZZZZZ", 404), ("dunes/tokens/1:1", 404), ("nothing", 404),
+                        ("drc20/tokens", 200), ("drc20/tokens%2F%zz", 404)):
+            assert d.get(f"/api/v1/{p}?behind=ok")[0] == want, p
+        for q in ("limit=0", "limit=1001", "limit=x", "cursor=zz", "cursor=44"):
+            assert d.get(f"/api/v1/drc20/tokens?behind=ok&{q}")[0] == 400, q
+    finally:
+        d.kill()

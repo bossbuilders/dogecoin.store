@@ -1,6 +1,7 @@
 # ÐAWG
 
 A small Doginals indexer for Dogecoin.Store, ÐWallet and Ðnode. It answers one question safely: **which coin holds which Doginal?**
+It also keeps DRC-20 and Dunes balances.
 
 **Status: test version.** It agrees with an independent checker on simulated chains. It has **not** yet been checked against
 the real Dogecoin chain. Don't connect it to ÐWallet until `dawg compare` agrees with ord-dogecoin over the whole chain.
@@ -16,11 +17,30 @@ It continues the DAWG started in BossOS (checking each block, undoing replaced o
 | A coin it hasn't reached | "no Doginals, spent" | an error: "hasn't reached this coin's block yet" |
 | Payments waiting for a block | not seen | counted as spent |
 | Outside code | many packages | none: Rust's standard library and the system's SQLite |
-| Tokens (DRC-20, Dunes), explorer pages | yes | no |
+| DRC-20 and Dunes | if switched on when it's set up | always |
+| Balances while it's behind | old ones | refused, unless you ask with `?behind=ok` |
+| TAP, explorer pages | yes | no |
 
 The rules for what is a Doginal, its number and where it moves are copied from ord-dogecoin `94d0cc8`, odd cases included.
 One known difference: when a transaction's coins are all worth zero, two Doginals can land on the same spot. ord-dogecoin
 then loses track of the first one; ÐAWG follows both.
+
+## Token rules
+
+The same as ord-dogecoin `94d0cc8`:
+
+- **DRC-20:** names are exactly 4 bytes, and capitals don't matter. Only Doginals made in one part count. The last mint gets
+  what's left. A transfer Doginal moves its amount the first time it's sent; if it goes to a miner by mistake, the amount
+  returns to the sender. Some other indexers count more name lengths from block 6,495,900; ÐAWG doesn't.
+- **Dunes:** from block 5,084,000. A broken message burns the Dunes it was moving.
+
+Token pages: `/api/v1/drc20/tokens`, `…/tokens/NAME`, `…/tokens/NAME/holders`, `/api/v1/drc20/addresses/ADDRESS`,
+`/api/v1/drc20/transfers/ADDRESS`, `/api/v1/dunes/tokens`, `…/tokens/NAME-or-ID`, `/api/v1/dunes/addresses/ADDRESS`.
+Long lists come in pages: pass `limit` (up to 1000) and the `next_cursor` you were given as `cursor`.
+`/output/TXID:N` also shows the Dunes on a coin and any DRC-20 transfer waiting in it.
+
+`dawg compare` checks tokens only if the other indexer was set up with `--index-drc20 --index-dunes`. Ðnode's installer
+doesn't set those.
 
 ## Needs
 

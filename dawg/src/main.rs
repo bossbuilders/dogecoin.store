@@ -4,8 +4,10 @@ mod compare;
 mod db;
 mod envelope;
 mod index;
+mod json;
 mod rpc;
 mod server;
+mod tokens;
 
 use chain::{parse_block, Block, Hash, Tx};
 use index::{checked_tx, Index, Lookup, FIRST_HEIGHT, UNDO};

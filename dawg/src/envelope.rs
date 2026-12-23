@@ -139,3 +139,38 @@ pub fn assemble(scripts: &[&[u8]]) -> Option<Content> {
 pub fn first_kind(script: &[u8]) -> Option<Vec<u8>> {
     first_with(script, |_| {}).map(|(_, k, _)| k.to_vec())
 }
+
+/// One step of an ordinary script, with today's correct reading of long pushes. Used for Dunes, not for Doginals.
+#[derive(Debug, PartialEq)]
+pub enum Std<'a> {
+    Push(&'a [u8]),
+    Op(u8),
+    /// The script ends in the middle of a push.
+    Bad,
+}
+
+pub fn pushes_std(mut b: &[u8]) -> impl Iterator<Item = Std<'_>> {
+    std::iter::from_fn(move || {
+        let op = *b.first()?;
+        let head = match op {
+            0..=75 => Some((1, op as usize)),
+            76 => b.get(1).map(|n| (2, *n as usize)),
+            77 => b.get(1..3).map(|n| (3, u16::from_le_bytes(n.try_into().unwrap()) as usize)),
+            78 => b.get(1..5).map(|n| (5, u32::from_le_bytes(n.try_into().unwrap()) as usize)),
+            _ => {
+                b = &b[1..];
+                return Some(Std::Op(op));
+            }
+        };
+        match head.and_then(|(h, n): (usize, usize)| b.get(h..h.checked_add(n)?).map(|d| (h + n, d))) {
+            Some((n, d)) => {
+                b = &b[n..];
+                Some(Std::Push(d))
+            }
+            None => {
+                b = &[];
+                Some(Std::Bad)
+            }
+        }
+    })
+}

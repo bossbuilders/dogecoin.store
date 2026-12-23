@@ -24,4 +24,5 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -yq libsqlite3-dev
       - run: pip install pytest
+      - run: cd dawg && cargo test --release
       - run: cd dawg && DAWG_SEEDS=30 python3 -m pytest tests -q

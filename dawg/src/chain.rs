@@ -280,7 +280,7 @@ pub fn parse_block(raw: Vec<u8>, want: &Hash) -> Result<Block, String> {
 
 const B58: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
-fn base58check(ver: u8, h: &[u8]) -> String {
+pub fn base58check(ver: u8, h: &[u8]) -> String {
     let mut d = vec![ver];
     d.extend_from_slice(h);
     let c = dsha(&d);
@@ -308,5 +308,48 @@ pub fn address(script: &[u8]) -> Option<String> {
         [0x76, 0xa9, 20, h @ .., 0x88, 0xac] if h.len() == 20 => Some(base58check(30, h)),
         [0xa9, 20, h @ .., 0x87] if h.len() == 20 => Some(base58check(22, h)),
         _ => None,
+    }
+}
+
+/// The version and 20 bytes inside an address, if its checksum is right.
+pub fn unbase58check(s: &str) -> Option<(u8, Vec<u8>)> {
+    let mut n: Vec<u8> = vec![]; // little-endian
+    for c in s.bytes() {
+        let mut carry = B58.iter().position(|b| *b == c)? as u32;
+        for b in n.iter_mut() {
+            carry += *b as u32 * 58;
+            *b = carry as u8;
+            carry >>= 8;
+        }
+        if carry > 0 {
+            n.push(carry as u8);
+        }
+        if n.len() > 25 {
+            return None;
+        }
+    }
+    n.extend(s.bytes().take_while(|c| *c == b'1').map(|_| 0));
+    n.reverse();
+    (n.len() == 25 && dsha(&n[..21])[..4] == n[21..]).then(|| (n[0], n[1..21].to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_values() {
+        let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(hex(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(hex(&sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+        for a in ["DGingPxmC8CpXMiZGXun6feyHsPyBvmp2y", "DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L"] {
+            let (v, h) = unbase58check(a).unwrap();
+            assert_eq!(base58check(v, &h), a);
+        }
+        assert!(unbase58check("DGingPxmC8CpXMiZGXun6feyHsPyBvmp2z").is_none());
+        // Dogecoin's first block
+        let raw = unhex("010000000000000000000000000000000000000000000000000000000000000000000000696ad20e2dd4365c7459b4a4a5af743d5e92c6da3229e6532cd605f6533f2a5b24a6a152f0ff0f1e678601000101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1004ffff001d0104084e696e746f6e646fffffffff010058850c020000004341040184710fa689ad5023690c80f3a49c8f13f8d45b8c857fbcbc8bc4a8e4d3eb4b10f4d4604fa08dce601aaf0f470216fe1b51850b4acf21b179c45070ac7b03a9ac00000000").unwrap();
+        let id = hash_from_hex("1a91e3dace36e2be3bf030a65679fe821aa1d6ef92e7c9902eb318182c355691").unwrap();
+        assert_eq!(parse_block(raw, &id).unwrap().txs.len(), 1);
     }
 }
