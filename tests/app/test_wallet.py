@@ -150,7 +150,7 @@ def test_several_indexers_first_answer_wins_and_key_is_sent(app, monkeypatch):
         calls.append((url, headers.get("X-Indexer-Key")))
         if url.startswith("https://down"):
             raise walletchain.requests.ConnectionError("down")
-        return R(200, {"inscriptions": ["abci0"] if url.endswith(":1") else []})
+        return R(200, {"inscriptions": ["abci0"] if url.endswith(":1") else [], "spent": False})
 
     monkeypatch.setattr(walletchain.requests, "get", fake_get)
     app.config.update(CHAIN_ADAPTERS="blockcypher", DOGINALS_INDEXER_URL="https://down.example, https://idx.example/",

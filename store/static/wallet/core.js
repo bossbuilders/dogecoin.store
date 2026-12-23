@@ -446,9 +446,17 @@ export async function buildTrade(a, b, feePerKb = FEE_PER_KB) {
   if (changeB >= DUST) vout.push({ value: changeB, script: await scriptFor(b.change) });
   return { version: 1, locktime: 0, vin, vout };
 }
-export async function signTrade(tx, keys) {
+// Refuse a trade in which the other side "gives" coins that are mine (my wallet would sign them away).
+export function checkTheirOffer(theirs, myAddresses) {
+  if ([...theirs.doginals, ...theirs.funding].some((c) => myAddresses.includes(c.address)) || myAddresses.includes(theirs.vault) || myAddresses.includes(theirs.change)) {
+    throw new Error('Don’t continue: their offer uses your own address. This looks like an attempt to take your coins.');
+  }
+}
+// Signs only the coins in my own offer, whatever else the transaction holds.
+export async function signTrade(tx, keys, mine) {
+  const give = new Set([...mine.doginals, ...mine.funding].map((c) => `${c.txid}:${c.vout}`));
   for (let i = 0; i < tx.vin.length; i++) {
-    const k = keys.find((x) => x.address === tx.vin[i].address);
+    const k = give.has(`${tx.vin[i].txid}:${tx.vin[i].vout}`) && keys.find((x) => x.address === tx.vin[i].address);
     if (k && !tx.vin[i].script.length) await signInput(tx, i, k);
   }
   return hex(serialize(tx));
