@@ -304,6 +304,31 @@ def api_asset_content(mid):
         "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400"})
 
 
+@bp.get("/api/v1/txchain/<txid>")
+def api_txchain(txid):
+    """The raw transactions behind one inscription, for clients that check them on their own (see /network/lite)."""
+    if not _open() or len(txid) != 64 or set(txid) - set("0123456789abcdef"):
+        abort(404)
+    rate_limit("dnode_txchain")
+    t = assets._Txs()
+    try:
+        if not t(txid):
+            raise assets.AssetError("Not found.")
+    except assets.AssetError as e:
+        return jsonify(ok=False, error=str(e)), 404
+    r = jsonify(ok=True, txs=[x.hex() for x in t.have.values()])
+    r.headers["Cache-Control"] = "public, max-age=3600"
+    return r
+
+
+@bp.get("/lite")
+def lite():
+    """Ðnode on a phone: network status, and checking an asset on the device itself. No app store, nothing in the background."""
+    if not _open():
+        abort(404)
+    return render_template("network/lite.html", stats=network.stats())
+
+
 # ---------- hub -> store ----------
 @bp.post("/internal/sync")
 def internal_sync():

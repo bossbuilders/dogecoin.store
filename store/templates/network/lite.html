@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Ðnode Lite · {{ S.store_name }}{% endblock %}
+{% block main %}
+<section class="wrap section narrow" id="lite">
+  <h1>Ðnode Lite</h1>
+  <p>Check a Dogecoin asset on this device. It downloads the raw Dogecoin transactions, hashes each one, and puts the file back together here, so you don't have to trust our answer.</p>
+  <p class="muted small">{{ stats.online }} nodes online{% if stats.height %} · latest block {{ '{:,}'.format(stats.height) }}{% endif %}</p>
+  <div class="field"><label for="lite-id">Asset id</label><input id="lite-id" autocomplete="off" spellcheck="false" placeholder="…i0"></div>
+  <button class="btn block" id="lite-go" type="button">Check it on this device</button>
+  <p id="lite-msg" role="status"></p>
+  <dl class="dsw-sum" id="lite-out"></dl>
+  <div id="lite-code-box" class="hidden"><div class="field"><label for="lite-code">Recovery code (stays on this device)</label><input id="lite-code" autocomplete="off" spellcheck="false"></div></div>
+  <button class="btn ghost block hidden" id="lite-save" type="button">Save the file</button>
+  <p class="small muted">What a phone can and can't do here: it checks files and shows the network while this page is open. It isn't a full Dogecoin node, it doesn't check that blocks are part of the longest chain, and it does nothing in the background.</p>
+</section>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='js/dnode-lite.js') }}"></script>{% endblock %}

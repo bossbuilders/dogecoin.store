@@ -17,7 +17,7 @@
 .dsw-recv img{width:220px;height:220px;image-rendering:pixelated;background:#fff;padding:8px;border-radius:12px}
 .dsw-sum{display:grid;grid-template-columns:auto 1fr;gap:.4rem 1rem;margin:1rem 0}
 .dsw-sum dt{color:var(--muted)}
-.dsw-sum dd{margin:0;word-break:break-all}
+.dsw-sum dd{margin:0;overflow-wrap:anywhere}
 .dsw-msg{min-height:1.4em;margin-top:1rem;color:var(--gold)}
 .dsw-msg.err{color:#ff8a7a}
 .dsw input,.dsw textarea{width:100%;font-size:16px}

@@ -18,4 +18,4 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - run: python3 tests/test_doge_crypto.py
-      - run: python3 -m pytest tests/app -q
+      - run: DNODE_SANDBOX_TESTS=1 python3 -m pytest tests/app -q

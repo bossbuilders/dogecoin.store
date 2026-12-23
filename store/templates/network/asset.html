@@ -3,11 +3,11 @@
 {% block main %}
 <section class="wrap section narrow" id="asset" data-url="{{ url_for('network.api_asset_content', mid=a.manifest_id) }}" data-sha="{{ a.sha256 or '' }}" data-enc="{{ 1 if a.encrypted else 0 }}" data-name="{{ a.name }}">
   <h1>{% if a.encrypted %}Private asset{% else %}{{ a.name or 'Dogecoin asset' }}{% endif %}</h1>
-  {% if a.status == 'published' %}<p class="ok">Published: all {{ a.chunks|length }} parts are confirmed on Dogecoin and the file matches its hash.</p>
+  {% if a.status == 'published' %}<p class="ok">Published: every part is confirmed on Dogecoin and the file matches its hash.</p>
   {% elif a.status == 'invalid' %}<p class="err">Not a valid asset. {{ a.detail }}</p>
   {% else %}<p class="note">Not published yet. {{ a.detail or 'We’re checking it against Dogecoin.' }}</p>{% endif %}
   <table class="net-table"><tbody>
-    <tr><td>Size</td><td>{{ '{:,}'.format(a.size) }} bytes in {{ a.chunks|length }} parts</td></tr>
+    <tr><td>Size</td><td>{{ '{:,}'.format(a.size) }} bytes in {{ a.chunks|length }} part{{ '' if a.chunks|length == 1 else 's' }}</td></tr>
     <tr><td>SHA-256</td><td><code class="small">{{ a.sha256 or '—' }}</code></td></tr>
     <tr><td>Manifest</td><td><code class="small">{{ a.manifest_id }}</code></td></tr>
   </tbody></table>

@@ -119,7 +119,9 @@ export function createHub({ secret, storeUrl = 'http://127.0.0.1:5080', pollMs =
     }
 
     if (url !== '/network/hub/poll' && url !== '/network/hub/reply') return send(res, 404, { ok: false });
-    let raw; try { raw = await readBody(req, url === '/network/hub/poll' ? 4096 : 7 * 1024 * 1024); } catch { return send(res, 400, { ok: false }); }
+    // big answers are read only from someone who at least names a known node; the full check needs the body
+    const known = req.headers['x-dnode-node'] ? keys.has(String(req.headers['x-dnode-node'])) : !!checkToken((req.headers.authorization || '').replace(/^Bearer\s+/i, ''), secret);
+    let raw; try { raw = await readBody(req, url === '/network/hub/poll' || !known ? 4096 : 7 * 1024 * 1024); } catch { return send(res, 400, { ok: false }); }
     let pid;
     if (req.headers['x-dnode-node']) {
       const who = whoSigned(req, url, raw);

@@ -1,4 +1,6 @@
-# Ðnode (phase 1A)
+# Ðnode
+
+Services built on it (assets, jobs, AI, business accounts): see [DNODE_SERVICES.md](DNODE_SERVICES.md).
 
 People connect their own Dogecoin node, and optionally a Doginals indexer, to the ecosystem. Nodes back up the
 store's Doginals lookups. **Payouts are paused** until rewards are based on verified work (see Rewards).
@@ -43,13 +45,13 @@ Existing services and files are left as they are; re-running is safe.
   (`network_payouts_enabled`) until rewards are based on work the store can verify.
 
 ## Upgrading from agent 1.0.0
-Run the installer again on each node; it replaces and restarts the agent. This is needed: 1.0.0 asks the indexer for
+Run the installer again on each node; it replaces and restarts the agent, and asks you to approve the node's new key. This is needed: 1.0.0 asks the indexer for
 `/blockcount`, which current ord-dogecoin calls `/block-count`, so its indexer is never counted. Until then an old node stays
 connected, but its indexer isn't used.
 
 ## Rollback
 Set the VM's `release` metadata to the previous tag, then Stop and Start. Migration 0024 only adds the `network_state`
-table, which older versions ignore. Agent 1.1.0 works with the older hub and store.
+table, which older versions ignore. See DNODE_SERVICES.md for agents with their own key.
 
 ## Owner setup
 1. Release with this code. The VM setup creates `NETWORK_HUB_SECRET`, starts `dnode-hub` and adds the nginx location.

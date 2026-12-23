@@ -92,6 +92,9 @@ test('nodes with their own key must sign every message', async () => {
     assert.equal((await go({ ts: String(now + 300) })).status, 401);
     assert.equal((await go({ node: 'nZ' })).status, 401);
     assert.equal((await post(base + P, {}, { Authorization: 'Bearer ' + token('nK') })).status, 401);  // no falling back to a token
+    const huge = '{"id":"' + 'x'.repeat(100_000) + '"}';
+    assert.equal((await go({ body: huge })).status, 200);
+    await assert.rejects(go({ body: huge, node: 'nZ' }).then((r) => { if (r.status !== 200) throw new Error('refused'); }));   // strangers can't send big messages
     hub.setRemoved(['nK']);
     assert.equal((await go()).status, 403);
   } finally { await stop(); }

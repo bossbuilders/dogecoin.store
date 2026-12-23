@@ -88,6 +88,7 @@ class Config:
         "network_claim": (240, 3600),
         "dnode_api": (1200, 600),
         "dnode_asset": (30, 3600),
+        "dnode_txchain": (300, 600),
         "dnode_service": (600, 600),
         "dnode_service_bad": (30, 600),
         "dnode_asset_content": (60, 600),

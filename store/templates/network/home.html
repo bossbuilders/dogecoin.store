@@ -11,6 +11,7 @@
     <div><b>{{ '{:,}'.format(stats.height) if stats.height else '—' }}</b><span class="muted small">latest block</span></div>
   </div>
 
+  <p class="small"><a href="{{ url_for('network.lite') }}">Check an asset from your phone</a> · <a href="{{ url_for('cloud.home') }}">Services for businesses</a></p>
   <h2>Connect your node</h2>
   <ol class="net-steps">
     <li>On a Mac or Linux computer that stays on, open Terminal and paste:
@@ -23,6 +24,7 @@
     <ul class="small">
       <li>Your Dogecoin node with its wallet turned off, the Doginals indexer (unless you choose node only), and a small agent.</li>
       <li>The agent only answers read-only questions about the blockchain and Doginals. It can't reach your files or move any coins.</li>
+      <li>Nothing else is shared unless you turn it on: <code>python3 ~/.dnode/dnode.py share --help</code>. Jobs run in a sealed sandbox with no network and no access to your files. <code>pause</code>, <code>resume</code> and <code>withdraw</code> work at any time.</li>
       <li>Points: one per second online at the chain tip, two with an up-to-date indexer. Nodes that give wrong answers stop earning.</li>
       <li>The open-source scripts: <a href="{{ url_for('network.install') }}">install.sh</a> and <a href="{{ url_for('network.agent') }}">dnode.py</a>.</li>
     </ul>
