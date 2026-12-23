@@ -194,7 +194,7 @@ function afterUnlock() {
   if (m) return openBuy(m[1]);
   const st = location.hash.match(/^#studio=([\w-]{6,40})\.([\w-]{10,60})$/);
   if (st) return openStudio(st[1], st[2]);
-  const t = location.hash.match(/^#trade=([\w-]{6,40})$/);
+  const t = location.hash.match(/^#trade=(new|[\w-]{6,40})$/);
   if (t) return openTrade(t[1] === 'new' ? null : t[1]);
   show('home'); home();
   openPayLink();
