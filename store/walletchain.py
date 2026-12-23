@@ -128,9 +128,9 @@ def output_ids(txid, vout):
     ins = d.get("inscriptions") if isinstance(d, dict) else None
     if not isinstance(ins, list):
         return None
-    if not ins and d.get("spent") is True:
-        # An indexer that hasn't reached this coin's block yet answers "no Doginals, spent". We ask about coins the
-        # wallet is about to use, so that isn't a "no": it's "don't know" (not cached, so it's asked again).
+    if not ins and d.get("spent") is not False:
+        # An indexer that hasn't reached this coin's block yet answers "no Doginals, spent". The coins we ask about are
+        # unspent, so that isn't a "no": it's "don't know" (and isn't remembered, so it's asked again).
         return None
     ids = [str(i) for i in ins if isinstance(i, str)][:50]
     if len(_cache) > 20000:
@@ -147,17 +147,18 @@ def inscribed(txid, vout):
 
 
 def output_state(txid, vout):
-    """{'spent': bool, 'inscriptions': [...], 'address': str} from the indexer, or None."""
+    """{'spent': bool, 'inscriptions': [...], 'address': str, 'value': koinu or None} from the indexer, or None."""
     c = current_app.config
     if c["CHAIN_ADAPTERS"] == "fake":
         key = f"{txid}:{vout}"
         return {"spent": key in c.setdefault("FAKE_SPENT", set()), "inscriptions": output_ids(txid, vout) or [],
-                "address": c.setdefault("FAKE_OUTPUT_ADDRESS", {}).get(key)}
+                "address": c.setdefault("FAKE_OUTPUT_ADDRESS", {}).get(key), "value": c.setdefault("FAKE_OUTPUT_VALUE", {}).get(key)}
     d, _ = _get_json(f"/output/{txid}:{vout}")
     if not isinstance(d, dict):
         return None
     return {"spent": bool(d.get("spent")), "inscriptions": [i for i in (d.get("inscriptions") or []) if isinstance(i, str)],
-            "address": d.get("address") if isinstance(d.get("address"), str) else None}
+            "address": d.get("address") if isinstance(d.get("address"), str) else None,
+            "value": d["value"] if isinstance(d.get("value"), int) and not isinstance(d.get("value"), bool) else None}
 
 
 def inscription(iid):

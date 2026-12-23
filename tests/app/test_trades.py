@@ -17,6 +17,9 @@ def _room(app, client, monkeypatch):
     monkeypatch.setattr(TR, "now", lambda: T["ts"] + 5)
     monkeypatch.setattr(TR.secrets, "token_urlsafe", lambda n: T["room"])
     app.config["FAKE_INSCRIPTIONS"] = {f"{'11' * 32}:0": [T["aOffer"]["doginals"][0]["id"]]}
+    app.config["FAKE_UTXOS"] = {}
+    for c in T["aOffer"]["doginals"] + T["aOffer"]["funding"] + T["bOffer"]["funding"]:
+        app.config["FAKE_UTXOS"].setdefault(c["address"], []).append({"txid": c["txid"], "vout": c["vout"], "koinu": c["koinu"], "confirmations": 9})
     r = _post(client, "/wallet/api/trades", {"a": T["a"], "b": T["b"], "ts": T["ts"], "sig": T["open"]})
     assert r.status_code == 200 and r.json["id"] == T["room"], r.json
     return f"/wallet/api/trades/{T['room']}"

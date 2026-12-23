@@ -295,3 +295,17 @@ test('accounts: the single-wallet format moves in; accounts are added, switched 
   V.revokeSite('https://dogecoin.store'); assert.ok(V.siteRevoked('https://dogecoin.store')); assert.equal(V.sites().length, 0);
   V.allowSite('https://dogecoin.store'); assert.ok(!V.siteRevoked('https://dogecoin.store'));
 });
+
+test('a trade can never sign away coins that aren’t in my own offer', async () => {
+  const k = async (n) => W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + n), true));
+  const thief = await k(1), me = await k(50), t = (c) => c.repeat(32);
+  const D = 100_000_000;
+  // the thief lists my 1,000 DOGE coin as part of what THEY give, with the change going to them
+  const theirs = { doginals: [], funding: [{ txid: t('a1'), vout: 0, koinu: 2 * D, address: thief.address }, { txid: t('b1'), vout: 0, koinu: 1000 * D, address: me.address }], doge_koinu: 5 * D, vault: thief.address, change: thief.address };
+  const mine = { doginals: [], funding: [{ txid: t('b2'), vout: 0, koinu: 10 * D, address: me.address }], doge_koinu: D, vault: me.address, change: me.address };
+  assert.throws(() => W.checkTheirOffer(theirs, [me.address]), /your own address/);
+  assert.throws(() => W.checkTheirOffer({ ...theirs, funding: theirs.funding.slice(0, 1), vault: me.address }, [me.address]));
+  W.checkTheirOffer({ ...theirs, funding: theirs.funding.slice(0, 1) }, [me.address]);
+  const signed = W.parseTx(await W.signTrade(await W.buildTrade(theirs, mine), [me], mine));
+  assert.deepEqual(signed.vin.map((v) => v.script.length > 0), [false, false, true]);      // only my own offer's coin
+});

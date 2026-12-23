@@ -7,7 +7,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, s
 from .. import ogwallet, orders
 from ..db import execute, now, query, transaction
 from ..doge import build_action_message, is_address, is_p2pkh, verify_message
-from ..security import (audit, current_user, hash_password, login_required, login_user, logout_user, password_problem,
+from ..security import (audit, current_user, hash_password, local_path, login_required, login_user, logout_user, password_problem,
                         rate_limit, verify_password)
 
 bp = Blueprint("account", __name__, url_prefix="/account")
@@ -17,7 +17,7 @@ CHALLENGE_TTL = 300  # OG Wallet refuses DOGE-ACTION messages older than 5 minut
 
 def _safe_next(default):
     nxt = request.values.get("next") or ""
-    return nxt if nxt.startswith("/") and not nxt.startswith("//") else default
+    return local_path(nxt, default)
 
 
 @bp.route("/login", methods=["GET", "POST"])
@@ -116,7 +116,7 @@ def _finish(ch, sig):
     login_user(u)
     audit("auth.login", "user", u["id"], method="wallet")
     default = url_for("admin.dashboard") if u["role"] in ("admin", "staff") else url_for("account.home")
-    return (nxt if nxt.startswith("/") and not nxt.startswith("//") else default), None
+    return local_path(nxt, default), None
 
 
 def _sign_page(ch, error=None):

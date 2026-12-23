@@ -147,7 +147,8 @@ def check(request_id, outputs=None, source=None):
                 hit = o
                 break
         if hit is None:
-            if pr["status"] == "awaiting" and t > pr["expires_at"]:
+            # "seen" but gone again and long past the window: the network dropped it, so stop holding the order
+            if (pr["status"] == "awaiting" and t > pr["expires_at"]) or (pr["status"] == "seen" and t > pr["expires_at"] + grace):
                 con.execute("UPDATE payment_requests SET status='expired' WHERE id=?", (pr["id"],))
         else:
             late = (pr["status"] in ("expired", "late")) or (hit.seen_at and hit.seen_at > pr["expires_at"] + 60)

@@ -7,7 +7,7 @@ from .. import catalog, chain, orders, payments, pricing, settings
 from ..db import now, query
 from ..doge import payment_uri
 from ..money import doge_exact
-from ..security import audit, current_user, rate_limit
+from ..security import audit, current_user, local_path, rate_limit
 
 bp = Blueprint("checkout", __name__)
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
@@ -43,7 +43,7 @@ def bag_add():
         cart.append({"variant_id": vid, "quantity": max(1, min(qty, 99))})
     _save(cart)
     flash(f"Added {p['title']} to your bag.", "ok")
-    return redirect(request.form.get("next") or url_for("checkout.bag"))
+    return redirect(local_path(request.form.get("next"), url_for("checkout.bag")))
 
 
 @bp.post("/bag/update")
@@ -92,7 +92,8 @@ def checkout():
     saved = query("SELECT * FROM addresses WHERE user_id=? ORDER BY id DESC LIMIT 1", (me["id"],), one=True) if me else None
     if not f and saved:
         ship = {k: saved[k] for k in ("name", "line1", "line2", "city", "region", "postal_code", "country", "phone")}
-    rate_id = int(f.get("shipping_rate_id") or 0) or None
+    rid = str(f.get("shipping_rate_id") or "")
+    rate_id = int(rid) if rid.isascii() and rid.isdigit() and len(rid) < 12 else None
     errors, q = [], None
     try:
         q = pricing.quote(cart, ship.get("country"), ship.get("region"), rate_id)

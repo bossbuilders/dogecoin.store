@@ -27,6 +27,13 @@ def check_csrf():
         abort(400, description="Your session expired. Go back, refresh the page and try again.")
 
 
+def local_path(target, default):
+    """A page on this site to go back to. Anything a browser could read as another site gives the default."""
+    t = target or ""
+    ok = t.startswith("/") and not t.startswith("//") and "\\" not in t and all(ord(c) > 32 for c in t[:3])
+    return t if ok else default
+
+
 # ---------- headers ----------
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
        "font-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; "
