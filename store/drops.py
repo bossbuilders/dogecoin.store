@@ -157,6 +157,8 @@ def save(body):
                 "starts_at=?, utility=?, updated_at=? WHERE id=?",
                 (spec["name"], spec["description"], spec["cover"] or None, spec["kind"], spec["draw"], spec["price_koinu"],
                  spec["duration_secs"], spec["per_wallet"], spec["starts_at"], spec["utility"], now(), did))
+        # sales signed for the earlier version (another price, or a piece that's been taken out) must not stay open
+        execute("UPDATE doginal_listings SET status='hidden', updated_at=? WHERE drop_id=? AND status='active'", (now(), did))
         execute("DELETE FROM drop_items WHERE drop_id=?", (did,))
     else:
         slug = _slugify(spec["name"])

@@ -274,3 +274,81 @@ def test_a_payment_that_vanishes_doesnt_hold_the_order_forever(app, client):
         execute("UPDATE payment_requests SET created_at=created_at-900000, expires_at=expires_at-900000 WHERE id=?", (pr["id"],))
         assert payments.check(pr["id"])["status"] == "expired"
         assert query("SELECT status FROM orders WHERE id=?", (pr["order_id"],), one=True)["status"] == "expired"
+
+
+# ---------- stock, drops and links ----------
+def _stock_order(app, client, stock=1):
+    from test_store import place_order
+    from store.db import execute, query
+    with app.app_context():
+        execute("UPDATE product_variants SET inventory=?", (stock,))
+    token = place_order(app, client)
+    with app.app_context():
+        o = query("SELECT * FROM orders WHERE public_token=?", (token,), one=True)
+        it = query("SELECT * FROM order_items WHERE order_id=?", (o["id"],), one=True)
+    left = lambda: query("SELECT inventory FROM product_variants WHERE id=?", (it["variant_id"],), one=True)["inventory"]
+    return o["id"], it, left
+
+
+def test_stock_is_counted_once_whatever_happens(app, client):
+    from store import orders
+    from store.db import query
+    oid, it, left = _stock_order(app, client, 5)
+    q = it["quantity"]
+    with app.app_context():
+        assert left() == 5 - q
+        orders.set_status(oid, "expired"); assert left() == 5
+        orders.set_status(oid, "needs_review"); orders.set_status(oid, "paid")
+        assert left() == 5 - q                                                          # a late payment sold it without taking it off the shelf
+        orders.set_status(oid, "refund_requested"); orders.set_status(oid, "paid")
+        assert left() == 5 - q                                                          # a declined refund isn't a second sale
+        orders.set_status(oid, "cancelled"); assert left() == 5                          # never sent: back on sale
+
+
+def test_part_paid_orders_give_their_stock_back(app, client):
+    from store import orders
+    oid, it, left = _stock_order(app, client, 5)
+    with app.app_context():
+        orders.set_status(oid, "needs_review"); orders.set_status(oid, "cancelled")
+        assert left() == 5                                                              # it used to vanish
+
+
+def test_a_late_payment_for_a_sold_out_item_says_so(app, client):
+    from store import orders
+    from store.db import execute, query
+    oid, it, left = _stock_order(app, client, 1)
+    with app.app_context():
+        orders.set_status(oid, "expired")
+        execute("UPDATE product_variants SET inventory=0")                              # someone else bought it
+        orders.set_status(oid, "paid", "ok", force=True)
+        assert left() == 0
+        assert "Not enough stock" in " ".join(e["message"] for e in orders.events(oid))
+
+
+def test_editing_a_draft_drop_ends_its_old_sales(app, client, monkeypatch):
+    from test_drops import SPEC, _clean, _parcels, _save, _setup as drop_setup
+    from store.db import execute, query
+    drop_setup(app, monkeypatch)
+    items = _parcels(app)
+    items = items[0] if isinstance(items, tuple) else items
+    slug = _save(client, _clean(SPEC), items).json["drop"]["slug"]
+    with app.app_context():
+        did = query("SELECT id FROM drops WHERE slug=?", (slug,), one=True)["id"]
+        execute("INSERT INTO doginal_listings(public_id, inscription_id, outpoint, seller_address, price_koinu, value_koinu, script_sig, status, created_at, expires_at, drop_id) "
+                "VALUES ('old','x','y','z',1000000,100000,'aa','active',1,99999999999,?)", (did,))
+    assert _save(client, _clean({**SPEC, "price_koinu": 420 * KOINU}), items, slug=slug).status_code == 200
+    with app.app_context():
+        assert query("SELECT status FROM doginal_listings WHERE public_id='old'", one=True)["status"] == "hidden"
+
+
+def test_adding_to_the_bag_only_returns_to_this_site(app, client):
+    from conftest import post
+    from store.db import query
+    with app.app_context():
+        v = query("SELECT v.id FROM product_variants v JOIN products p ON p.id=v.product_id WHERE p.status='active' AND v.is_active=1 LIMIT 1", one=True)["id"]
+    go = lambda n: post(client, "/bag/add", {"variant_id": v, "quantity": 1, "next": n}).headers["Location"]
+    for bad in ("https://evil.example", "//evil.example", "/\\evil.example", "\\\\evil.example", "javascript:alert(1)", "/\t/evil.example"):
+        assert "evil" not in go(bad) and "javascript" not in go(bad)
+    assert go("/shop").endswith("/shop")
+    for rid in ("abc", "²", "9" * 40):
+        assert post(client, "/checkout", {"country": "CA", "shipping_rate_id": rid}).status_code == 200
