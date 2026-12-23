@@ -200,7 +200,8 @@ AGENT_UPDATED=0; if [ -f "$BN/dnode.py" ] && ! cmp -s "$BN/dnode.py.new" "$BN/dn
 mv "$BN/dnode.py.new" "$BN/dnode.py"; chmod 700 "$BN/dnode.py"
 A="python3 $BN/dnode.py"
 $A set --conf "$CONF" --datadir "$DATADIR" ${IDX_URL:+--indexer "$IDX_URL"} --no-indexer $([ $NODE_ONLY = 1 ] && echo yes || echo no)
-if ! python3 -c 'import json,os,sys;sys.exit(0 if json.load(open(os.path.expanduser("~/.dnode/config.json"))).get("token") else 1)' 2>/dev/null; then
+# Nodes paired before agent 1.2.0 used a shared token; they pair once more to get their own key.
+if ! python3 -c 'import json,os,sys;sys.exit(0 if json.load(open(os.path.expanduser("~/.dnode/config.json"))).get("signed") else 1)' 2>/dev/null; then
   $A pair --store "$STORE" ${NAME:+--name "$NAME"}
 else echo "Already paired."; fi
 newfile "$BN/run-agent.sh"

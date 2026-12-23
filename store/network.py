@@ -27,7 +27,7 @@ from collections import deque
 import requests
 from flask import current_app
 
-from . import chain, settings
+from . import chain, dnode_auth, settings
 from .db import execute, now, query
 from .doge import is_p2pkh
 from .dogecrypto import verify_message
@@ -81,20 +81,106 @@ def check_token(token):
 
 
 # ---------- pairing ----------
-def join_message(name, code):
-    return f"Add my node to Ðnode.\nNode: {name}\nCode: {code}\nRewards go to this address."
+def join_message(name, code, public_key=None):
+    key = f"\nNode key: {dnode_auth.fingerprint(public_key)}" if public_key else ""
+    return f"Add my node to Ðnode.\nNode: {name}\nCode: {code}{key}\nRewards go to this address."
+
+
+def pairing_key(code):
+    r = query("SELECT public_key FROM dnode_enrollments WHERE code=?", (code,), one=True)
+    return r["public_key"] if r else None
+
+
+# ---------- hubs ----------
+def hubs():
+    """[{id, url (where nodes connect), ask (where the store asks), secret}], this server's own hub first."""
+    c = current_app.config
+    base = (c.get("PUBLIC_BASE_URL") or "").rstrip("/")
+    out = [{"id": "main", "url": (c.get("NETWORK_PUBLIC_HUB_URL") or f"{base}/network/hub").rstrip("/"),
+            "ask": c["NETWORK_HUB_URL"] + "/internal/ask", "secret": c.get("NETWORK_HUB_SECRET") or ""}]
+    for i, item in enumerate(x.strip() for x in (c.get("NETWORK_EXTRA_HUBS") or "").split(",") if x.strip()):
+        url, _, secret = item.partition("|")
+        if url.startswith(("https://", "http://127.0.0.1")) and len(secret) >= 16:
+            out.append({"id": f"hub{i + 2}", "url": url.rstrip("/"), "ask": url.rstrip("/") + "/internal/ask", "secret": secret})
+    return out
+
+
+def node_keys():
+    """Public keys of active nodes, for the hubs."""
+    return {r["public_id"]: r["public_key"] for r in query(
+        "SELECT n.public_id, i.public_key FROM network_nodes n JOIN dnode_identities i ON i.node_id=n.id WHERE n.status='active'")}
+
+
+def directory():
+    """The public list of hubs and nodes, signed so an agent can trust a copy from anywhere."""
+    from .ed25519 import ed_sign
+    body = {"v": 1, "at": now(), "hubs": [h["url"] for h in hubs()], "nodes": [public_node(r) for r in nodes()][:500]}
+    text = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    seed = current_app.config.get("NETWORK_DIRECTORY_KEY") or ""
+    sig = ed_sign(bytes.fromhex(seed), b"Dnode-Directory-v1\n" + text.encode()).hex() if re.fullmatch(r"[0-9a-f]{64}", seed) else None
+    return {"directory": text, "signature": sig, "key": directory_key()}
+
+
+def directory_key():
+    from .ed25519 import ed_public
+    seed = current_app.config.get("NETWORK_DIRECTORY_KEY") or ""
+    return ed_public(bytes.fromhex(seed)).hex() if re.fullmatch(r"[0-9a-f]{64}", seed) else None
+
+
+# ---------- contributed resources ----------
+OFFER = {"cpu": (0, 1024), "ram_mb": (0, 4_194_304), "storage_gb": (0, 1_000_000), "bandwidth_gb_day": (0, 100_000), "gpu": (0, 64)}
+
+
+def save_offer(node, offer, hardware):
+    """What the operator chose to share. Never more than the machine says it has; nothing is shared by default."""
+    offer, hardware = offer if isinstance(offer, dict) else {}, hardware if isinstance(hardware, dict) else {}
+    num = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else 0
+    clean = {k: min(max(num(offer.get(k)), lo), hi) for k, (lo, hi) in OFFER.items()}
+    has = {"cpu": num(hardware.get("cpu")), "ram_mb": num(hardware.get("ram_mb")), "gpu": len(hardware.get("gpus") or []) if isinstance(hardware.get("gpus"), list) else 0}
+    for k, v in has.items():
+        clean[k] = min(clean[k], max(v, 0))
+    clean["kinds"] = sorted({str(k)[:40] for k in offer.get("kinds") or [] if isinstance(k, str)})[:20] if isinstance(offer.get("kinds"), list) else []
+    hw = json.dumps(hardware)[:4000]
+    execute("INSERT INTO dnode_offers(node_id, offer, hardware, updated_at) VALUES (?,?,?,?) "
+            "ON CONFLICT(node_id) DO UPDATE SET offer=excluded.offer, hardware=excluded.hardware, updated_at=excluded.updated_at",
+            (node["id"], json.dumps(clean), hw if len(json.dumps(hardware)) <= 4000 else "{}", now()))
+    return clean
+
+
+def offer(node_id):
+    r = query("SELECT offer FROM dnode_offers WHERE node_id=?", (node_id,), one=True)
+    return json.loads(r["offer"]) if r else {}
+
+
+def withdraw(node):
+    """The operator leaves: the hubs drop the node within 15 seconds and its key stops working."""
+    execute("UPDATE network_nodes SET status='withdrawn', trusted=0 WHERE id=?", (node["id"],))
+    execute("DELETE FROM dnode_offers WHERE node_id=?", (node["id"],))
 
 
 def clean_name(name):
     return NAME_RE.sub("", str(name or ""))[:40].strip() or "Doge node"
 
 
-def start_pairing(name, secret_hash, os_name="", version=""):
+def start_pairing(name, secret_hash, os_name="", version="", public_key=None, proof=None):
+    if public_key is not None:
+        from .ed25519 import ed_verify
+        try:
+            ok = dnode_auth.valid_public_key(public_key) and ed_verify(
+                bytes.fromhex(public_key), f"Dnode-Enroll-v1\n{secret_hash}".encode(), base64.b64decode(str(proof or ""), validate=True))
+        except ValueError:
+            ok = False
+        if not ok:
+            raise NetworkError("The node couldn't prove it holds its key.")
+        if query("SELECT 1 FROM dnode_identities WHERE public_key=?", (public_key,), one=True):
+            raise NetworkError("That node key is already in use.")
     if not re.fullmatch(r"[0-9a-f]{64}", str(secret_hash or "")):
         raise NetworkError("Bad pairing request.")
     code = "-".join(secrets.token_hex(2).upper() for _ in range(3))
     execute("INSERT INTO network_pairings(code, secret_hash, name, os, version, created_at, expires_at) VALUES (?,?,?,?,?,?,?)",
             (code, secret_hash, clean_name(name), str(os_name)[:20], str(version)[:20], now(), now() + PAIR_SECS))
+    if public_key:
+        execute("INSERT INTO dnode_enrollments(code, public_key) VALUES (?,?)", (code, public_key))
     return code
 
 
@@ -113,11 +199,16 @@ def approve(code, address, signature):
     if p["node_id"]:
         raise NetworkError("That node is already added.")
     address = str(address or "").strip()
-    if not is_p2pkh(address) or not verify_message(address, join_message(p["name"], p["code"]), str(signature or "").strip()):
+    key = pairing_key(p["code"])
+    if not is_p2pkh(address) or not verify_message(address, join_message(p["name"], p["code"], key), str(signature or "").strip()):
         raise NetworkError("That signature doesn't match. Sign the exact message with your Dogecoin address.")
+    if key and query("SELECT 1 FROM dnode_identities WHERE public_key=?", (key,), one=True):
+        raise NetworkError("That node key is already in use.")
     pid = "n" + secrets.token_hex(6)
     nid = execute("INSERT INTO network_nodes(public_id, owner_address, name, os, version, created_at) VALUES (?,?,?,?,?,?)",
                   (pid, address, p["name"], p["os"], p["version"], now())).lastrowid
+    if key:
+        execute("INSERT INTO dnode_identities(node_id, public_key, created_at) VALUES (?,?,?)", (nid, key, now()))
     execute("UPDATE network_pairings SET node_id=? WHERE code=?", (nid, p["code"]))
     return pid
 
@@ -133,7 +224,9 @@ def claim(code, secret):
         raise NetworkError("This pairing was already used.")
     execute("UPDATE network_pairings SET claimed=1 WHERE code=?", (p["code"],))
     n = query("SELECT * FROM network_nodes WHERE id=?", (p["node_id"],), one=True)
-    return {"node": n["public_id"], "token": issue_token(n["public_id"]), "owner": n["owner_address"]}
+    # a node with its own key signs its messages and never gets a token
+    token = None if pairing_key(p["code"]) else issue_token(n["public_id"])
+    return {"node": n["public_id"], "token": token, "owner": n["owner_address"], "directory_key": directory_key()}
 
 
 # ---------- chain tip ----------
@@ -218,7 +311,7 @@ def stats():
             "height": max((r["height"] or 0 for r in on), default=None)}
 
 
-def sync(report):
+def sync(report, hub="main"):
     """Hub -> store: who is connected and what they report. Returns the ids of removed nodes (the hub refuses them)."""
     t = now()
     refresh_tip()
@@ -229,11 +322,14 @@ def sync(report):
             continue
         gap = t - r["last_seen"] if r["last_seen"] else 0
         h, ih = _height(info.get("height"), tip), _height(info.get("index_height"), tip)
-        idx = bool(info.get("indexer"))
+        paused = info.get("paused") is True
+        idx = bool(info.get("indexer")) and not paused
+        execute("INSERT INTO dnode_presence(node_id, hub, paused, at) VALUES (?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET "
+                "hub=excluded.hub, paused=excluded.paused, at=excluded.at", (r["id"], hub, int(paused), t))
         new = {**dict(r), "height": h, "index_height": ih, "indexer": int(idx)}
         # points = seconds online at the tip (x2 with an up-to-date indexer). No independent tip = nothing to compare with = no points.
         synced = tip is not None and h is not None and tip - h <= NODE_LAG_OK
-        earned = gap * (2 if index_ready(new) else 1) if synced and 0 < gap < ONLINE_SECS and reliable(r) else 0
+        earned = gap * (2 if index_ready(new) else 1) if synced and not paused and 0 < gap < ONLINE_SECS and reliable(r) else 0
         execute("UPDATE network_nodes SET last_seen=?, height=?, index_height=?, indexer=?, version=?, points=points+? WHERE id=?",
                 (t, h, ih, int(idx), str(info.get("version") or r["version"])[:20], earned, r["id"]))
     return [r["public_id"] for r in query("SELECT public_id FROM network_nodes WHERE status!='active'")]
@@ -241,14 +337,23 @@ def sync(report):
 
 # ---------- asking nodes ----------
 def _hub_ask(node_ids, path, timeout_ms=4000):
-    body = json.dumps({"nodes": node_ids, "path": path, "timeout_ms": timeout_ms}).encode()
-    sig = hmac.new(_secret(), body, hashlib.sha256).hexdigest()
-    try:
-        r = requests.post(current_app.config["NETWORK_HUB_URL"] + "/internal/ask", data=body, timeout=timeout_ms / 1000 + 2,
-                          headers={"Content-Type": "application/json", "X-Hub-Signature": sig})
-        return r.json().get("replies", {}) if r.status_code == 200 else {}
-    except (requests.RequestException, ValueError):
-        return {}
+    """Ask each node through the hub it was last seen on."""
+    at = {r["public_id"]: r["hub"] for r in query("SELECT n.public_id, p.hub FROM dnode_presence p JOIN network_nodes n ON n.id=p.node_id")}
+    out = {}
+    for h in hubs():
+        mine = [n for n in node_ids if at.get(n, "main") == h["id"]]
+        if not mine:
+            continue
+        body = json.dumps({"nodes": mine, "path": path, "timeout_ms": timeout_ms, "ts": int(time.time())}).encode()
+        sig = hmac.new(h["secret"].encode(), body, hashlib.sha256).hexdigest()
+        try:
+            r = requests.post(h["ask"], data=body, timeout=timeout_ms / 1000 + 2, allow_redirects=False,
+                              headers={"Content-Type": "application/json", "X-Hub-Signature": sig})
+            got = r.json().get("replies", {}) if r.status_code == 200 else {}
+        except (requests.RequestException, ValueError, AttributeError):
+            continue
+        out.update({k: v for k, v in got.items() if k in mine} if isinstance(got, dict) else {})
+    return out
 
 
 def _decode(rep):

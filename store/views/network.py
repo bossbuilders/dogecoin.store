@@ -1,4 +1,5 @@
 """Ðnode pages: run a node, approve a node, the agent's pairing API and the hub's internal sync."""
+import functools
 import hashlib
 import hmac
 import json
@@ -7,7 +8,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response, abort, current_app, jsonify, render_template, request, url_for
 
-from .. import network, settings
+from .. import dnode_auth, network, settings
 from ..security import audit, rate_limit
 
 bp = Blueprint("network", __name__, url_prefix="/network")
@@ -48,7 +49,7 @@ def join():
             err = str(e)
         p = network.pairing(code)
     return render_template("network/join.html", code=code, p=p, done=done, err=err,
-                           message=network.join_message(p["name"], p["code"]) if p else "")
+                           message=network.join_message(p["name"], p["code"], network.pairing_key(p["code"])) if p else "")
 
 
 # ---------- installer and agent ----------
@@ -76,7 +77,8 @@ def api_pair():
     rate_limit("network_pair")
     b = request.get_json(silent=True) or {}
     try:
-        code = network.start_pairing(b.get("name"), b.get("secret_hash"), b.get("os"), b.get("version"))
+        code = network.start_pairing(b.get("name"), b.get("secret_hash"), b.get("os"), b.get("version"),
+                                     b.get("public_key"), b.get("proof"))
     except network.NetworkError as e:
         return jsonify(ok=False, error=str(e)), 400
     return jsonify(ok=True, code=code, url=f"{_base()}{url_for('network.join')}?code={code}", expires_in=network.PAIR_SECS)
@@ -93,15 +95,55 @@ def api_claim():
     if not got:
         return jsonify(ok=True, waiting=True)
     hub = current_app.config.get("NETWORK_PUBLIC_HUB_URL") or f"{_base()}/network/hub"
-    return jsonify(ok=True, waiting=False, hub=hub.rstrip("/"), **got)
+    return jsonify(ok=True, waiting=False, hub=hub.rstrip("/"), hubs=[hub.rstrip("/")] + [h["url"] for h in network.hubs()[1:]], **got)
+
+
+# ---------- signed node API ----------
+def node_api(fn):
+    """A request signed by a node's own key. The audience is this site, so it can't be replayed to another one."""
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        if not _open():
+            return jsonify(ok=False, error="The node network isn't open."), 403
+        rate_limit("dnode_api")
+        try:
+            node, body = dnode_auth.require_node(_base())
+        except dnode_auth.AuthError as e:
+            return jsonify(ok=False, error=str(e), time=int(time.time())), 401
+        return fn(node, body, *a, **kw)
+    return wrapper
+
+
+@bp.get("/api/v1/directory")
+def api_directory():
+    if not _open():
+        abort(404)
+    r = jsonify(network.directory())
+    r.headers["Cache-Control"] = "public, max-age=60"
+    return r
+
+
+@bp.post("/api/v1/offer")
+@node_api
+def api_offer(node, b):
+    return jsonify(ok=True, offer=network.save_offer(node, b.get("offer"), b.get("hardware")))
+
+
+@bp.post("/api/v1/withdraw")
+@node_api
+def api_withdraw(node, b):
+    network.withdraw(node)
+    audit("network.withdraw", "network_node", node["public_id"])
+    return jsonify(ok=True)
 
 
 # ---------- hub -> store ----------
 @bp.post("/internal/sync")
 def internal_sync():
-    if request.remote_addr not in ("127.0.0.1", "::1"):
+    hub = next((h for h in network.hubs() if h["id"] == request.headers.get("X-Hub-Id", "main")), None)
+    if not hub or (hub["id"] == "main" and request.remote_addr not in ("127.0.0.1", "::1")):
         abort(404)
-    secret = current_app.config.get("NETWORK_HUB_SECRET")
+    secret = hub["secret"]
     raw = request.get_data(cache=False) or b""
     sig = request.headers.get("X-Hub-Signature", "")
     if not secret or not hmac.compare_digest(sig, hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()):
@@ -112,7 +154,7 @@ def internal_sync():
         abort(400)
     if abs(int(body.get("ts", 0)) - int(time.time())) > 60:
         abort(403)
-    removed = network.sync(body.get("online") or {})
+    removed = network.sync(body.get("online") or {}, hub["id"])
     if body.get("check"):
         network.check_nodes()
-    return jsonify(ok=True, removed=removed)
+    return jsonify(ok=True, removed=removed, keys=network.node_keys(), audience=hub["url"])

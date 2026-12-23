@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { createHub, checkToken } from '../../deploy/network/hub.mjs';
+import { createHub, checkToken, signedMessage } from '../../deploy/network/hub.mjs';
 
 const SECRET = 'hub-test-secret';
 const b64u = (b) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -46,8 +46,8 @@ test('the hub passes heights on only when they are real numbers', async () => {
   const { hub, base, stop } = await start();
   try {
     const say = async (pid, b) => { post(base + '/network/hub/poll', b, { Authorization: 'Bearer ' + token(pid) }).catch(() => {}); await new Promise((r) => setTimeout(r, 50)); return hub.agents.get(pid).info; };
-    assert.deepEqual(await say('nA', { height: 10, indexer: true, index_height: 9, version: '1.1.0' }), { height: 10, index_height: 9, indexer: true, version: '1.1.0' });
-    assert.deepEqual(await say('nB', { height: -1, index_height: '9' }), { height: null, index_height: null, indexer: false, version: '' });
+    assert.deepEqual(await say('nA', { height: 10, indexer: true, index_height: 9, version: '1.1.0' }), { height: 10, index_height: 9, indexer: true, paused: false, version: '1.1.0' });
+    assert.deepEqual(await say('nB', { height: -1, index_height: '9' }), { height: null, index_height: null, indexer: false, paused: false, version: '' });
     assert.equal((await say('nC', { height: 1e30 })).height, null);
   } finally { await stop(); }
 });
@@ -63,4 +63,49 @@ test('the hub refuses strangers, bad signatures and paths outside the list', asy
     hub.setRemoved(['nodeA']);
     assert.equal((await post(base + '/network/hub/poll', {}, { Authorization: 'Bearer ' + token('nodeA') })).status, 403);   // removed node
   } finally { await stop(); }
+});
+
+test('nodes with their own key must sign every message', async () => {
+  const { hub, base, stop } = await start();
+  try {
+    const k = crypto.generateKeyPairSync('ed25519'), other = crypto.generateKeyPairSync('ed25519');
+    const AUD = 'https://dogecoin.store/network/hub', P = '/network/hub/reply';
+    hub.setKeys({ nK: k.publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('hex') }, AUD);
+    const now = Math.floor(Date.now() / 1000);
+    const go = (o = {}) => {
+      const v = { key: k.privateKey, aud: AUD, node: 'nK', path: P, ts: String(now + 1), nonce: crypto.randomBytes(16).toString('hex'), body: '{"id":"x"}', ...o };
+      const sig = crypto.sign(null, signedMessage(v.aud, v.node, v.path, v.ts, v.nonce, Buffer.from(v.body)), v.key).toString('base64');
+      return post(base + (v.sendTo || P), v.sendBody || v.body, { 'X-Dnode-Node': v.node, 'X-Dnode-Ts': v.ts, 'X-Dnode-Nonce': v.nonce, 'X-Dnode-Sig': sig });
+    };
+    assert.equal((await go()).status, 200);
+    const nonce = 'ab'.repeat(16);
+    assert.equal((await go({ nonce })).status, 200);
+    assert.equal((await go({ nonce })).status, 401);                                 // replayed
+    assert.equal((await go({ key: other.privateKey })).status, 401);                 // someone else's key
+    assert.equal((await go({ sendBody: '{"id":"y"}' })).status, 401);                // body changed
+    assert.equal((await go({ aud: 'https://other.example/network/hub' })).status, 401); // meant for another hub
+    assert.equal((await go({ path: '/network/hub/poll' })).status, 401);             // meant for another path
+    const late = await go({ ts: String(now - 300) });
+    assert.equal(late.status, 401);
+    assert.ok(Math.abs((await late.json()).time - now) < 10);                        // tells the node the right time
+    assert.equal((await go({ ts: String(now - 60) })).status, 401);                  // from before this hub started
+    assert.equal((await go({ ts: String(now + 300) })).status, 401);
+    assert.equal((await go({ node: 'nZ' })).status, 401);
+    assert.equal((await post(base + P, {}, { Authorization: 'Bearer ' + token('nK') })).status, 401);  // no falling back to a token
+    hub.setRemoved(['nK']);
+    assert.equal((await go()).status, 403);
+  } finally { await stop(); }
+});
+
+test('a backup hub answers the store from another server, but only fresh signed questions', async () => {
+  const hub = createHub({ secret: SECRET, pollMs: 2000, syncMs: 0, remote: true, hubId: 'hub2' });
+  await new Promise((r) => hub.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${hub.server.address().port}`;
+  const ask = (o) => { const b = JSON.stringify(o); return post(base + '/network/hub/internal/ask', b, { 'X-Hub-Signature': crypto.createHmac('sha256', SECRET).update(b).digest('hex') }); };
+  try {
+    const ts = Math.floor(Date.now() / 1000);
+    assert.equal((await ask({ nodes: [], path: PATH, ts })).status, 200);
+    assert.equal((await ask({ nodes: [], path: PATH, ts: ts - 600 })).status, 403);
+    assert.equal((await ask({ nodes: [], path: PATH })).status, 403);
+  } finally { hub.server.closeAllConnections?.(); hub.server.close(); }
 });

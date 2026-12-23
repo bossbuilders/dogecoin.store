@@ -59,6 +59,10 @@ class Config:
     # so nobody opens a port. The secret is shared by the store and the hub only; it signs node tokens.
     NETWORK_HUB_SECRET = os.environ.get("NETWORK_HUB_SECRET")
     NETWORK_HUB_URL = os.environ.get("NETWORK_HUB_URL", "http://127.0.0.1:5082")
+    # More hubs on other servers, so nodes stay connected if one stops: "https://host/network/hub|secret,..." (own secret each).
+    NETWORK_EXTRA_HUBS = os.environ.get("NETWORK_EXTRA_HUBS", "")
+    # Ed25519 seed (64 hex) that signs the public list of hubs and nodes. Blank = the list is served unsigned.
+    NETWORK_DIRECTORY_KEY = os.environ.get("NETWORK_DIRECTORY_KEY", "")
     NETWORK_PUBLIC_HUB_URL = os.environ.get("NETWORK_PUBLIC_HUB_URL")      # default: <site>/network/hub (nginx -> hub)
 
     # DogeAI (AI executive). The key lives only in store.env on the server. No key = DogeAI says it isn't connected.
@@ -82,6 +86,7 @@ class Config:
         "drop_save": (60, 3600),
         "wallet_inscribe": (600, 600),
         "network_claim": (240, 3600),
+        "dnode_api": (1200, 600),
         "register": (5, 3600),
         "checkout": (20, 600),
         "payment_check": (60, 300),

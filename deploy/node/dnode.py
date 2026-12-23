@@ -4,12 +4,15 @@
   dnode.py pair --store https://dogecoin.store --name "My node"   # shows a code; approve it with ÐWallet
   dnode.py run                                                     # keep connected (the installer makes this a service)
   dnode.py status
+  dnode.py share --cpu 2 --ram 4 --storage 50 --hours 22-7         # choose what this computer contributes (nothing by default)
+  dnode.py pause | resume | withdraw                               # stop for now, carry on, or leave the network
 
 What it does and doesn't do
   * It only makes OUTGOING HTTPS connections to the store's hub (no open ports, no inbound connections).
   * It answers a short list of read-only questions about the chain from your local Doginals indexer
     (a coin's Doginals, a Doginal's details and picture, the block count). Nothing else is reachable.
-  * It never sees keys or wallets and can't move coins. Your node runs with its wallet turned off.
+  * It has its own key (~/.dnode/node.key), made here and never sent anywhere. It signs every message. It isn't a wallet key.
+  * It never sees wallet keys and can't move coins. Your node runs with its wallet turned off.
 Standard library only (Python 3.8+); uses the system `curl` for HTTPS.
 """
 import argparse
@@ -17,6 +20,7 @@ import base64
 import hashlib
 import json
 import os
+import platform
 import re
 import secrets
 import socket
@@ -28,11 +32,102 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
 PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|blockcount)$")
 MAX_BODY = 4 * 1024 * 1024
+
+
+# --- ed25519 (identical in store/ed25519.py and deploy/node/dnode.py; a test compares them) ---
+import hashlib as _hl
+
+_P = 2 ** 255 - 19
+_L = 2 ** 252 + 27742317777372353535851937790883648493
+_D = -121665 * pow(121666, _P - 2, _P) % _P
+_I = pow(2, (_P - 1) // 4, _P)
+
+
+def _ed_add(a, b):
+    e, f = (a[1] - a[0]) * (b[1] - b[0]) % _P, (a[1] + a[0]) * (b[1] + b[0]) % _P
+    c, d = 2 * a[3] * b[3] * _D % _P, 2 * a[2] * b[2] % _P
+    x, y, z, t = f - e, d - c, d + c, f + e
+    return x * y % _P, z * t % _P, y * z % _P, x * t % _P
+
+
+def _ed_mul(s, p):
+    q = (0, 1, 1, 0)
+    while s:
+        if s & 1:
+            q = _ed_add(q, p)
+        p = _ed_add(p, p)
+        s >>= 1
+    return q
+
+
+def _ed_x(y, sign):
+    if y >= _P:
+        return None
+    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P) % _P
+    if x2 == 0:
+        return None if sign else 0
+    x = pow(x2, (_P + 3) // 8, _P)
+    if (x * x - x2) % _P:
+        x = x * _I % _P
+    if (x * x - x2) % _P:
+        return None
+    return _P - x if (x & 1) != sign else x
+
+
+_GY = 4 * pow(5, _P - 2, _P) % _P
+_GX = _ed_x(_GY, 0)
+_G = (_GX, _GY, 1, _GX * _GY % _P)
+
+
+def _ed_pack(p):
+    zi = pow(p[2], _P - 2, _P)
+    x, y = p[0] * zi % _P, p[1] * zi % _P
+    return (y | ((x & 1) << 255)).to_bytes(32, "little")
+
+
+def _ed_unpack(b):
+    y = int.from_bytes(b, "little")
+    sign, y = y >> 255, y & ((1 << 255) - 1)
+    x = _ed_x(y, sign)
+    return None if x is None else (x, y, 1, x * y % _P)
+
+
+def _ed_secret(seed):
+    h = _hl.sha512(seed).digest()
+    a = int.from_bytes(h[:32], "little")
+    return (a & ((1 << 254) - 8)) | (1 << 254), h[32:]
+
+
+def ed_public(seed):
+    return _ed_pack(_ed_mul(_ed_secret(seed)[0], _G))
+
+
+def ed_sign(seed, msg):
+    a, prefix = _ed_secret(seed)
+    pub = _ed_pack(_ed_mul(a, _G))
+    r = int.from_bytes(_hl.sha512(prefix + msg).digest(), "little") % _L
+    rs = _ed_pack(_ed_mul(r, _G))
+    h = int.from_bytes(_hl.sha512(rs + pub + msg).digest(), "little") % _L
+    return rs + ((r + h * a) % _L).to_bytes(32, "little")
+
+
+def ed_verify(pub, msg, sig):
+    if len(pub) != 32 or len(sig) != 64:
+        return False
+    a, r, s = _ed_unpack(pub), _ed_unpack(sig[:32]), int.from_bytes(sig[32:], "little")
+    if a is None or r is None or s >= _L:
+        return False
+    if _ed_pack(_ed_mul(8, a)) == _ed_pack((0, 1, 1, 0)):
+        return False                                   # a small-order key would accept signatures nobody made
+    h = int.from_bytes(_hl.sha512(sig[:32] + pub + msg).digest(), "little") % _L
+    x, y = _ed_mul(s, _G), _ed_add(r, _ed_mul(h, a))
+    return (x[0] * y[2] - y[0] * x[2]) % _P == 0 and (x[1] * y[2] - y[1] * x[2]) % _P == 0
+# --- end ed25519 ---
 
 
 def log(msg):
@@ -56,18 +151,68 @@ def save(cfg):
     os.replace(tmp, CONFIG)
 
 
-def curl(url, body=None, token=None, timeout=40):
+# ---------- this node's own key ----------
+KEYFILE = os.path.join(HOME, "node.key")
+_clock = {"off": 0}
+
+
+def node_seed(create=False):
+    """The node's private seed. Made once, readable only by this user, and never replaced or printed."""
+    try:
+        st = os.lstat(KEYFILE)
+        if not os.path.isfile(KEYFILE) or os.path.islink(KEYFILE) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            sys.exit(f"{KEYFILE} must be a normal file only you can read (chmod 600).")
+        with open(KEYFILE) as f:
+            seed = bytes.fromhex(f.read().strip())
+        if len(seed) != 32:
+            raise ValueError
+        return seed
+    except FileNotFoundError:
+        if not create:
+            return None
+    except ValueError:
+        sys.exit(f"{KEYFILE} is damaged. Move it away and pair this node again.")
+    os.makedirs(HOME, mode=0o700, exist_ok=True)
+    seed = secrets.token_bytes(32)
+    with os.fdopen(os.open(KEYFILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(seed.hex() + "\n")
+    return seed
+
+
+def signed_headers(cfg, audience, path, body):
+    """See store/dnode_auth.py for the format."""
+    ts, nonce = str(int(time.time() + _clock["off"])), secrets.token_hex(16)
+    msg = "\n".join(["Dnode-Signed-v1", audience, cfg["node"], path, ts, nonce, hashlib.sha256(body).hexdigest()]).encode()
+    return [f"X-Dnode-Node: {cfg['node']}", f"X-Dnode-Ts: {ts}", f"X-Dnode-Nonce: {nonce}",
+            "X-Dnode-Sig: " + base64.b64encode(ed_sign(node_seed(), msg)).decode()]
+
+
+def call(cfg, base, path, body, timeout=40):
+    """POST to a hub or the store: signed with this node's key, or with the older token if it was paired that way."""
+    url, raw = base + path, json.dumps(body).encode()
+    if not cfg.get("signed"):
+        return curl(url, body, token=cfg.get("token"), timeout=timeout)
+    st, j = curl(url, raw=raw, headers=signed_headers(cfg, base, re.sub(r"^https?://[^/]+", "", url), raw), timeout=timeout)
+    if st == 401 and isinstance(j, dict) and isinstance(j.get("time"), int) and abs(j["time"] - time.time() - _clock["off"]) > 20:
+        _clock["off"] = j["time"] - time.time()        # this computer's clock is off: use the server's and try once more
+        st, j = curl(url, raw=raw, headers=signed_headers(cfg, base, re.sub(r"^https?://[^/]+", "", url), raw), timeout=timeout)
+    return st, j
+
+
+def curl(url, body=None, token=None, timeout=40, raw=None, headers=()):
     """POST JSON with the system curl (it uses the system's certificates). Returns (http_status, parsed_json_or_None)."""
     cmd = ["curl", "-sS", "--max-time", str(timeout), "-X", "POST", "-H", "Content-Type: application/json",
            "-w", "\n%{http_code}", "--data-binary", "@-"]
     hdr = None
+    for h in headers:
+        cmd += ["-H", h]
     if token:                                   # header from a private file, so the token never shows in `ps`
         fd, hdr = tempfile.mkstemp(dir=HOME)
         with os.fdopen(fd, "w") as f:
             f.write(f"Authorization: Bearer {token}\n")
         cmd += ["-H", "@" + hdr]
     try:
-        p = subprocess.run(cmd + [url], input=json.dumps(body or {}).encode(), capture_output=True, timeout=timeout + 5)
+        p = subprocess.run(cmd + [url], input=raw if raw is not None else json.dumps(body or {}).encode(), capture_output=True, timeout=timeout + 5)
     except subprocess.TimeoutExpired:
         return 0, None
     finally:
@@ -89,13 +234,18 @@ def curl(url, body=None, token=None, timeout=40):
 def cmd_pair(a):
     store = a.store.rstrip("/")
     secret = secrets.token_urlsafe(32)
+    seed, secret_hash = node_seed(create=True), hashlib.sha256(secret.encode()).hexdigest()
+    pub = ed_public(seed)
     st, j = curl(store + "/network/api/pair", {"name": a.name or socket.gethostname(), "os": sys.platform,
-                                               "version": VERSION, "secret_hash": hashlib.sha256(secret.encode()).hexdigest()})
+                                               "version": VERSION, "secret_hash": secret_hash, "public_key": pub.hex(),
+                                               "proof": base64.b64encode(ed_sign(seed, f"Dnode-Enroll-v1\n{secret_hash}".encode())).decode()})
     if st != 200 or not j or not j.get("ok"):
         sys.exit("Couldn't start pairing: " + ((j or {}).get("error") or f"HTTP {st}"))
     print("\n  Approve this node with your Dogecoin address (ÐWallet):\n")
     print("     " + j["url"])
-    print("\n  Code: " + j["code"] + "   (check it matches on the page)\n")
+    fp = hashlib.sha256(pub).hexdigest()[:16].upper()
+    print("\n  Code: " + j["code"] + "   (check it matches on the page)")
+    print("  Node key: " + "-".join(fp[i:i + 4] for i in range(0, 16, 4)) + "   (it's in the message you sign)\n")
     print("  Waiting for approval… (Ctrl+C to stop; codes last an hour)")
     deadline = time.time() + int(j.get("expires_in") or 3600)
     while time.time() < deadline:
@@ -103,7 +253,9 @@ def cmd_pair(a):
         st, c = curl(store + "/network/api/claim", {"code": j["code"], "secret": secret}, timeout=20)
         if st == 200 and c and c.get("ok") and not c.get("waiting"):
             cfg = load()
-            cfg.update({"store": store, "hub": c["hub"], "node": c["node"], "token": c["token"], "owner": c["owner"]})
+            cfg.update({"store": store, "hub": c["hub"], "node": c["node"], "token": c.get("token"), "owner": c["owner"], "signed": not c.get("token"),
+                        "hubs": [h for h in c.get("hubs") or [c["hub"]] if isinstance(h, str)], "directory_key": c.get("directory_key"),
+                        "withdrawn": False})
             save(cfg)
             print(f"\n  Approved. Node {c['node']}; rewards go to {c['owner']}.\n")
             return
@@ -208,40 +360,158 @@ def answer(cfg, job):
         st, ct, body = 400, "", b""
     else:
         st, ct, body = local_get(cfg, path)
-    curl(cfg["hub"] + "/reply", {"id": job.get("id"), "status": st, "ctype": ct, "body": base64.b64encode(body).decode()},
-         token=cfg["token"], timeout=60)
+    call(cfg, cfg["hub"], "/reply", {"id": job.get("id"), "status": st, "ctype": ct, "body": base64.b64encode(body).decode()}, timeout=60)
+
+
+# ---------- what this computer has, and what its owner shares ----------
+def _out(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def hardware():
+    mac = sys.platform == "darwin"
+    ram = 0
+    try:
+        ram = int(_out("sysctl", "-n", "hw.memsize") or 0) if mac else os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (ValueError, OSError):
+        pass
+    try:
+        s = os.statvfs(HOME)
+        free = s.f_bavail * s.f_frsize
+    except OSError:
+        free = 0
+    gpus = [g.strip()[:80] for g in _out("nvidia-smi", "--query-gpu=name", "--format=csv,noheader").splitlines() if g.strip()][:16]
+    return {"os": platform.system(), "arch": platform.machine(), "cpu": os.cpu_count() or 0, "ram_mb": ram // 1048576,
+            "disk_free_gb": free // 10**9, "gpus": gpus, "power": power()}
+
+
+def power():
+    """{'on_ac': bool or None, 'battery': percent or None}. None = this computer doesn't say (usually no battery)."""
+    if sys.platform == "darwin":
+        t = _out("pmset", "-g", "batt")
+        m = re.search(r"(\d+)%", t)
+        return {"on_ac": "AC Power" in t if t else None, "battery": int(m[1]) if m else None}
+    base, out = "/sys/class/power_supply", {"on_ac": None, "battery": None}
+    try:
+        for d in os.listdir(base):
+            rd = lambda f: open(os.path.join(base, d, f)).read().strip()
+            kind = rd("type")
+            if kind == "Mains":
+                out["on_ac"] = bool(out["on_ac"]) or rd("online") == "1"
+            elif kind == "Battery":
+                out["battery"] = int(rd("capacity"))
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def may_work(cfg, at=None, pw=None):
+    """Is this computer allowed to do contributed work right now? Its owner's rules decide, here, not on a server."""
+    o = cfg.get("share") or {}
+    if cfg.get("paused") or cfg.get("withdrawn") or not o.get("cpu"):
+        return False
+    if o.get("hours"):
+        a, b = o["hours"]
+        h = (at or time.localtime()).tm_hour
+        if not (a <= h < b if a < b else h >= a or h < b):
+            return False
+    pw = pw or power()
+    if pw["battery"] is not None and pw["on_ac"] is not True:
+        return bool(o.get("on_battery")) and pw["battery"] >= int(o.get("min_battery", 50))
+    return True
+
+
+def send_offer(cfg):
+    if not cfg.get("signed"):
+        return False
+    o = cfg.get("share") or {}
+    st, j = call(cfg, cfg["store"], "/network/api/v1/offer", {"hardware": hardware() if o else {}, "offer": {
+        "cpu": o.get("cpu", 0), "ram_mb": o.get("ram_mb", 0), "storage_gb": o.get("storage_gb", 0), "gpu": o.get("gpu", 0),
+        "bandwidth_gb_day": o.get("bandwidth_gb_day", 0), "kinds": o.get("kinds", [])}})
+    return st == 200
+
+
+def refresh_hubs(cfg):
+    """Learn about new hubs from the signed directory. An unsigned or wrongly signed one is ignored."""
+    try:
+        with urllib.request.urlopen(cfg["store"] + "/network/api/v1/directory", timeout=15) as r:
+            d = json.loads(r.read(4 * 1024 * 1024))
+        key, text = bytes.fromhex(cfg.get("directory_key") or ""), d["directory"]
+        if not ed_verify(key, b"Dnode-Directory-v1\n" + text.encode(), bytes.fromhex(d["signature"] or "")):
+            return False
+        body = json.loads(text)
+        if time.time() + _clock["off"] - body["at"] > 86400:
+            return False
+        hubs = [h for h in body["hubs"] if isinstance(h, str) and h.startswith(("https://", "http://127.0.0.1"))][:10]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if hubs and hubs != cfg.get("hubs"):
+        fresh = load()
+        fresh["hubs"] = cfg["hubs"] = hubs
+        save(fresh)
+    return bool(hubs)
 
 
 def cmd_run(a):
     cfg = load()
-    if not cfg.get("token"):
+    if not cfg.get("token") and not cfg.get("signed"):
         sys.exit("Not paired yet. Run: dnode.py pair --store https://dogecoin.store")
     log(f"Ðnode {cfg['node']} v{VERSION} connecting to {cfg['hub']}")
     pool = ThreadPoolExecutor(max_workers=4)
-    wait = 2
+    wait, seen, last_dir, last_offer = 2, None, 0, None
     while True:
-        idx = index_height(cfg)
-        st, j = curl(cfg["hub"] + "/poll", {"height": node_height(cfg), "indexer": idx is not None, "index_height": idx, "version": VERSION},
-                     token=cfg["token"], timeout=40)
+        try:                                             # pause, resume, share and withdraw take effect without a restart
+            if os.stat(CONFIG).st_mtime != seen:
+                seen = os.stat(CONFIG).st_mtime
+                cfg = {**load(), "hub": cfg["hub"]}
+        except OSError:
+            pass
+        if cfg.get("withdrawn"):
+            time.sleep(60)
+            continue
+        if cfg.get("signed") and time.time() - last_dir > 21600:
+            last_dir = time.time()
+            refresh_hubs(cfg)
+        if cfg.get("signed") and last_offer != cfg.get("share") and send_offer(cfg):
+            last_offer = cfg.get("share")
+        paused = bool(cfg.get("paused"))
+        idx = None if paused else index_height(cfg)
+        st, j = call(cfg, cfg["hub"], "/poll", {"height": node_height(cfg), "indexer": idx is not None, "index_height": idx,
+                                                "paused": paused, "version": VERSION})
         if st == 200 and j is not None:
             wait = 2
             for job in (j.get("jobs") or [])[:20]:
-                pool.submit(answer, cfg, job)
+                if not paused:
+                    pool.submit(answer, cfg, job)
             continue
-        if st in (401, 403):
+        if st == 403 or (st == 401 and not cfg.get("signed")):
             log((j or {}).get("error") or "The network refused this node. Pair again with the installer.")
             time.sleep(600)
             continue
-        log(f"hub not reachable (HTTP {st}); retrying in {wait}s")
+        hubs = cfg.get("hubs") or []                     # try the next hub straight away; wait only after trying them all
+        if len(hubs) > 1:
+            i = hubs.index(cfg["hub"]) if cfg["hub"] in hubs else -1
+            cfg["hub"] = hubs[(i + 1) % len(hubs)]
+            log(f"hub not reachable (HTTP {st}); trying {cfg['hub']}")
+            if (i + 1) % len(hubs):
+                continue
+        else:
+            log(f"hub not reachable (HTTP {st}); retrying in {wait}s")
         time.sleep(wait)
         wait = min(wait * 2, 120)
 
 
 def cmd_status(a):
     cfg = load()
-    if not cfg.get("token"):
+    if not cfg.get("token") and not cfg.get("signed"):
         print("Not paired.")
         return
+    state = "withdrawn" if cfg.get("withdrawn") else "paused" if cfg.get("paused") else "active"
+    print(f"State: {state} · identity: {'own key' if cfg.get('signed') else 'older token (run the installer again to get a key)'}")
+    print("Sharing: " + (json.dumps(cfg["share"]) if cfg.get("share") else "nothing (see: dnode.py share --help)"))
     print(f"Node {cfg['node']} · owner {cfg['owner']} · hub {cfg['hub']}")
     print(f"Dogecoin node height: {node_height(cfg)}")
     node, idx = node_height(cfg), index_height(cfg)
@@ -251,6 +521,58 @@ def cmd_status(a):
         print("Indexer: not answering")
     else:
         print(f"Indexer height: {idx}" + (f" ({max(0, node - idx)} blocks behind your node)" if node is not None else ""))
+
+
+def cmd_share(a):
+    """Choose what this computer contributes. Everything is off until you turn it on, and --off turns it all off."""
+    cfg, hw = load(), hardware()
+    if a.off:
+        cfg.pop("share", None)
+    else:
+        o = cfg.get("share") or {}
+        for k, v, most in (("cpu", a.cpu, hw["cpu"]), ("ram_mb", None if a.ram is None else int(a.ram * 1024), hw["ram_mb"]),
+                           ("storage_gb", a.storage, hw["disk_free_gb"]), ("gpu", a.gpu, len(hw["gpus"]))):
+            if v is not None:
+                if v < 0 or v > most:
+                    sys.exit(f"This computer has {most} for {k}; choose 0 to {most}.")
+                o[k] = v
+        if a.bandwidth is not None:
+            o["bandwidth_gb_day"] = max(0, a.bandwidth)
+        if a.hours is not None:
+            m = re.fullmatch(r"(\d{1,2})-(\d{1,2})", a.hours)
+            if a.hours != "always" and (not m or int(m[1]) > 23 or int(m[2]) > 23 or m[1] == m[2]):
+                sys.exit("Hours look like 22-7 (from 22:00 to 7:00), or always.")
+            o["hours"] = [int(m[1]), int(m[2])] if m else None
+        if a.on_battery is not None:
+            o["on_battery"] = a.on_battery == "yes"
+        if a.min_battery is not None:
+            o["min_battery"] = min(100, max(0, a.min_battery))
+        cfg["share"] = o
+    save(cfg)
+    print("Sharing: " + (json.dumps(cfg["share"]) if cfg.get("share") else "nothing"))
+
+
+def cmd_pause(a):
+    cfg = load()
+    cfg["paused"] = a.cmd == "pause"
+    save(cfg)
+    print("Paused. This computer answers nothing and does no work until you resume." if cfg["paused"] else "Resumed.")
+
+
+def cmd_withdraw(a):
+    cfg = load()
+    if cfg.get("signed") and not cfg.get("withdrawn"):
+        st, j = call(cfg, cfg["store"], "/network/api/v1/withdraw", {})
+        if st != 200:
+            sys.exit("Couldn't reach the network to withdraw: " + ((j or {}).get("error") or f"HTTP {st}") + ". Use 'pause' for now.")
+    elif not cfg.get("signed"):
+        print("This node was paired the older way: also ask the network's admin to remove it.")
+    cfg.update(withdrawn=True, signed=False, token=None)
+    cfg.pop("share", None)
+    save(cfg)
+    if os.path.exists(KEYFILE):
+        os.replace(KEYFILE, KEYFILE + ".old")            # its key no longer works; pairing again makes a new one
+    print("Withdrawn. Your Dogecoin node and its data are untouched. Run the installer again to rejoin.")
 
 
 def cmd_set(a):
@@ -269,12 +591,21 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pair"); p.add_argument("--store", default="https://dogecoin.store"); p.add_argument("--name")
     sub.add_parser("run"); sub.add_parser("status")
+    for name in ("pause", "resume", "withdraw"):
+        sub.add_parser(name)
+    c = sub.add_parser("share")
+    c.add_argument("--cpu", type=int, help="processor cores"); c.add_argument("--ram", type=float, help="GB of memory")
+    c.add_argument("--storage", type=int, help="GB of disk"); c.add_argument("--gpu", type=int, help="graphics cards")
+    c.add_argument("--bandwidth", type=int, help="GB a day"); c.add_argument("--hours", help="22-7, or always")
+    c.add_argument("--on-battery", choices=("yes", "no")); c.add_argument("--min-battery", type=int)
+    c.add_argument("--off", action="store_true", help="share nothing")
     s = sub.add_parser("set")
     for k in ("conf", "datadir", "indexer"):
         s.add_argument("--" + k)
     s.add_argument("--no-indexer", choices=("yes", "no"))
     a = ap.parse_args()
-    {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set}[a.cmd](a)
+    {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "share": cmd_share,
+     "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw}[a.cmd](a)
 
 
 if __name__ == "__main__":
