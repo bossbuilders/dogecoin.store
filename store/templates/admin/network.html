@@ -4,6 +4,7 @@
 {% if not hub_ready %}<p class="err">The hub isn't set up on this server yet (NETWORK_HUB_SECRET). It's added on the next server update.</p>
 {% elif not enabled %}<p class="note">Closed. Open it in Payments and settings (Ðnode open) to show <a href="{{ url_for('network.home') }}">/network/</a>.</p>{% endif %}
 <p class="muted">{{ stats.online }} of {{ stats.nodes }} nodes online, {{ stats.indexers }} indexers. <b>Trusted</b> nodes (your own) are believed on their own; other nodes only count when enough of them agree, and are spot-checked against a trusted node.</p>
+<p class="muted">Chain tip: {% if tip %}{{ '{:,}'.format(tip) }}{% else %}<b>unknown</b> (no points, and only trusted indexers are asked, until it's read again){% endif %}. Indexers that are too far behind aren't asked about Doginals.</p>
 <table class="table">
   <thead><tr><th>Node</th><th>Owner</th><th>Status</th><th>Block</th><th>Checks</th><th>Hours</th><th></th></tr></thead>
   <tbody>
@@ -11,7 +12,7 @@
   <tr>
     <td>{{ n.name }}<br><span class="small muted">{{ n.public_id }} · {{ n.os }} · v{{ n.version }}</span></td>
     <td><code class="small">{{ n.owner_address }}</code></td>
-    <td>{% if n.status != 'active' %}{{ n.status }}{% elif online(n) %}Online{% if n.indexer %} · indexer{% endif %}{% else %}Offline{% endif %}{% if n.trusted %} · <b>trusted</b>{% endif %}</td>
+    <td>{% if n.status != 'active' %}{{ n.status }}{% elif online(n) %}Online{% if n.indexer %} · indexer{% if not index_ready(n) %} <b>not in use</b> ({% if index_lag(n) is none %}height unknown{% else %}{{ '{:,}'.format(index_lag(n)) }} blocks behind{% endif %}){% endif %}{% endif %}{% else %}Offline{% endif %}{% if n.trusted %} · <b>trusted</b>{% endif %}</td>
     <td>{{ '{:,}'.format(n.height) if n.height else '—' }}</td>
     <td>{{ n.checks_ok }} ok / {{ n.checks_bad }} bad</td>
     <td>{{ '%.1f' % (n.points / 3600) }}</td>
@@ -25,8 +26,10 @@
 </table>
 
 <h2>Rewards</h2>
-<p class="muted small">Points: one per second online, two with a working indexer, none while failing checks (hours shown = points / 3600). Enter a DOGE pool to see how it splits over unpaid points. Pay from your wallet, then record each payout here.</p>
-<form method="get" class="inline"><label>Pool (DOGE) <input name="pool" value="{{ pool }}" inputmode="decimal" size="10"></label> <button class="btn sm">Split</button></form>
+<p class="muted small">Points: one per second online at the chain tip, two with an up-to-date indexer, none while failing checks (hours shown = points / 3600).</p>
+{% if not payouts %}<p class="note"><b>Payouts are paused.</b> Points only measure time online, which a dishonest node can fake. They come back when rewards are based on verified work.</p>
+{% else %}<p class="muted small">Enter a DOGE pool to see how it splits over unpaid points. Pay from your wallet, then record each payout here.</p>
+<form method="get" class="inline"><label>Pool (DOGE) <input name="pool" value="{{ pool }}" inputmode="decimal" size="10"></label> <button class="btn sm">Split</button></form>{% endif %}
 <table class="table">
   <thead><tr><th>Owner</th><th>Nodes</th><th>Unpaid points</th>{% if pool %}<th>Share</th><th></th>{% endif %}</tr></thead>
   <tbody>

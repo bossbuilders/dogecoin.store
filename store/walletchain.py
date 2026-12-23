@@ -128,6 +128,10 @@ def output_ids(txid, vout):
     ins = d.get("inscriptions") if isinstance(d, dict) else None
     if not isinstance(ins, list):
         return None
+    if not ins and d.get("spent") is True:
+        # An indexer that hasn't reached this coin's block yet answers "no Doginals, spent". We ask about coins the
+        # wallet is about to use, so that isn't a "no": it's "don't know" (not cached, so it's asked again).
+        return None
     ids = [str(i) for i in ins if isinstance(i, str)][:50]
     if len(_cache) > 20000:
         _cache.clear()

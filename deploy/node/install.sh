@@ -18,7 +18,7 @@ set -euo pipefail
 STORE="__STORE__"
 AGENT_SHA="__AGENT_SHA256__"
 ORD_REPO="https://github.com/bitcoinuniverseio/ord-dogecoin"
-ORD_REF="develop"
+ORD_REF="94d0cc8d9af58c2fc63087893f936add6c6fdae4"   # a fixed version, so every node builds the same code; change it only after testing a newer one
 DATA=""; CONF=""; NODE_ONLY=0; NAME=""; YES=0
 while [ $# -gt 0 ]; do case "$1" in
   --data) DATA="$2"; shift 2;; --conf) CONF="$2"; shift 2;; --node-only) NODE_ONLY=1; shift;;
@@ -164,7 +164,7 @@ if [ $NODE_ONLY = 0 ]; then
   fi
   CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
   [ -d "$IDX_HOME/src/.git" ] || git clone -q "$ORD_REPO" "$IDX_HOME/src"
-  (cd "$IDX_HOME/src" && git fetch -q origin "$ORD_REF" && git checkout -q --detach FETCH_HEAD && nice "$CARGO" build --release -q)
+  (cd "$IDX_HOME/src" && git fetch -q origin "$ORD_REF" && git checkout -q --detach "$ORD_REF" && nice "$CARGO" build --release --locked -q)
   ORD="$(find "$IDX_HOME/src/target/release" -maxdepth 1 -type f -perm -u+x -name 'ord*' | head -n1)"
   [ -n "$ORD" ] || stop "The indexer didn't build. See the messages above."
   # The JSON data files sit at the top of ord-dogecoin's source. Don't search for "*subsid*": on macOS that can
@@ -196,6 +196,7 @@ say "Installing the Ðnode agent"
 curl -fsSL "$STORE/network/dnode.py" -o "$BN/dnode.py.new"
 GOT="$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$BN/dnode.py.new")"
 [ "$GOT" = "$AGENT_SHA" ] || { rm -f "$BN/dnode.py.new"; stop "The agent download didn't match its checksum. Try again later."; }
+AGENT_UPDATED=0; if [ -f "$BN/dnode.py" ] && ! cmp -s "$BN/dnode.py.new" "$BN/dnode.py"; then AGENT_UPDATED=1; fi
 mv "$BN/dnode.py.new" "$BN/dnode.py"; chmod 700 "$BN/dnode.py"
 A="python3 $BN/dnode.py"
 $A set --conf "$CONF" --datadir "$DATADIR" ${IDX_URL:+--indexer "$IDX_URL"} --no-indexer $([ $NODE_ONLY = 1 ] && echo yes || echo no)
@@ -205,6 +206,11 @@ else echo "Already paired."; fi
 newfile "$BN/run-agent.sh"
 printf '#!/bin/bash\n# Ðnode agent\nexec python3 "%s/dnode.py" run\n' "$BN" > "$BN/run-agent.sh"
 service agent "$BN/run-agent.sh"
+if [ "$AGENT_UPDATED" = 1 ]; then      # an agent that was already running keeps the old version until it's restarted
+  if [ "$OS" = "Darwin" ]; then launchctl kickstart -k "gui/$(id -u)/store.dogecoin.dnode.agent" || true
+  else systemctl --user restart dnode-agent || true; fi
+  echo "Restarted the agent with the new version."
+fi
 
 say "Done"
 cat <<MSG
@@ -212,6 +218,6 @@ Your node is part of Ðnode: $STORE/network/
   Status:    python3 ~/.dnode/dnode.py status
   Logs:      ~/.dnode/logs/
 The first sync of the Dogecoin chain takes a day or more; the indexer then catches up (can take much longer on
-older computers). You earn points while connected, double once the indexer answers.
+older computers). The network starts using your indexer once it has caught up.
 Keep this computer awake and plugged in.
 MSG

@@ -41,6 +41,7 @@ export function createHub({ secret, storeUrl = 'http://127.0.0.1:5080', pollMs =
   let removed = new Set();       // node ids the store has removed (their tokens are refused)
   let syncs = 0, soon = null;
 
+  const height = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : null);
   const agent = (pid) => { if (!agents.has(pid)) agents.set(pid, { waiting: null, queue: [], info: {}, lastSeen: 0 }); return agents.get(pid); };
   function flush(a) {
     if (!a.waiting || !a.queue.length) return;
@@ -92,7 +93,7 @@ export function createHub({ secret, storeUrl = 'http://127.0.0.1:5080', pollMs =
       const a = agent(pid);
       a.lastSeen = Date.now();
       if (fresh && syncMs) { clearTimeout(soon); soon = setTimeout(sync, 500); }   // tell the store right away
-      a.info = { height: Number.isInteger(b.height) ? b.height : null, indexer: !!b.indexer, version: String(b.version || '').slice(0, 20) };
+      a.info = { height: height(b.height), index_height: height(b.index_height), indexer: !!b.indexer, version: String(b.version || '').slice(0, 20) };
       if (a.waiting) { const old = a.waiting; clearTimeout(old._t); send(old, 200, { jobs: [] }); }
       a.waiting = res;
       res._t = setTimeout(() => { if (a.waiting === res) { a.waiting = null; send(res, 200, { jobs: [] }); } }, pollMs);

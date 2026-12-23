@@ -42,6 +42,16 @@ test('a question reaches a polling node and its answer comes back', async () => 
   } finally { await stop(); }
 });
 
+test('the hub passes heights on only when they are real numbers', async () => {
+  const { hub, base, stop } = await start();
+  try {
+    const say = async (pid, b) => { post(base + '/network/hub/poll', b, { Authorization: 'Bearer ' + token(pid) }).catch(() => {}); await new Promise((r) => setTimeout(r, 50)); return hub.agents.get(pid).info; };
+    assert.deepEqual(await say('nA', { height: 10, indexer: true, index_height: 9, version: '1.1.0' }), { height: 10, index_height: 9, indexer: true, version: '1.1.0' });
+    assert.deepEqual(await say('nB', { height: -1, index_height: '9' }), { height: null, index_height: null, indexer: false, version: '' });
+    assert.equal((await say('nC', { height: 1e30 })).height, null);
+  } finally { await stop(); }
+});
+
 test('the hub refuses strangers, bad signatures and paths outside the list', async () => {
   const { hub, base, stop } = await start();
   try {

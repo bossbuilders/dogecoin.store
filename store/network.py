@@ -10,7 +10,10 @@ How it fits together
   * Trust: nodes the admin marks "trusted" (the owner's own Mac, for example) are believed on their own. Community
     nodes are only believed when `network_quorum` of them give the same answer, and nodes that fail spot checks
     are left out. If that doesn't happen, the store answers "don't know" and ÐWallet stays in safe mode.
-  * Rewards (phase 1): points = seconds online, double with a working indexer; DOGE payouts are recorded by an admin.
+  * Heights: what a node reports is compared with the chain tip from our own node or the explorer (chain.tip_height).
+    Impossible heights are dropped, and an indexer that is too far behind isn't asked about Doginals.
+  * Points = seconds online at the tip, double with an up-to-date indexer. They measure uptime, not verified work, so
+    payouts are paused (`network_payouts_enabled`) until rewards are based on work the store can check.
 """
 import base64
 import hashlib
@@ -24,12 +27,16 @@ from collections import deque
 import requests
 from flask import current_app
 
-from . import settings
+from . import chain, settings
 from .db import execute, now, query
 from .doge import is_p2pkh
 from .dogecrypto import verify_message
 
 ONLINE_SECS = 180
+TIP_REFRESH = 300         # how often the independent chain tip is read (the explorer allows few calls per hour)
+TIP_MAX_AGE = 1800        # older than this, the tip is treated as unknown
+AHEAD_OK = 30             # blocks a node may be ahead of that tip (it can be a few minutes old) before it's a false report
+NODE_LAG_OK = 30          # blocks a node may be behind and still count as synced
 PAIR_SECS = 3600
 TOKEN_DAYS = 365
 NAME_RE = re.compile(r"[^\w .\-']")
@@ -129,6 +136,59 @@ def claim(code, secret):
     return {"node": n["public_id"], "token": issue_token(n["public_id"]), "owner": n["owner_address"]}
 
 
+# ---------- chain tip ----------
+def _state(key):
+    return query("SELECT value, updated_at FROM network_state WHERE key=?", (key,), one=True)
+
+
+def _set_state(key, value):
+    execute("INSERT INTO network_state(key, value, updated_at) VALUES (?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at", (key, value, now()))
+
+
+def chain_tip():
+    """The last independently read chain height, or None if it's missing or too old."""
+    r = _state("tip")
+    return r["value"] if r and now() - r["updated_at"] <= TIP_MAX_AGE else None
+
+
+def refresh_tip():
+    """Read the tip at most every TIP_REFRESH seconds, whether or not the last try worked."""
+    last = _state("tip_tried")
+    if last and 0 <= now() - last["updated_at"] < TIP_REFRESH:      # (a clock set back doesn't block it)
+        return
+    _set_state("tip_tried", None)
+    try:
+        h = chain.tip_height()
+    except chain.ChainError as e:
+        current_app.logger.warning("Ðnode: chain tip unknown (%s)", e)
+        return
+    if h > 0:
+        _set_state("tip", h)
+
+
+def _height(v, tip):
+    """A reported height, or None if it isn't a number or can't be true."""
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0 or (tip is not None and v > tip + AHEAD_OK):
+        return None
+    return v
+
+
+def index_lag(r):
+    """Blocks this node's indexer is behind, or None if we can't tell. Without an independent tip, only a trusted
+    node's own Dogecoin node may say where the tip is."""
+    tip = chain_tip()
+    if r["index_height"] is None or (tip is None and not (r["trusted"] and r["height"] is not None)):
+        return None
+    return max(0, max(tip or 0, r["height"] or 0) - r["index_height"])
+
+
+def index_ready(r):
+    """This node's indexer answers and is close enough to the tip to be asked about Doginals."""
+    lag = index_lag(r) if r["indexer"] else None
+    return lag is not None and lag <= settings.get("network_max_index_lag")
+
+
 # ---------- nodes ----------
 def online(r, at=None):
     return r["status"] == "active" and r["last_seen"] is not None and (at or now()) - r["last_seen"] < ONLINE_SECS
@@ -142,7 +202,7 @@ def reliable(r):
 
 def public_node(r):
     return {"id": r["public_id"], "name": r["name"], "os": r["os"], "online": online(r), "height": r["height"],
-            "indexer": bool(r["indexer"]), "trusted": bool(r["trusted"]), "since": r["created_at"],
+            "indexer": index_ready(r), "trusted": bool(r["trusted"]), "since": r["created_at"],
             "owner": r["owner_address"][:6] + "…" + r["owner_address"][-4:]}
 
 
@@ -154,24 +214,28 @@ def nodes(active_only=True):
 def stats():
     rows = nodes()
     on = [r for r in rows if online(r)]
-    return {"nodes": len(rows), "online": len(on), "indexers": sum(1 for r in on if r["indexer"]),
+    return {"nodes": len(rows), "online": len(on), "indexers": sum(1 for r in on if index_ready(r)),
             "height": max((r["height"] or 0 for r in on), default=None)}
 
 
 def sync(report):
     """Hub -> store: who is connected and what they report. Returns the ids of removed nodes (the hub refuses them)."""
     t = now()
+    refresh_tip()
+    tip = chain_tip()
     for pid, info in (report or {}).items():
         r = query("SELECT * FROM network_nodes WHERE public_id=? AND status='active'", (str(pid),), one=True)
         if not r or not isinstance(info, dict):
             continue
         gap = t - r["last_seen"] if r["last_seen"] else 0
+        h, ih = _height(info.get("height"), tip), _height(info.get("index_height"), tip)
         idx = bool(info.get("indexer"))
-        # points = seconds online (x2 with a working indexer), only while the node was seen recently and passes checks
-        earned = gap * (2 if idx else 1) if 0 < gap < ONLINE_SECS and reliable(r) else 0
-        h = info.get("height") if isinstance(info.get("height"), int) else None
-        execute("UPDATE network_nodes SET last_seen=?, height=?, indexer=?, version=?, points=points+? WHERE id=?",
-                (t, h, int(idx), str(info.get("version") or r["version"])[:20], earned, r["id"]))
+        new = {**dict(r), "height": h, "index_height": ih, "indexer": int(idx)}
+        # points = seconds online at the tip (x2 with an up-to-date indexer). No independent tip = nothing to compare with = no points.
+        synced = tip is not None and h is not None and tip - h <= NODE_LAG_OK
+        earned = gap * (2 if index_ready(new) else 1) if synced and 0 < gap < ONLINE_SECS and reliable(r) else 0
+        execute("UPDATE network_nodes SET last_seen=?, height=?, index_height=?, indexer=?, version=?, points=points+? WHERE id=?",
+                (t, h, ih, int(idx), str(info.get("version") or r["version"])[:20], earned, r["id"]))
     return [r["public_id"] for r in query("SELECT public_id FROM network_nodes WHERE status!='active'")]
 
 
@@ -204,7 +268,7 @@ def ask(path):
     if not PATH_RE.match(path) or not current_app.config.get("NETWORK_HUB_SECRET"):
         return None
     _recent_paths.append(path)
-    rows = [r for r in nodes() if online(r) and r["indexer"]]
+    rows = [r for r in nodes() if online(r) and index_ready(r)]
     trusted = [r["public_id"] for r in rows if r["trusted"]]
     if trusted:
         replies = _hub_ask(trusted, path)
@@ -230,7 +294,7 @@ def ask(path):
 
 def check_nodes():
     """Spot checks: ask every community indexer a recent question and compare with a trusted node's answer."""
-    rows = [r for r in nodes() if online(r) and r["indexer"]]
+    rows = [r for r in nodes() if online(r) and index_ready(r)]
     trusted = [r["public_id"] for r in rows if r["trusted"]]
     community = [r for r in rows if not r["trusted"]]
     if not trusted or not community or not _recent_paths:
@@ -278,5 +342,7 @@ def split_pool(pool_koinu):
 
 
 def record_payout(owner, points, koinu, txid=None):
+    if not settings.get("network_payouts_enabled"):
+        raise NetworkError("Payouts are paused until rewards are based on verified work.")
     execute("INSERT INTO network_payouts(owner_address, points, koinu, txid, created_at) VALUES (?,?,?,?,?)",
             (owner, int(points), int(koinu), txid, now()))

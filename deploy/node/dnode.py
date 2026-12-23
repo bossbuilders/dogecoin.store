@@ -28,7 +28,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
 PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|blockcount)$")
@@ -114,7 +114,7 @@ def cmd_pair(a):
 
 # ---------- local node and indexer ----------
 _height = {"v": None, "t": 0}
-_indexer = {"v": False, "t": 0}
+_indexer = {"v": None, "t": 0}
 
 
 def _conf_values(path):
@@ -176,12 +176,28 @@ def local_get(cfg, path, timeout=20):
         return 503, "", b""
 
 
-def indexer_ok(cfg):
+def _read_index_height(cfg):
+    st, _, body = local_get(cfg, "/status", timeout=5)
+    if st == 200:
+        try:
+            s = json.loads(body)
+        except ValueError:
+            s = None                            # older indexers have a plain-text status page
+        if isinstance(s, dict) and s.get("unrecoverably_reorged") is True:
+            return None                         # its data can't be trusted any more: it has to be rebuilt
+    for path in ("/block-count", "/blockcount"):    # the name changed between indexer versions
+        st, _, body = local_get(cfg, path, timeout=5)
+        if st == 200 and body.strip().isdigit() and int(body) > 0:
+            return int(body) - 1                # a count of blocks starting at block 0
+    return None
+
+
+def index_height(cfg):
+    """The last block the local indexer has processed, or None if there's no working indexer."""
     if cfg.get("no_indexer"):
-        return False
-    if time.time() - _indexer["t"] > 60:
-        st, _, body = local_get(cfg, "/blockcount", timeout=5)
-        _indexer["v"] = st == 200 and body.strip().isdigit()
+        return None
+    if time.time() - _indexer["t"] > 30:
+        _indexer["v"] = _read_index_height(cfg)
         _indexer["t"] = time.time()
     return _indexer["v"]
 
@@ -204,7 +220,8 @@ def cmd_run(a):
     pool = ThreadPoolExecutor(max_workers=4)
     wait = 2
     while True:
-        st, j = curl(cfg["hub"] + "/poll", {"height": node_height(cfg), "indexer": indexer_ok(cfg), "version": VERSION},
+        idx = index_height(cfg)
+        st, j = curl(cfg["hub"] + "/poll", {"height": node_height(cfg), "indexer": idx is not None, "index_height": idx, "version": VERSION},
                      token=cfg["token"], timeout=40)
         if st == 200 and j is not None:
             wait = 2
@@ -227,7 +244,13 @@ def cmd_status(a):
         return
     print(f"Node {cfg['node']} · owner {cfg['owner']} · hub {cfg['hub']}")
     print(f"Dogecoin node height: {node_height(cfg)}")
-    print(f"Indexer answering: {indexer_ok(cfg)}{' (node only)' if cfg.get('no_indexer') else ''}")
+    node, idx = node_height(cfg), index_height(cfg)
+    if cfg.get("no_indexer"):
+        print("Indexer: none (node only)")
+    elif idx is None:
+        print("Indexer: not answering")
+    else:
+        print(f"Indexer height: {idx}" + (f" ({max(0, node - idx)} blocks behind your node)" if node is not None else ""))
 
 
 def cmd_set(a):

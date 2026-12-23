@@ -7,7 +7,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response, abort, current_app, jsonify, render_template, request, url_for
 
-from .. import network
+from .. import network, settings
 from ..security import audit, rate_limit
 
 bp = Blueprint("network", __name__, url_prefix="/network")
@@ -26,7 +26,7 @@ def _base():
 def home():
     if not _open():
         abort(404)
-    return render_template("network/home.html", stats=network.stats(),
+    return render_template("network/home.html", stats=network.stats(), payouts=settings.get("network_payouts_enabled"),
                            nodes=[network.public_node(r) for r in network.nodes()][:100],
                            install=f"curl -fsSL {_base()}/network/install.sh | bash")
 

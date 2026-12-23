@@ -99,6 +99,30 @@ class DogecoinRPC:
         return out
 
 
+def tip_height():
+    """The chain's height from our own node, else the explorer. Raises ChainError if neither answers."""
+    c = current_app.config
+    if c["CHAIN_ADAPTERS"] == "fake":
+        if c.get("FAKE_TIP") is None:
+            raise ChainError("no fake tip")
+        return c["FAKE_TIP"]
+    errors = []
+    if c.get("DOGE_RPC_URL"):
+        try:
+            return int(DogecoinRPC()._call("getblockcount", []))
+        except (ChainError, ValueError, TypeError) as e:
+            errors.append(str(e))
+    tok = c.get("BLOCKCYPHER_TOKEN")
+    try:
+        r = requests.get("https://api.blockcypher.com/v1/doge/main", params={"token": tok} if tok else {}, timeout=c["CHAIN_TIMEOUT"])
+        if r.status_code == 200:
+            return int(r.json()["height"])
+        errors.append(f"blockcypher HTTP {r.status_code}")
+    except (requests.RequestException, ValueError, KeyError, TypeError) as e:
+        errors.append(f"blockcypher: {e.__class__.__name__}")
+    raise ChainError("; ".join(errors))
+
+
 class FakeChain:
     """Test adapter: outputs come from app.config['FAKE_CHAIN'][address]."""
     name = "fake"

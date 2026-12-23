@@ -1,7 +1,7 @@
-# Ðnode (phase 1)
+# Ðnode (phase 1A)
 
 People connect their own Dogecoin node, and optionally a Doginals indexer, to the ecosystem. Nodes back up the
-store's Doginals lookups, and owners earn points paid in DOGE.
+store's Doginals lookups. **Payouts are paused** until rewards are based on verified work (see Rewards).
 
 ## For node owners
 ```
@@ -15,7 +15,7 @@ The installer (macOS and Linux) needs Dogecoin Core already installed. It:
    one: no wallet, RPC on 127.0.0.1 only, uploads capped at 5 GB/day.
 2. starts the node in the background if it isn't running (launchd on macOS, `systemctl --user` on Linux), waiting
    for an external drive to mount first.
-3. builds the Doginals indexer (ord-dogecoin) on 127.0.0.1 and runs it in the background.
+3. builds the Doginals indexer (ord-dogecoin, a fixed commit with locked dependencies) on 127.0.0.1 and runs it in the background.
 4. installs the agent (checksum-pinned), shows a link and a code, and waits while you approve with ÐWallet
    (or any wallet that signs messages). That address is the node's owner and receives rewards.
 Existing services and files are left as they are; re-running is safe.
@@ -31,9 +31,25 @@ Existing services and files are left as they are; re-running is safe.
   - a **trusted** node (Admin → Ðnode → Trust; e.g. the owner's Mac) is believed on its own;
   - otherwise `network_quorum` (default 2) community indexers must give the same answer, and the majority must agree;
   - nodes failing spot checks against a trusted node are left out;
+  - an indexer more than `network_max_index_lag` blocks (default 6) behind the chain tip isn't asked, trusted or not;
   - if none of that works the answer is "unknown", and ÐWallet stays in safe mode.
-- **Rewards:** points = seconds online, ×2 with a working indexer, none while failing checks. Admin → Ðnode
-  splits a DOGE pool over unpaid points; pay from your wallet and record each payout.
+- **Chain tip:** read every 5 minutes from our own node (`DOGE_RPC_URL`) or the explorer, never from the nodes being
+  judged. Reported heights more than 30 blocks above it are dropped. If it's older than 30 minutes it counts as unknown:
+  nobody earns points, and only trusted indexers are asked (checked against their own node's height).
+- **Coins an indexer hasn't reached:** ord-dogecoin answers `inscriptions: [], spent: true` for them. The store treats
+  that as "don't know", so ÐWallet stays in safe mode for that coin instead of spending a possible Doginal.
+- **Rewards:** points = seconds online at the chain tip, ×2 with an up-to-date indexer, none while failing checks.
+  A node can still copy the public tip and look honest, so points are not proof of work. Payouts stay off
+  (`network_payouts_enabled`) until rewards are based on work the store can verify.
+
+## Upgrading from agent 1.0.0
+Run the installer again on each node; it replaces and restarts the agent. This is needed: 1.0.0 asks the indexer for
+`/blockcount`, which current ord-dogecoin calls `/block-count`, so its indexer is never counted. Until then an old node stays
+connected, but its indexer isn't used.
+
+## Rollback
+Set the VM's `release` metadata to the previous tag, then Stop and Start. Migration 0024 only adds the `network_state`
+table, which older versions ignore. Agent 1.1.0 works with the older hub and store.
 
 ## Owner setup
 1. Release with this code. The VM setup creates `NETWORK_HUB_SECRET`, starts `dnode-hub` and adds the nginx location.

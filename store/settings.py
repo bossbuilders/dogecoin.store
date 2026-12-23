@@ -62,6 +62,11 @@ DEFAULTS = {
                         "People can connect their Dogecoin node (and Doginals indexer) to the ecosystem from /network/."),
     "network_quorum": ("int", 2, "Community indexers that must agree",
                        "When no trusted indexer answers, this many community indexers must give the same answer. Otherwise the wallet stays in safe mode."),
+    "network_max_index_lag": ("int", 6, "Ðnode: blocks an indexer may be behind",
+                              "An indexer further behind than this isn't asked about Doginals until it catches up."),
+    "network_payouts_enabled": ("bool", False, "Ðnode payouts on",
+                                "Keep off: points only measure time online, which a dishonest node can fake. "
+                                "Payouts come back when rewards are based on verified work."),
 }
 
 
