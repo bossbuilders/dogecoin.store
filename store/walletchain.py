@@ -12,7 +12,8 @@ from flask import current_app
 from .chain import ChainError
 
 BC = "https://api.blockcypher.com/v1/doge/main"
-_cache = {}                       # (txid, vout) -> (expires, True/False)
+_cache = {}                       # (txid, vout) -> (expires, what output_info() says)
+_disputed = {}                             # coin -> until when
 
 
 def _get(url, **params):
@@ -72,8 +73,8 @@ def indexers():
     return [u.strip().rstrip("/") for u in (current_app.config.get("DOGINALS_INDEXER_URL") or "").split(",") if u.strip()]
 
 
-def _get_json(path):
-    """GET path from the first indexer that answers with JSON. Returns (data, status) or (None, None)."""
+def _answers(path):
+    """Each usable answer in turn, as (data, status): our own indexers first, then Ðnode (a trusted node, or a quorum)."""
     headers = {"Accept": "application/json"}
     tok = current_app.config.get("DOGINALS_INDEXER_TOKEN")
     if tok:
@@ -84,22 +85,66 @@ def _get_json(path):
         except requests.RequestException:
             continue
         if r.status_code == 404:
-            return None, 404
+            yield None, 404
         if r.status_code != 200:
             continue
         try:
-            return r.json(), 200
+            data = r.json()
         except ValueError:
             continue
-    got = _network(path)                       # then Ðnode (trusted nodes, or community quorum)
+        yield data, 200
+    got = _network(path)
     if got:
         if got[0] == 404:
-            return None, 404
+            yield None, 404
+            return
         try:
-            return json.loads(got[2]), 200
+            data = json.loads(got[2])
         except ValueError:
-            pass
-    return None, None
+            return
+        yield data, 200
+
+
+def _get_json(path):
+    """The first usable answer: (data, status), or (None, None)."""
+    return next(_answers(path), (None, None))
+
+
+def ask_one(url, path):
+    """One indexer's answer as JSON (a bare number counts), or None."""
+    tok = current_app.config.get("DOGINALS_INDEXER_TOKEN")
+    try:
+        r = requests.get(f"{url}{path}", headers={"Accept": "application/json", **({"X-Indexer-Key": tok} if tok else {})}, timeout=current_app.config["CHAIN_TIMEOUT"])
+        return r.json() if r.status_code == 200 else None
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def two_must_agree():
+    from . import settings
+    return bool(settings.get("indexer_two_must_agree"))
+
+
+def agreed(path, view):
+    """An answer to rely on, or None. view(data) picks out the part that matters (None = this indexer can't tell).
+    With "two indexers must agree" on, two different ones have to say the same."""
+    first = None
+    for data, status in _answers(path):
+        seen = view(data) if status == 200 and isinstance(data, dict) else None
+        if seen is None:
+            continue
+        if not two_must_agree():
+            return data
+        if first is None:
+            first = (data, seen)
+        else:
+            if seen != first[1]:
+                # The same moment, a different answer. (Different blocks just means one is a step ahead.)
+                if data.get("block_count") == first[0].get("block_count"):
+                    _disagreed(path)
+                return None
+            return data
+    return None
 
 
 def _network(path):
@@ -110,33 +155,97 @@ def _network(path):
         return None
 
 
-def output_ids(txid, vout):
-    """Inscription ids on one coin: a list (maybe empty), or None if no indexer could tell."""
+def _faked():
     c = current_app.config
-    if c["CHAIN_ADAPTERS"] == "fake":
-        key = f"{txid}:{vout}"
-        if key in c.setdefault("FAKE_INSCRIPTIONS", {}):
-            return list(c["FAKE_INSCRIPTIONS"][key])
-        v = c.setdefault("FAKE_INSCRIBED", {}).get(key)
-        return None if v is None else (["fake" + "0" * 60 + "i0"] if v else [])
-    hit = _cache.get((txid, vout))
-    if hit and hit[0] > time.time():
-        return hit[1]
-    d, status = _get_json(f"/output/{txid}:{vout}")
-    if status == 404:
-        return None
-    ins = d.get("inscriptions") if isinstance(d, dict) else None
-    if not isinstance(ins, list):
-        return None
-    if not ins and d.get("spent") is not False:
+    return c["CHAIN_ADAPTERS"] == "fake" and not c.get("FAKE_BUT_REAL_INDEXER")
+
+
+def _on_coin(d):
+    """What an indexer's /output answer says is on a coin, in a form two answers can be compared in; None if it can't tell.
+    Only ÐAWG's answers have `drc20_transfers`; without it we don't know that tokens were even looked at."""
+    ins, dunes = d.get("inscriptions"), d.get("runes")
+    if not isinstance(ins, list) or not ins and d.get("spent") is not False:
         # An indexer that hasn't reached this coin's block yet answers "no Doginals, spent". The coins we ask about are
         # unspent, so that isn't a "no": it's "don't know" (and isn't remembered, so it's asked again).
         return None
-    ids = [str(i) for i in ins if isinstance(i, str)][:50]
+    aware = isinstance(d.get("drc20_transfers"), list) and isinstance(dunes, dict)
+    return {"ids": sorted(str(i) for i in ins if isinstance(i, str)),
+            "dunes": {str(n): str(p.get("amount")) for n, p in dunes.items() if isinstance(p, dict)} if aware else None,
+            "transfers": sorted((str(t.get("id")), str(t.get("ticker")), str(t.get("amount"))) for t in d["drc20_transfers"] if isinstance(t, dict)) if aware else None}
+
+
+def output_info(txid, vout):
+    """Everything on one coin: {ids, dunes, transfers}, or None if no indexer could tell. `dunes` and `transfers` are None
+    when the indexer doesn't follow tokens."""
+    c = current_app.config
+    if _faked():
+        key = f"{txid}:{vout}"
+        if key in c.setdefault("FAKE_INSCRIPTIONS", {}):
+            ids = list(c["FAKE_INSCRIPTIONS"][key])
+        else:
+            v = c.setdefault("FAKE_INSCRIBED", {}).get(key)
+            if v is None:
+                return None
+            ids = ["fake" + "0" * 60 + "i0"] if v else []
+        return {"ids": ids, "dunes": c.setdefault("FAKE_DUNES", {}).get(key, {}), "transfers": []}
+    hit = _cache.get((txid, vout))
+    if hit and hit[0] > time.time():
+        return hit[1]
+    path, seen, first = f"/output/{txid}:{vout}", None, None
+    for d, status in _answers(path):
+        if status == 404:
+            return None                             # Core doesn't know this transaction
+        got = _on_coin(d) if isinstance(d, dict) else None
+        if got is None:
+            continue
+        if not two_must_agree():
+            seen = got
+            break
+        if first is None:
+            first = got
+            continue
+        if got["ids"] != first["ids"] or None not in (got["dunes"], first["dunes"]) and (got["dunes"], got["transfers"]) != (first["dunes"], first["transfers"]):
+            _disagreed(path)
+            _disputed[(txid, vout)] = time.time() + 600
+            return None
+        seen = got if got["dunes"] is not None else first
+        break
+    if seen is None:
+        return None
+    seen = {**seen, "ids": seen["ids"][:50]}
     if len(_cache) > 20000:
         _cache.clear()
-    _cache[(txid, vout)] = (time.time() + (3600 if ids else 600), ids)
-    return ids
+        _disputed.clear()
+    _cache[(txid, vout)] = (time.time() + (3600 if seen["ids"] or seen["dunes"] else 600), seen)
+    return seen
+
+
+def _disagreed(path):
+    current_app.logger.error("two indexers disagree about %s", path)
+    try:
+        from . import network
+        network._set_state("disagree", None)                # so ÐWallet stops saying "checked by two indexers"
+    except Exception:
+        current_app.logger.exception("couldn't note the disagreement")
+
+
+def disputed(txid, vout):
+    """Two indexers gave different answers about this coin a moment ago, so one of them saw something on it: never spend it."""
+    return _disputed.get((txid, vout), 0) > time.time()
+
+
+def known_dunes(txid, vout):
+    """Dunes on a coin we looked at a moment ago (nothing is asked): {} or None if there's nothing on record."""
+    if _faked():
+        return current_app.config.setdefault("FAKE_DUNES", {}).get(f"{txid}:{vout}")
+    hit = _cache.get((txid, vout))
+    return hit[1]["dunes"] if hit else None
+
+
+def output_ids(txid, vout):
+    """Inscription ids on one coin: a list (maybe empty), or None if no indexer could tell."""
+    i = output_info(txid, vout)
+    return None if i is None else i["ids"]
 
 
 def inscribed(txid, vout):
@@ -149,7 +258,7 @@ def inscribed(txid, vout):
 def output_state(txid, vout):
     """{'spent': bool, 'inscriptions': [...], 'address': str, 'value': koinu or None} from the indexer, or None."""
     c = current_app.config
-    if c["CHAIN_ADAPTERS"] == "fake":
+    if _faked():
         key = f"{txid}:{vout}"
         return {"spent": key in c.setdefault("FAKE_SPENT", set()), "inscriptions": output_ids(txid, vout) or [],
                 "address": c.setdefault("FAKE_OUTPUT_ADDRESS", {}).get(key), "value": c.setdefault("FAKE_OUTPUT_VALUE", {}).get(key)}
@@ -164,7 +273,7 @@ def output_state(txid, vout):
 def inscription(iid):
     """Public details of one Doginal: number, content type, where it sits (satpoint) and its coin's value."""
     c = current_app.config
-    if c["CHAIN_ADAPTERS"] == "fake":
+    if _faked():
         return c.setdefault("FAKE_INSCRIPTION_META", {}).get(iid)
     d, _ = _get_json(f"/inscription/{iid}")
     if not isinstance(d, dict):
@@ -181,7 +290,7 @@ CONTENT_MAX = 4 * 1024 * 1024
 def content(iid):
     """(content_type, bytes) of a Doginal for display, only for safe types and sizes; None otherwise."""
     c = current_app.config
-    if c["CHAIN_ADAPTERS"] == "fake":
+    if _faked():
         return c.setdefault("FAKE_CONTENT", {}).get(iid)
     headers = {}
     if c.get("DOGINALS_INDEXER_TOKEN"):

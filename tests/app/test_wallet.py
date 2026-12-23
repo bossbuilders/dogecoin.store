@@ -168,7 +168,7 @@ def test_indexer_that_has_not_reached_a_coin_is_not_believed(app, monkeypatch):
     """A lagging ord-dogecoin answers "inscriptions: [], spent: true" for a coin it hasn't indexed yet."""
     from store import walletchain
     ans = {"inscriptions": [], "spent": True}
-    monkeypatch.setattr(walletchain, "_get_json", lambda path: (ans, 200))
+    monkeypatch.setattr(walletchain, "_answers", lambda path: iter([(ans, 200)]))
     app.config["CHAIN_ADAPTERS"] = "blockcypher"
     walletchain._cache.clear()
     with app.app_context():

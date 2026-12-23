@@ -232,7 +232,7 @@ def test_keys_scopes_and_limits(app, client, net):
     t, key = net.tenant("Acme")
     for bad in ("", "Bearer x", key[:-1] + ("A" if key[-1] != "A" else "B"), "dk_" + "0" * 12 + "_" + "a" * 43):
         assert net.api(bad, "/jobs/x").status_code == 401
-    assert key.split("_")[2] not in str([tuple(r) for r in net.sql("SELECT * FROM dnode_service_keys")])
+    assert key.split("_", 2)[2] not in str([tuple(r) for r in net.sql("SELECT * FROM dnode_service_keys")])
     with app.app_context():
         ro = K.new_key(t, "read", ["jobs:read"])
         with pytest.raises(K.CloudError):

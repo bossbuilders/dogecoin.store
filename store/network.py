@@ -40,7 +40,7 @@ NODE_LAG_OK = 30          # blocks a node may be behind and still count as synce
 PAIR_SECS = 3600
 TOKEN_DAYS = 365
 NAME_RE = re.compile(r"[^\w .\-']")
-PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
+PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
 _recent_paths = deque(maxlen=50)          # recent questions, reused for spot checks
 
 
@@ -372,12 +372,47 @@ def _decode(rep):
     return rep["status"], str(rep.get("ctype") or "").split(";")[0].strip().lower(), body
 
 
+def _meaning(path, got, tokens=True):
+    """What an answer says, so different indexers that agree count as agreeing. With tokens=False, only what every kind of
+    indexer knows about a coin."""
+    if got[0] == 200 and path.startswith(("/output/", "/inscription/")):
+        try:
+            d = json.loads(got[2])
+            if path.startswith("/output/"):
+                said = [sorted(d["inscriptions"]), d.get("value"), d.get("spent")]
+                if tokens:
+                    said += [d.get("runes"), d["drc20_transfers"]] if "drc20_transfers" in d else ["tokens not followed"]
+            else:
+                said = [d.get("id"), d.get("number"), d.get("satpoint"), d.get("value"), d.get("content_type")]
+            return json.dumps([200, said], sort_keys=True)
+        except (ValueError, KeyError, TypeError):
+            pass
+    return f"{got[0]} {got[1]} {hashlib.sha256(got[2]).hexdigest()}"
+
+
+def _elect(path, answers, need):
+    """The answer at least `need` nodes, and more than half, agree on; None otherwise."""
+    for tokens in (True, False):
+        votes = {}
+        for got in answers:
+            votes.setdefault(_meaning(path, got, tokens), []).append(got)
+        best = max(votes.values(), key=len, default=[])
+        if len(best) >= need and len(best) > len(answers) / 2:
+            if tokens:
+                return best[0]
+            # They agree on the Doginals but not on tokens: pass on an answer that doesn't claim to know about tokens.
+            plain = [g for g in best if b"drc20_transfers" not in g[2]]
+            return plain[0] if plain else None
+    return None
+
+
 def ask(path):
     """Ask the network. Returns (status, content_type, bytes) that a trusted node gave, or that enough community nodes
     agree on; None otherwise."""
     if not PATH_RE.match(path) or path.startswith(("/block/", "/txchain/")) or not current_app.config.get("NETWORK_HUB_SECRET"):
         return None
-    _recent_paths.append(path)
+    if not path.startswith(("/api/", "/status")):   # those change with every block, so honest nodes can differ for a moment
+        _recent_paths.append(path)
     rows = [r for r in nodes() if online(r) and index_ready(r)]
     trusted = [r["public_id"] for r in rows if r["trusted"]]
     if trusted:
@@ -392,14 +427,7 @@ def ask(path):
         return None
     secrets.SystemRandom().shuffle(community)
     replies = _hub_ask(community[:max(need + 2, 5)], path)
-    votes = {}
-    for rep in replies.values():
-        got = _decode(rep)
-        if got and got[0] in (200, 404):
-            key = (got[0], got[1], hashlib.sha256(got[2]).hexdigest())
-            votes.setdefault(key, []).append(got)
-    best = max(votes.values(), key=len, default=[])
-    return best[0] if len(best) >= need and len(best) > sum(len(v) for v in votes.values()) / 2 else None
+    return _elect(path, [g for g in map(_decode, replies.values()) if g and g[0] in (200, 404)], need)
 
 
 def check_nodes():
@@ -417,11 +445,11 @@ def check_nodes():
             break
     if not ref:
         return 0
-    want = (ref[0], hashlib.sha256(ref[2]).hexdigest())
+    want = _meaning(path, ref, tokens=False)
     replies = _hub_ask([r["public_id"] for r in community], path)
     for r in community:
         got = _decode(replies.get(r["public_id"]))
-        ok = bool(got) and (got[0], hashlib.sha256(got[2]).hexdigest()) == want
+        ok = bool(got) and _meaning(path, got, tokens=False) == want
         execute(f"UPDATE network_nodes SET {'checks_ok' if ok else 'checks_bad'} = {'checks_ok' if ok else 'checks_bad'} + 1 WHERE id=?", (r["id"],))
     return len(community)
 

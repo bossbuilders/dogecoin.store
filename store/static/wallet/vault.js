@@ -78,9 +78,22 @@ async function api(path, opts = {}) {
   if (!r.ok || !j.ok) throw Object.assign(new Error(j.error || 'Something went wrong. Try again.'), { sent: j.sent, waiting: !!j.waiting });
   return j;
 }
-export const coins = (address) => api(`/wallet/api/coins?address=${encodeURIComponent(address)}`);
-export async function send(hex, own, label) {
-  const r = await api('/wallet/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hex, own }) });
+// Coins once seen holding a Doginal or Dunes are remembered on this device, so they stay protected while the indexer is away.
+export async function coins(address) {
+  const r = await api(`/wallet/api/coins?address=${encodeURIComponent(address)}`), was = notes().held || {}, now = {};
+  for (const c of r.coins) {
+    const k = `${c.txid}:${c.vout}`, w = was[address]?.[k] || 0;                 // 1: Doginal, 2: Dunes
+    if (c.inscriptions == null && w & 1) c.inscriptions = true;
+    if (c.dunes == null && w & 2) c.dunes = true;
+    const v = (c.inscriptions === true ? 1 : 0) + (c.dunes === true ? 2 : 0);
+    if (v) now[k] = v;
+  }
+  if (JSON.stringify(was[address] || {}) !== JSON.stringify(now)) note((n) => { n.held = { ...(n.held || {}), [address]: now }; });
+  return r;
+}
+// dunes: true says "yes, this is meant to move Dunes"; the store refuses to spend coins holding them otherwise.
+export async function send(hex, own, label, { dunes = false } = {}) {
+  const r = await api('/wallet/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hex, own, ...(dunes ? { dunes: true } : {}) }) });
   if (label && r.txid) labelTx(r.txid, label);
   return r;
 }
@@ -89,9 +102,9 @@ export function labelTx(txid, label) { note((n) => { n.labels = { ...(n.labels |
 export const history = (addrs) => api(`/wallet/api/history?addresses=${encodeURIComponent(addrs.join(','))}`);
 
 export function summarize(list) {
-  let total = 0n, free = 0n, prot = 0n, ins = 0;
-  for (const c of list) { const k = BigInt(c.koinu); total += k; if (W.spendable(c)) free += k; else prot += k; if (c.inscriptions === true) ins++; }
-  return { total, free, prot, ins };
+  let total = 0n, free = 0n, prot = 0n, ins = 0, dunes = 0;
+  for (const c of list) { const k = BigInt(c.koinu); total += k; if (W.spendable(c)) free += k; else prot += k; if (c.inscriptions === true) ins++; if (c.dunes === true) dunes++; }
+  return { total, free, prot, ins, dunes };
 }
 
 // Build, sign and send a payment from the spending key, with the server's limits checked first.
@@ -104,6 +117,9 @@ export async function pay(keys, { to, koinu, fee = null, opReturn = null, feePer
 export const explorer = (txid) => `https://blockchair.com/dogecoin/transaction/${txid}`;
 
 export const doginals = (address) => api(`/wallet/api/doginals?address=${encodeURIComponent(address)}`);
+export const indexer = () => api('/wallet/api/indexer');
+export const myNodes = (body) => api('/wallet/api/mynodes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+export const tokens = (address) => api(`/wallet/api/tokens?address=${encodeURIComponent(address)}`);
 export const listing = (id) => api(`/wallet/api/listing/${encodeURIComponent(id)}`);
 const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 export const publishListing = (body) => post('/wallet/api/listings', body);

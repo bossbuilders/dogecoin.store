@@ -76,6 +76,7 @@
     <div class="dsw-card dsw-warn hidden" id="h-remind"><b>Check your backup</b>
       <span class="small" id="h-remind-t">Make sure your key file and passphrase really open this wallet. It takes a minute and needs no internet.</span>
       <div class="dsw-actions"><button class="btn sm" id="h-remind-go" type="button">Test my backup</button><button class="btn sm ghost" id="h-remind-later" type="button">Later</button></div></div>
+    <p class="dsw-state" id="h-status" role="status"></p>
     <div class="dsw-card dsw-bal">
       <div class="dsw-row"><span class="muted small">Spending</span><button class="btn sm ghost" id="h-eye" type="button" aria-pressed="false" aria-label="Hide balances">Hide</button></div>
       <b id="h-bal" class="amt">…</b>
@@ -90,6 +91,10 @@
       <div class="dsw-addr"><code id="v-addr"></code><button class="btn sm ghost" type="button" data-copy="v-addr">Copy</button></div>
       <p class="small muted" id="v-ins"></p>
     </div>
+    <div class="dsw-card hidden" id="h-tokens"><b>Tokens</b>
+      <span class="small muted" id="tk-status"></span>
+      <ul class="dsw-list" id="tk-pending"></ul>
+      <ul class="dsw-list" id="tk-list"></ul></div>
     <div class="dsw-card"><div class="dsw-row"><b>Activity</b><button class="btn sm ghost" id="h-history" type="button">See all</button></div>
       <ul class="dsw-tx" id="h-tx"></ul></div>
     <div class="dsw-card"><div class="dsw-row"><b>Shared wallets</b><button class="btn sm" id="h-tnew" type="button">New</button></div>
@@ -107,6 +112,7 @@
       <div class="dsw-row"><b>Doginals</b><span class="muted small" id="dg-status"></span></div>
       <div class="dsw-dg" id="dg-grid"></div>
     </div>
+    <div class="dsw-card hidden" id="h-node"><b>Your Ðnode</b><ul class="dsw-list" id="h-node-list"></ul></div>
     <div class="dsw-recv hidden" id="h-qr-box"><img id="h-qr" alt="QR code for your spending address"><p class="small muted">Send DOGE to this address. Send Doginals to your vault address.</p></div>
     <div class="dsw-actions">
       <button class="btn sm ghost" id="h-sign" type="button">Sign / verify</button>
@@ -149,9 +155,30 @@
     <button class="btn ghost block" id="cf-back" type="button">Back</button>
   </section>
 
+  <section id="v-token" class="hidden">
+    <h1 id="tk-name"></h1>
+    <dl class="dsw-sum" id="tk-about"></dl>
+    <div id="tk-form">
+      <div class="field"><label for="tk-to">To (Dogecoin address)</label><input id="tk-to" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="tk-amt">Amount</label><input id="tk-amt" inputmode="decimal" autocomplete="off">
+        <button class="btn sm ghost" id="tk-all" type="button">All</button></div>
+      <p class="small muted" id="tk-how"></p>
+      <button class="btn block" id="tk-review" type="button">Review</button>
+    </div>
+    <div id="tk-check" class="hidden">
+      <dl class="dsw-sum" id="tk-sum"></dl>
+      <p class="small dsw-warn hidden" id="tk-warn" role="alert"></p>
+      <p class="small muted">Tokens can't be called back. Check that the other side's wallet supports them.</p>
+      <button class="btn block" id="tk-go" type="button">Send now</button>
+      <button class="btn ghost block" id="tk-edit" type="button">Change</button>
+    </div>
+    <button class="btn ghost block" id="tk-back" type="button">Back to wallet</button>
+  </section>
+
   <section id="v-doginal" class="hidden">
     <div class="dsw-dg-big" id="dd-art"></div>
     <p class="small muted"><span id="dd-where"></span> · <code id="dd-id"></code></p>
+    <p class="small dsw-warn hidden" id="dd-carries"></p>
     <p class="note hidden" id="dd-shared">This coin carries more than one Doginal: moving or selling it moves them all.</p>
     <div class="dsw-card" id="dd-move-box"><b>Move to your vault</b><span class="small muted">Keeps it away from payments. Costs a small network fee.</span>
       <button class="btn ghost" id="dd-move" type="button">Move to vault</button></div>
@@ -345,6 +372,7 @@
     <div id="mv-3" class="hidden">
       <dl class="dsw-sum" id="mv-sum"></dl>
       <p class="small muted">Coins that hold (or may hold) a Doginal each go whole to the new vault, so every Doginal arrives intact. This can't be undone.</p>
+      <p class="small muted">DRC-20 balances belong to the address, not to a coin, so they stay on the old address unless you send them first.</p>
       <button class="btn block" id="mv-go" type="button">Move everything now</button>
     </div>
     <button class="btn ghost block" id="mv-back" type="button">Cancel</button>
