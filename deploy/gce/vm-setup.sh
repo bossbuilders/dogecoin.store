@@ -13,6 +13,7 @@ ENVN="$(md attributes/store-env)"; ENVN="${ENVN:-staging}"
 HOST="$(md attributes/store-host)"; HOST="${HOST:-staging.dogecoin.store}"
 BRANCH="$(md attributes/setup-branch)"; BRANCH="${BRANCH:-main}"
 RELEASE="$(md attributes/release)"
+SETUP_COPY=/root/vm-setup.sh
 APP=/opt/dogecoin-store DATA=/var/lib/dogecoin-store ETC=/etc/dogecoin-store
 if [ "$ENVN" = "production" ] && [ -z "$RELEASE" ]; then
   echo "production needs an approved release tag in metadata 'release'; refusing to deploy"; exit 1
@@ -51,8 +52,57 @@ flask_() { (cd "$APP" && sudo -u dogestore env $(grep -v '^#' "$ETC/store.env" |
 cd "$APP"
 if [ -f "$DATA/store.sqlite" ] && [ -x .venv/bin/flask ]; then flask_ backup || echo "backup failed (continuing)"; fi
 
+# --- GitHub access (tests/app/test_server_access.py runs this block)
+# The repository can be private. This machine makes its own key; only the public half is ever shown.
+# Add that public half on GitHub (repo Settings > Deploy keys, write access OFF). Until GitHub accepts it,
+# the public https address keeps being used, so nothing changes for a public repository.
+KEY="$ETC/github_deploy_key"
+KNOWN="$ETC/github_known_hosts"
+if [ ! -f "$KEY" ]; then
+  ssh-keygen -q -t ed25519 -N '' -C "$(hostname) read-only" -f "$KEY" || echo "could not make a GitHub key (continuing)"
+fi
+if [ -f "$KEY" ]; then chown dogestore: "$KEY"; chmod 600 "$KEY"; chmod 644 "$KEY.pub"; fi
+# GitHub's own server key, as published at https://api.github.com/meta
+echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$KNOWN"
+chmod 644 "$KNOWN"
+sudo -u dogestore git config core.sshCommand "ssh -F /dev/null -i $KEY -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KNOWN"
+if sudo -u dogestore git ls-remote -q git@github.com:bossbuilders/dogecoin.store.git HEAD >/dev/null 2>&1; then
+  sudo -u dogestore git remote set-url origin git@github.com:bossbuilders/dogecoin.store.git
+  echo "GITHUB ACCESS: OK, this server can read the code with its own key"
+else
+  echo "GITHUB ACCESS: NOT SET UP. Add this as a read-only deploy key on GitHub:"
+  echo "    $(cat "$KEY.pub" 2>/dev/null || echo "(no key on this server yet)")"
+fi
+
+# Boot command that also works with a private repository. VM metadata startup-script:
+#   #!/bin/bash
+#   bash /usr/local/sbin/dogecoin-store-update
+cat > "${UPDATER:=/usr/local/sbin/dogecoin-store-update}" <<UPD
+#!/usr/bin/env bash
+# Written by deploy/gce/vm-setup.sh. Gets the newest setup script with this server's own key, then runs it.
+# If GitHub can't be reached, the last good setup script runs instead.
+B="\$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/attributes/setup-branch 2>/dev/null || true)"
+B="\${B:-gce-staging}"
+cd "$APP" || exit 1
+if sudo -u dogestore env GIT_TERMINAL_PROMPT=0 git fetch -q origin "+refs/heads/\$B:refs/remotes/origin/\$B" &&
+   sudo -u dogestore git show "origin/\$B:deploy/gce/vm-setup.sh" > "$SETUP_COPY.new" &&
+   [ -s "$SETUP_COPY.new" ] && bash -n "$SETUP_COPY.new"; then
+  mv "$SETUP_COPY.new" "$SETUP_COPY"
+else
+  rm -f "$SETUP_COPY.new"
+  echo "could not get a new setup script from GitHub; using the last one"
+fi
+exec bash "$SETUP_COPY"
+UPD
+chmod 755 "$UPDATER"
+
 # Code: staging tracks its branch; production runs one approved release tag
-sudo -u dogestore git fetch -q --tags origin
+FETCHED=1
+sudo -u dogestore env GIT_TERMINAL_PROMPT=0 git fetch -q --tags origin || { FETCHED=0; echo "GITHUB ACCESS: could not download updates"; }
+if [ "$FETCHED" = 0 ] && [ "$ENVN" = "production" ] && ! sudo -u dogestore git rev-parse -q --verify "refs/tags/$RELEASE" >/dev/null; then
+  echo "release $RELEASE is not on this server and could not be downloaded; leaving the current version running"; exit 1
+fi
+# --- end GitHub access
 if [ "$ENVN" = "production" ]; then
   sudo -u dogestore git checkout -q "refs/tags/$RELEASE"
 else

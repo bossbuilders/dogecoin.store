@@ -60,6 +60,23 @@ sudo systemctl restart dogecoin-store           # migrations run on start
 curl -fsS https://dogecoin.store/healthz
 ```
 
+### Google VM with a private repository
+
+The VM makes its own key at start and prints only the public half, in the serial port log, after `GITHUB ACCESS`.
+
+1. Start the VM once with this version of `deploy/gce/vm-setup.sh` on the setup branch.
+2. Copy the `ssh-ed25519 ...` line from the log. On GitHub: repo Settings > Deploy keys > Add deploy key. Leave **Allow write access off**.
+3. Set the VM's `startup-script` metadata to:
+   ```bash
+   #!/bin/bash
+   bash /usr/local/sbin/dogecoin-store-update
+   ```
+4. Stop, then Start. The log must say `GITHUB ACCESS: OK`. Only then make the repository private.
+
+If GitHub can't be reached, the VM starts the installed release with its last good setup script. A release tag that isn't on the VM is refused.
+To undo: make the repository public again and put the old `startup-script` back. A **new** VM can't download from a private
+repository until it has its own deploy key, so copy `vm-setup.sh` to it by hand the first time.
+
 ## Mac fallback host
 
 For keeping the store up if both cloud hosts are unavailable.
