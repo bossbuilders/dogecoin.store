@@ -481,9 +481,11 @@ export async function signAction(key, obj) {
 // ---------- inscribing (Doginals) ----------
 // Same format as apezord/doginals: the content is split into 240-byte parts and carried in the scriptSigs of a chain
 // of P2SH spends ("ord", number of parts, content type, then countdown + part ...). The last transaction sends a
-// 0.001 DOGE coin to `to`; that coin carries the new Doginal, whose id is <last txid>i0.
+// 0.01 DOGE coin to `to`; that coin carries the new Doginal, whose id is <last txid>i0.
+// The coin is 0.01 DOGE, not 0.001: nodes expect an extra 0.01 DOGE fee for every output under 0.01 DOGE (Dogecoin
+// Core's soft dust limit), which the small first transaction didn't pay, so busy nodes could drop it.
 // Nodes relay about 25 unconfirmed transactions in a row, so a chain longer than that is sent in parts, one block apart.
-export const INSCRIBE = { chunk: 240, payload: 1500, coin: 100_000n, maxTxs: 420, maxBytes: 500_000, perBlock: 24 };
+export const INSCRIBE = { chunk: 240, payload: 1500, coin: DUST, maxTxs: 420, maxBytes: 500_000, perBlock: 24 };
 const OPC = { CHECKSIGVERIFY: 0xad, DROP: 0x75, TRUE: 0x51, HASH160: 0xa9, EQUAL: 0x87 };
 const numPush = (n) => (n === 0 ? Uint8Array.of(0) : n <= 16 ? Uint8Array.of(0x50 + n) : n < 128 ? Uint8Array.of(1, n) : Uint8Array.of(2, n % 256, Math.floor(n / 256)));
 

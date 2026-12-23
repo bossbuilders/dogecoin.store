@@ -178,7 +178,7 @@ test('inscribing: a chain of transactions that carries the file and pays the vau
     assert.ok(t.vin[0].script.length <= 1650, 'scriptSig stays standard');
   }
   const last = W.parseTx(r.hexes.at(-1));
-  assert.equal(last.vout[0].value, 100000n);
+  assert.equal(last.vout[0].value, W.DUST);
   assert.equal(await W.addressOfScript(last.vout[0].script), vault.address);
   const spent = 50n * W.KOINU - last.vout.slice(1).reduce((a, o) => a + o.value, 0n);
   assert.equal(spent, r.total);
@@ -205,6 +205,28 @@ test('inscribing: a chain of transactions that carries the file and pays the vau
   const r2 = await W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'application/json', data: land });
   assert.equal(r2.txCount, 2);
   assert.deepEqual(W.readInscription(r2.hexes).data, land);
+});
+
+// Dogecoin Core's relay rule (GetDogecoinMinRelayFee): 0.001 DOGE/kB, plus 0.01 DOGE for every output under 0.01 DOGE.
+test('inscribing: every transaction in the chain pays what nodes ask to relay it', async () => {
+  const k = await W.generateKey(), vault = await W.generateKey(), feeTo = await W.generateKey();
+  const coin = 50n * W.KOINU;
+  const utxos = [{ txid: 'aa'.repeat(32), vout: 0, koinu: String(coin), inscriptions: false }];
+  for (const size of [60, 1000, 5000, 100000]) {
+    for (const storeFee of [null, { address: feeTo.address, koinu: W.KOINU }]) {
+      const data = Uint8Array.from({ length: size }, (_, i) => i % 251);
+      const r = await W.buildInscription({ key: k, utxos, to: vault.address, contentType: 'image/png', data, storeFee });
+      let available = coin;                                  // what this transaction's inputs are worth
+      r.hexes.forEach((h, i) => {
+        const outs = W.parseTx(h).vout.map((o) => o.value);
+        const fee = available - outs.reduce((a, v) => a + v, 0n);
+        const small = BigInt(outs.filter((v) => v < 1_000_000n).length);
+        const needed = (BigInt(h.length / 2) * 100_000n + 999n) / 1000n + small * 1_000_000n;
+        assert.ok(fee >= needed, `${size} bytes, transaction ${i}: pays ${fee}, nodes ask ${needed}`);
+        available = outs[0] + (outs[1] ?? 0n);               // the next one spends the chain coin and the change
+      });
+    }
+  }
 });
 
 test('land parcels and coin splitting for big inscription batches', async () => {
