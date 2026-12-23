@@ -5,6 +5,7 @@
   dnode.py run                                                     # keep connected (the installer makes this a service)
   dnode.py status
   dnode.py share --cpu 2 --ram 4 --storage 50 --hours 22-7         # choose what this computer contributes (nothing by default)
+  dnode.py rebuild <manifest id> --out file                        # rebuild an asset from your own Dogecoin node alone
   dnode.py pause | resume | withdraw                               # stop for now, carry on, or leave the network
 
 What it does and doesn't do
@@ -35,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 VERSION = "1.2.0"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
-PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|blockcount)$")
+PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
 MAX_BODY = 4 * 1024 * 1024
 
 
@@ -230,6 +231,222 @@ def curl(url, body=None, token=None, timeout=40, raw=None, headers=()):
         return status, None
 
 
+# --- onchain (identical in store/onchain.py and deploy/node/dnode.py; a test compares them) ---
+import hashlib as _h
+
+ASSET_MAX_CHUNKS = 200
+
+
+def dsha(b):
+    return _h.sha256(_h.sha256(b).digest()).digest()
+
+
+def _varint(b, i):
+    if i >= len(b):
+        raise ValueError("cut short")
+    n = b[i]
+    if n < 253:
+        return n, i + 1
+    size = {253: 2, 254: 4, 255: 8}[n]
+    if i + 1 + size > len(b):
+        raise ValueError("cut short")
+    return int.from_bytes(b[i + 1:i + 1 + size], "little"), i + 1 + size
+
+
+def parse_tx(b, i=0, witness=False):
+    """One transaction at offset i. Returns (inputs [(txid, vout, script)], number of outputs, end)."""
+    start = i
+    i += 4
+    n, i = _varint(b, i)
+    wit = False
+    if n == 0 and witness:                       # only a merge-mined parent coinbase can look like this
+        if b[i:i + 1] != b"\x01":
+            raise ValueError("bad transaction")
+        wit, (n, i) = True, _varint(b, i + 1)
+    if not 0 < n <= 20000:
+        raise ValueError("bad transaction")
+    vin = []
+    for _ in range(n):
+        txid, vout = b[i:i + 32][::-1].hex(), int.from_bytes(b[i + 32:i + 36], "little")
+        size, i = _varint(b, i + 36)
+        vin.append((txid, vout, b[i:i + size]))
+        i += size + 4
+    outs, i = _varint(b, i)
+    if not 0 < outs <= 20000:
+        raise ValueError("bad transaction")
+    for _ in range(outs):
+        size, i = _varint(b, i + 8)
+        i += size
+    if wit:
+        for _ in range(n):
+            items, i = _varint(b, i)
+            for _ in range(min(items, 20000)):
+                size, i = _varint(b, i)
+                i += size
+    i += 4
+    if i > len(b) or i - start < 60:
+        raise ValueError("cut short")
+    return vin, outs, i
+
+
+def read_block(raw, want_hash):
+    """The transaction ids of a raw block, after checking the header hashes to `want_hash` and commits to every one of
+    them. Merge-mining data is skipped, not judged: proof of work is the Dogecoin node's job."""
+    if len(raw) < 141 or dsha(raw[:80])[::-1].hex() != want_hash:
+        raise ValueError("not that block")
+    i = 80
+    if int.from_bytes(raw[:4], "little") & 0x100:
+        _, _, i = parse_tx(raw, i, witness=True)
+        i += 32
+        for _ in range(2):
+            n, i = _varint(raw, i)
+            i += 32 * n + 4
+        i += 80
+    n, i = _varint(raw, i)
+    if not 0 < n <= 20000:
+        raise ValueError("bad block")
+    ids = []
+    for _ in range(n):
+        _, _, end = parse_tx(raw, i)
+        ids.append(dsha(raw[i:end]))
+        i = end
+    if i != len(raw) or len(set(ids)) != len(ids):
+        raise ValueError("bad block")
+    level = ids
+    while len(level) > 1:
+        if len(level) % 2:
+            level = level + [level[-1]]
+        level = [dsha(level[k] + level[k + 1]) for k in range(0, len(level), 2)]
+    if level[0] != raw[36:68]:
+        raise ValueError("transactions don't match the header")
+    return [t[::-1].hex() for t in ids]
+
+
+def _pushes(s):
+    out, i = [], 0
+    while i < len(s):
+        op, i = s[i], i + 1
+        if op == 0:
+            size = 0
+        elif 0x51 <= op <= 0x60:
+            out.append(bytes([op - 0x50]))
+            continue
+        elif op < 0x4c:
+            size = op
+        elif op in (0x4c, 0x4d):
+            w = op - 0x4b
+            size, i = int.from_bytes(s[i:i + w], "little"), i + w
+        else:
+            raise ValueError("not an inscription")
+        if i + size > len(s):
+            raise ValueError("not an inscription")
+        out.append(s[i:i + size])
+        i += size
+    return out
+
+
+def read_inscription(iid, get_raw, max_txs=420):
+    """Rebuild one inscription from raw transactions. get_raw(txid) may be anyone: each answer is hashed.
+    Returns (content type, bytes, [txids, first to last])."""
+    m = re.fullmatch(r"([0-9a-f]{64})i0", str(iid))
+    if not m:
+        raise ValueError("not an inscription id")
+    txid, parts, ids = m[1], [], []
+    while True:
+        raw = get_raw(txid)
+        if not raw or dsha(raw)[::-1].hex() != txid:
+            raise ValueError(f"transaction {txid[:12]} is missing or wrong")
+        vin, _, end = parse_tx(raw)
+        if end != len(raw):
+            raise ValueError("bad transaction")
+        items = _pushes(vin[0][2])[:-2]            # the last two are the signature and the lock script
+        parts.insert(0, items)
+        ids.insert(0, txid)
+        if items and items[0] == b"ord":
+            break
+        if not items or len(ids) > max_txs:
+            raise ValueError("not an inscription")
+        txid = vin[0][0]
+    flat = [p for piece in parts for p in piece]
+    if len(flat) < 5 or len(flat) % 2 == 0:
+        raise ValueError("not an inscription")
+    count, body = int.from_bytes(flat[1], "little"), flat[3:]
+    if count != len(body) // 2 or [int.from_bytes(x, "little") for x in body[::2]] != list(range(count - 1, -1, -1)):
+        raise ValueError("parts are missing or out of order")
+    return flat[2].decode("utf-8", "replace"), b"".join(body[1::2]), ids
+
+
+def asset_root(hashes):
+    """Merkle root over the parts' SHA-256 hashes (an odd one moves up unchanged)."""
+    level = [bytes.fromhex(x) for x in hashes]
+    while len(level) > 1:
+        level = [_h.sha256(b"\x01" + level[k] + level[k + 1]).digest() if k + 1 < len(level) else level[k] for k in range(0, len(level), 2)]
+    return level[0].hex()
+
+
+def read_manifest(data):
+    """Check an asset manifest (version 1) and return it. Raises ValueError with the reason."""
+    if len(data) > 100_000:
+        raise ValueError("manifest too big")
+    m = json.loads(data)
+    hx = lambda v: isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)
+    num = lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0
+    if not isinstance(m, dict) or m.get("p") != "dnode" or m.get("op") != "asset" or m.get("v") != 1 or m.get("network") != "dogecoin":
+        raise ValueError("not a Dnode asset manifest")
+    chunks = m.get("chunks")
+    if not isinstance(chunks, list) or not 0 < len(chunks) <= ASSET_MAX_CHUNKS or not num(m.get("size")) or not hx(m.get("sha256")):
+        raise ValueError("bad manifest")
+    for c in chunks:
+        if not isinstance(c, dict) or not re.fullmatch(r"[0-9a-f]{64}i0", str(c.get("id"))) or not hx(c.get("sha256")) or not num(c.get("size")):
+            raise ValueError("bad manifest")
+    if len({c["id"] for c in chunks}) != len(chunks) or sum(c["size"] for c in chunks) != m["size"] or m.get("root") != asset_root([c["sha256"] for c in chunks]):
+        raise ValueError("the manifest doesn't add up")
+    if not all(isinstance(m.get(k, ""), str) and len(m.get(k, "")) <= 200 for k in ("name", "type", "mime")):
+        raise ValueError("bad manifest")
+    return m
+
+
+def rebuild_asset(manifest_id, get_raw, progress=lambda done, total: None):
+    """The whole file, from transactions alone: manifest, then every part in order, each checked, then the full hash.
+    Returns (manifest, bytes)."""
+    _, data, _ = read_inscription(manifest_id, get_raw)
+    m = read_manifest(data)
+    out = []
+    for k, c in enumerate(m["chunks"]):
+        _, part, _ = read_inscription(c["id"], get_raw)
+        if len(part) != c["size"] or _h.sha256(part).hexdigest() != c["sha256"]:
+            raise ValueError(f"part {k + 1} doesn't match its hash")
+        out.append(part)
+        progress(k + 1, len(m["chunks"]))
+    whole = b"".join(out)
+    if _h.sha256(whole).hexdigest() != m["sha256"]:
+        raise ValueError("the file doesn't match its hash")
+    return m, whole
+
+def tx_chain(txid, rpc, most=420):
+    """An inscription's raw transactions, last to first, read from a Dogecoin node (txindex=1). None if it has none."""
+    out, size, height, t = [], 0, None, txid
+    while len(out) <= most and size < 3_000_000:
+        d = rpc("getrawtransaction", [t, 1])
+        if not isinstance(d, dict) or not isinstance(d.get("hex"), str):
+            return None
+        if not out and d.get("blockhash"):
+            b = rpc("getblockheader", [d["blockhash"]])
+            height = b.get("height") if isinstance(b, dict) else None
+        out.append(d["hex"])
+        size += len(d["hex"])
+        try:
+            vin, _, _ = parse_tx(bytes.fromhex(d["hex"]))
+            items = _pushes(vin[0][2])[:-2]
+        except (ValueError, IndexError):
+            break
+        if not items or items[0] == b"ord":
+            break
+        t = vin[0][0]
+    return {"txs": out, "height": height}
+# --- end onchain ---
+
+
 # ---------- pairing ----------
 def cmd_pair(a):
     store = a.store.rstrip("/")
@@ -354,9 +571,25 @@ def index_height(cfg):
     return _indexer["v"]
 
 
+def from_node(cfg, path):
+    """A raw block or an inscription's transactions, straight from the local Dogecoin node."""
+    kind, _, arg = path[1:].partition("/")
+    if kind == "block":
+        h = rpc(cfg, "getblockhash", [int(arg)])
+        raw = rpc(cfg, "getblock", [h, False]) if isinstance(h, str) else None
+        return (200, "application/octet-stream", bytes.fromhex(raw)) if isinstance(raw, str) else (404, "", b"")
+    d = tx_chain(arg, lambda m, p: rpc(cfg, m, p))
+    return (200, "application/json", json.dumps(d).encode()) if d else (404, "", b"")
+
+
 def answer(cfg, job):
     path = str(job.get("path") or "")
-    if not PATH_RE.match(path) or cfg.get("no_indexer"):
+    if PATH_RE.match(path) and path.startswith(("/block/", "/txchain/")):
+        try:
+            st, ct, body = from_node(cfg, path)
+        except ValueError:
+            st, ct, body = 500, "", b""
+    elif not PATH_RE.match(path) or cfg.get("no_indexer"):
         st, ct, body = 400, "", b""
     else:
         st, ct, body = local_get(cfg, path)
@@ -575,6 +808,29 @@ def cmd_withdraw(a):
     print("Withdrawn. Your Dogecoin node and its data are untouched. Run the installer again to rejoin.")
 
 
+def cmd_rebuild(a):
+    """Rebuild a multi-part asset from this computer's own Dogecoin node: no store, no indexer, no other server."""
+    cfg = load()
+    cfg.update({k: v for k, v in (("conf", a.conf), ("datadir", a.datadir)) if v})
+    have = {}
+
+    def get_raw(txid):
+        if txid not in have:
+            d = tx_chain(txid, lambda m, p: rpc(cfg, m, p))
+            have.update({dsha(bytes.fromhex(t))[::-1].hex(): bytes.fromhex(t) for t in (d or {}).get("txs", [])})
+        return have.get(txid)
+    if os.path.exists(a.out):
+        sys.exit(f"{a.out} already exists.")
+    try:
+        m, data = rebuild_asset(a.id, get_raw, lambda k, n: print(f"  part {k} of {n} checked", flush=True))
+    except ValueError as e:
+        sys.exit(f"Couldn't rebuild it: {e}. (The node needs txindex=1 and the full chain.)")
+    with open(a.out, "xb") as f:
+        f.write(data)
+    print(f"Rebuilt {m.get('name') or 'the asset'}: {len(data):,} bytes, SHA-256 {m['sha256']} matches."
+          + (" It's encrypted: open it with its recovery code." if m.get("enc") else ""))
+
+
 def cmd_set(a):
     cfg = load()
     for k in ("conf", "datadir", "indexer"):
@@ -593,6 +849,9 @@ def main():
     sub.add_parser("run"); sub.add_parser("status")
     for name in ("pause", "resume", "withdraw"):
         sub.add_parser(name)
+    r = sub.add_parser("rebuild")
+    r.add_argument("id", help="the manifest's inscription id"); r.add_argument("--out", required=True)
+    r.add_argument("--conf"); r.add_argument("--datadir")
     c = sub.add_parser("share")
     c.add_argument("--cpu", type=int, help="processor cores"); c.add_argument("--ram", type=float, help="GB of memory")
     c.add_argument("--storage", type=int, help="GB of disk"); c.add_argument("--gpu", type=int, help="graphics cards")
@@ -604,7 +863,7 @@ def main():
         s.add_argument("--" + k)
     s.add_argument("--no-indexer", choices=("yes", "no"))
     a = ap.parse_args()
-    {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "share": cmd_share,
+    {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "share": cmd_share, "rebuild": cmd_rebuild,
      "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw}[a.cmd](a)
 
 

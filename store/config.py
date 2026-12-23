@@ -87,6 +87,8 @@ class Config:
         "wallet_inscribe": (600, 600),
         "network_claim": (240, 3600),
         "dnode_api": (1200, 600),
+        "dnode_asset": (30, 3600),
+        "dnode_asset_content": (60, 600),
         "register": (5, 3600),
         "checkout": (20, 600),
         "payment_check": (60, 300),

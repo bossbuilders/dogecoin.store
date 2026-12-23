@@ -123,6 +123,59 @@ def tip_height():
     raise ChainError("; ".join(errors))
 
 
+def block_hash(height):
+    """The block hash at a height, from our own node or the explorer."""
+    c = current_app.config
+    if c["CHAIN_ADAPTERS"] == "fake":
+        h = c.get("FAKE_HASHES", {}).get(height)
+        if not h:
+            raise ChainError("no fake block")
+        return h
+    if c.get("DOGE_RPC_URL"):
+        try:
+            return str(DogecoinRPC()._call("getblockhash", [height]))
+        except (ChainError, ValueError):
+            pass
+    tok = c.get("BLOCKCYPHER_TOKEN")
+    try:
+        r = requests.get(f"https://api.blockcypher.com/v1/doge/main/blocks/{int(height)}", timeout=c["CHAIN_TIMEOUT"],
+                         params={"limit": 1, "txstart": 0, **({"token": tok} if tok else {})})
+        d = r.json() if r.status_code == 200 else {}
+        if d.get("height") == height and isinstance(d.get("hash"), str) and len(d["hash"]) == 64:
+            return d["hash"]
+    except (requests.RequestException, ValueError):
+        pass
+    raise ChainError("block hash unavailable")
+
+
+def raw_block(hash_):
+    c = current_app.config
+    if c["CHAIN_ADAPTERS"] == "fake" or not c.get("DOGE_RPC_URL"):
+        raise ChainError("no node of our own")
+    try:
+        return bytes.fromhex(DogecoinRPC()._call("getblock", [hash_, False]))
+    except (TypeError, ValueError) as e:
+        raise ChainError(str(e))
+
+
+def tx_chain(txid):
+    """{'txs': [raw hex, last first], 'height'}: an inscription's transactions, from our own node."""
+    from .onchain import tx_chain as walk
+    c = current_app.config
+    if c["CHAIN_ADAPTERS"] == "fake" or not c.get("DOGE_RPC_URL"):
+        raise ChainError("no node of our own")
+
+    def ask(method, params):
+        try:
+            return DogecoinRPC()._call(method, params)
+        except ChainError:
+            return None
+    d = walk(txid, ask)
+    if not d:
+        raise ChainError("transaction not found")
+    return d
+
+
 class FakeChain:
     """Test adapter: outputs come from app.config['FAKE_CHAIN'][address]."""
     name = "fake"

@@ -64,6 +64,10 @@ DEFAULTS = {
                        "When no trusted indexer answers, this many community indexers must give the same answer. Otherwise the wallet stays in safe mode."),
     "network_max_index_lag": ("int", 6, "Ðnode: blocks an indexer may be behind",
                               "An indexer further behind than this isn't asked about Doginals until it catches up."),
+    "dnode_asset_max_mb": ("int", 5, "Largest multi-part asset (MB)",
+                           "Files over 500 KB are inscribed in parts with a manifest. About 13 DOGE in network fees per MB."),
+    "dnode_asset_confirmations": ("int", 6, "Confirmations before an asset counts as published",
+                                  "Every part and the manifest must be in a block at least this deep."),
     "network_payouts_enabled": ("bool", False, "Ðnode payouts on",
                                 "Keep off: points only measure time online, which a dishonest node can fake. "
                                 "Payouts come back when rewards are based on verified work."),

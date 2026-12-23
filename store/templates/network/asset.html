@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ a.name or 'Dogecoin asset' }} · {{ S.store_name }}{% endblock %}
+{% block main %}
+<section class="wrap section narrow" id="asset" data-url="{{ url_for('network.api_asset_content', mid=a.manifest_id) }}" data-sha="{{ a.sha256 or '' }}" data-enc="{{ 1 if a.encrypted else 0 }}" data-name="{{ a.name }}">
+  <h1>{% if a.encrypted %}Private asset{% else %}{{ a.name or 'Dogecoin asset' }}{% endif %}</h1>
+  {% if a.status == 'published' %}<p class="ok">Published: all {{ a.chunks|length }} parts are confirmed on Dogecoin and the file matches its hash.</p>
+  {% elif a.status == 'invalid' %}<p class="err">Not a valid asset. {{ a.detail }}</p>
+  {% else %}<p class="note">Not published yet. {{ a.detail or 'We’re checking it against Dogecoin.' }}</p>{% endif %}
+  <table class="net-table"><tbody>
+    <tr><td>Size</td><td>{{ '{:,}'.format(a.size) }} bytes in {{ a.chunks|length }} parts</td></tr>
+    <tr><td>SHA-256</td><td><code class="small">{{ a.sha256 or '—' }}</code></td></tr>
+    <tr><td>Manifest</td><td><code class="small">{{ a.manifest_id }}</code></td></tr>
+  </tbody></table>
+  {% if a.status == 'published' %}
+    {% if a.encrypted %}<div class="field"><label for="asset-code">Recovery code (used only on this device)</label><input id="asset-code" autocomplete="off" spellcheck="false"></div>{% endif %}
+    <button class="btn" id="asset-get" type="button">{{ 'Open' if a.encrypted else 'Download and check' }}</button>
+  {% endif %}
+  <p id="asset-msg" class="small" role="status"></p>
+  <details class="net-more"><summary>Rebuild it without us</summary>
+    <p class="small">Anyone with a full Dogecoin node (<code>txindex=1</code>) can rebuild this file from the chain alone, even if this site is gone:</p>
+    <pre class="net-msg">python3 dnode.py rebuild {{ a.manifest_id }} --out file</pre>
+  </details>
+</section>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='js/dnode-asset.js') }}"></script>{% endblock %}

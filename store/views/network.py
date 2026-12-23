@@ -8,7 +8,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response, abort, current_app, jsonify, render_template, request, url_for
 
-from .. import dnode_auth, network, settings
+from .. import assets, dnode_auth, network, settings
 from ..security import audit, rate_limit
 
 bp = Blueprint("network", __name__, url_prefix="/network")
@@ -137,6 +137,48 @@ def api_withdraw(node, b):
     return jsonify(ok=True)
 
 
+# ---------- multi-part assets ----------
+@bp.get("/asset/<mid>")
+def asset_page(mid):
+    a = assets.get(mid)
+    if not _open() or not a:
+        abort(404)
+    return render_template("network/asset.html", a=a)
+
+
+@bp.post("/api/v1/assets")
+def api_asset_register():
+    if not _open():
+        abort(404)
+    rate_limit("dnode_asset")
+    try:
+        a = assets.register((request.get_json(silent=True) or {}).get("id"))
+    except assets.AssetError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, asset=a, url=url_for("network.asset_page", mid=a["manifest_id"]))
+
+
+@bp.get("/api/v1/assets/<mid>")
+def api_asset(mid):
+    a = assets.get(mid) if _open() else None
+    return jsonify(ok=True, asset=a) if a else (jsonify(ok=False, error="Unknown asset."), 404)
+
+
+@bp.get("/api/v1/assets/<mid>/content")
+def api_asset_content(mid):
+    """The verified file. Always a download with no type of its own: people inscribe anything, and it must never run here."""
+    if not _open():
+        abort(404)
+    rate_limit("dnode_asset_content")
+    try:
+        data = assets.content(mid)
+    except assets.AssetError as e:
+        return jsonify(ok=False, error=str(e)), 404
+    return Response(data, mimetype="application/octet-stream", headers={
+        "Content-Disposition": f'attachment; filename="{mid[:16]}.bin"', "Content-Security-Policy": "default-src 'none'; sandbox",
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400"})
+
+
 # ---------- hub -> store ----------
 @bp.post("/internal/sync")
 def internal_sync():
@@ -157,4 +199,6 @@ def internal_sync():
     removed = network.sync(body.get("online") or {}, hub["id"])
     if body.get("check"):
         network.check_nodes()
+        assets.check_history()
+        assets.check_pending()
     return jsonify(ok=True, removed=removed, keys=network.node_keys(), audience=hub["url"])

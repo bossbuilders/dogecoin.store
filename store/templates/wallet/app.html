@@ -183,8 +183,11 @@
   <section id="v-inscribe" class="hidden">
     <h1>Inscribe a Dogecoin asset</h1>
     <p class="small muted">A Dogecoin asset, also called a Doginal, is a file written onto Dogecoin itself: public and permanent. Cost: about 0.01 DOGE per KB in network fees, 0.001 DOGE that stays with the asset{% if ins_fee_koinu != '0' %}, and a Ð{{ ins_fee_doge }} Dogecoin.Store platform fee per asset{% endif %}.</p>
-    <div class="field"><label for="in-files">Files (up to 500 KB each; over 30 KB is sent one block at a time)</label>
-      <input id="in-files" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,text/plain,application/json,model/gltf-binary,.glb"></div>
+    <div class="field"><label for="in-files">Files (up to 500 KB each, or one file up to 5 MB sent in parts; over 30 KB is sent one block at a time)</label>
+      <input id="in-files" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,text/plain,application/json,model/gltf-binary,.glb,audio/*,video/*,application/pdf,.zip"></div>
+    <label class="small"><input id="in-private" type="checkbox"> Private: encrypt it on this device first (one file)</label>
+    <div class="hidden" id="in-code-box"><p class="small">This recovery code is the only way to open the file. We never see it and can't replace it. The encrypted file stays public on Dogecoin forever.</p>
+      <p><code id="in-code"></code></p><label class="small"><input id="in-code-ok" type="checkbox"> I saved this code somewhere safe</label></div>
     <details><summary class="small">Or write text / JSON</summary>
       <div class="field"><label for="in-type">Type</label><select id="in-type"><option value="text/plain;charset=utf-8">Text</option><option value="application/json">JSON</option></select></div>
       <div class="field"><label for="in-text">Content</label><textarea id="in-text" rows="5" spellcheck="false"></textarea></div>

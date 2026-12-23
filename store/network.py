@@ -40,7 +40,7 @@ NODE_LAG_OK = 30          # blocks a node may be behind and still count as synce
 PAIR_SECS = 3600
 TOKEN_DAYS = 365
 NAME_RE = re.compile(r"[^\w .\-']")
-PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|blockcount)$")
+PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
 _recent_paths = deque(maxlen=50)          # recent questions, reused for spot checks
 
 
@@ -287,6 +287,11 @@ def online(r, at=None):
     return r["status"] == "active" and r["last_seen"] is not None and (at or now()) - r["last_seen"] < ONLINE_SECS
 
 
+def paused(r):
+    p = query("SELECT paused FROM dnode_presence WHERE node_id=?", (r["id"],), one=True)
+    return bool(p and p["paused"])
+
+
 def reliable(r):
     """Leave out community nodes that fail spot checks (needs a few checks before judging)."""
     total = r["checks_ok"] + r["checks_bad"]
@@ -370,7 +375,7 @@ def _decode(rep):
 def ask(path):
     """Ask the network. Returns (status, content_type, bytes) that a trusted node gave, or that enough community nodes
     agree on; None otherwise."""
-    if not PATH_RE.match(path) or not current_app.config.get("NETWORK_HUB_SECRET"):
+    if not PATH_RE.match(path) or path.startswith(("/block/", "/txchain/")) or not current_app.config.get("NETWORK_HUB_SECRET"):
         return None
     _recent_paths.append(path)
     rows = [r for r in nodes() if online(r) and index_ready(r)]

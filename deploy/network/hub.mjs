@@ -14,7 +14,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-export const PATH_RE = /^\/(output\/[0-9a-f]{64}:\d{1,5}|inscription\/[0-9a-f]{64}i\d{1,6}|content\/[0-9a-f]{64}i\d{1,6}|blockcount)$/;
+export const PATH_RE = /^\/(output\/[0-9a-f]{64}:\d{1,5}|inscription\/[0-9a-f]{64}i\d{1,6}|content\/[0-9a-f]{64}i\d{1,6}|block\/\d{1,9}|txchain\/[0-9a-f]{64}|blockcount)$/;
 const b64u = (buf) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 export function checkToken(token, secret, nowSec = Math.floor(Date.now() / 1000)) {
