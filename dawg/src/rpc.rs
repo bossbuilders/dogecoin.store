@@ -151,6 +151,8 @@ pub fn q(s: &str) -> String {
 #[derive(Clone)]
 pub struct Conf {
     pub host: String,
+    /// Where Core keeps its block files.
+    pub blocks: std::path::PathBuf,
     auth: String,
 }
 
@@ -177,7 +179,8 @@ impl Conf {
             }
         };
         // Only ever this computer: Core's connection isn't encrypted.
-        Ok(Conf { host: format!("127.0.0.1:{}", get("rpcport").unwrap_or("22555".into())), auth: b64(login.as_bytes()) })
+        let dir = get("datadir").map(std::path::PathBuf::from).or_else(|| std::path::Path::new(path).parent().map(|p| p.into())).unwrap_or_default();
+        Ok(Conf { blocks: dir.join("blocks"), host: format!("127.0.0.1:{}", get("rpcport").unwrap_or("22555".into())), auth: b64(login.as_bytes()) })
     }
 }
 

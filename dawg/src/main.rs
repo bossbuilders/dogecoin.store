@@ -3,6 +3,7 @@ mod chain;
 mod compare;
 mod db;
 mod envelope;
+mod files;
 mod index;
 mod json;
 mod rpc;
@@ -10,6 +11,7 @@ mod server;
 mod tokens;
 
 use chain::{parse_block, Block, Hash, Tx};
+use files::{Files, Reader, Spot};
 use index::{checked_tx, Index, Lookup, FIRST_HEIGHT, UNDO};
 use rpc::{Conf, Rpc, E};
 use std::collections::HashMap;
@@ -20,7 +22,7 @@ use std::time::{Duration, Instant};
 
 const HELP: &str = "ÐAWG, a small Doginals indexer
 
-  dawg run --conf /path/to/dogecoin.conf --data /path/to/folder [--port 8090] [--threads 3] [--stop-at BLOCK]
+  dawg run --conf /path/to/dogecoin.conf --data /path/to/folder [--port 8090] [--threads 2] [--stop-at BLOCK] [--blocks FOLDER]
       Reads blocks from your own Dogecoin Core and answers questions on this computer only.
   dawg compare --data /path/to/folder [--ord http://127.0.0.1:8080] [--sample 500]
       Checks ÐAWG's answers against an ord-dogecoin indexer. Reads only; changes nothing.
@@ -31,43 +33,94 @@ pub fn log(m: &str) {
     println!("[{:02}:{:02}:{:02} UTC] {m}", t / 3600 % 24, t / 60 % 60, t % 60);
 }
 
+type Coin = ([u8; 12], u32);
+
+/// Amounts of coins from other blocks. Core is asked only when a coin isn't among the recent ones, because a busy Core can
+/// take most of a second to answer.
 struct FromCore {
     rpc: Rpc,
-    cache: HashMap<Hash, Tx>,
+    new: HashMap<Coin, u64>,
+    old: HashMap<Coin, u64>,
+    asked: u32,
+    waited: Duration,
+}
+
+const RECENT: usize = 1_500_000;
+
+fn coin(id: &Hash, vout: u32) -> Coin {
+    (id[..12].try_into().unwrap(), vout)
+}
+
+impl FromCore {
+    fn new(conf: &Conf) -> FromCore {
+        FromCore { rpc: Rpc::new(conf), new: HashMap::new(), old: HashMap::new(), asked: 0, waited: Duration::ZERO }
+    }
+    fn remember_tx(&mut self, t: &Tx) {
+        if self.new.len() + t.outs.len() > RECENT {
+            self.old = std::mem::take(&mut self.new);
+        }
+        self.new.extend(t.outs.iter().enumerate().map(|(v, o)| (coin(&t.txid, v as u32), o.value)));
+    }
 }
 
 impl Lookup for FromCore {
-    fn tx(&mut self, id: &Hash) -> Result<Tx, String> {
-        if let Some(t) = self.cache.get(id) {
-            return Ok(t.clone());
+    fn amount(&mut self, id: &Hash, vout: u32) -> Result<u64, String> {
+        let k = coin(id, vout);
+        if let Some(v) = self.new.get(&k).or_else(|| self.old.get(&k)) {
+            return Ok(*v);
         }
+        let start = Instant::now();
         let raw = self.rpc.raw_tx(id).map_err(|e| match e {
             E::Core(-5, _) => "Dogecoin Core has no transaction index. Add txindex=1 to dogecoin.conf and restart it with -reindex".to_string(),
             e => e.to_string(),
         })?;
+        self.asked += 1;
+        self.waited += start.elapsed();
         let t = checked_tx(&raw, id)?;
-        if self.cache.len() > 5000 {
-            self.cache.clear();
-        }
-        self.cache.insert(*id, t.clone());
-        Ok(t)
+        self.remember_tx(&t);
+        Ok(t.outs.get(vout as usize).ok_or("spends a missing output")?.value)
+    }
+    fn remember(&mut self, b: &Block) {
+        b.txs.iter().for_each(|t| self.remember_tx(t));
     }
 }
 
 type Fetched = Result<Block, String>;
 
-/// Several connections fetch and check blocks at once: helper n takes every nth block, so they come back in order.
-fn fetcher(conf: &Conf, from: u32, to: u32, by: u32, stop: Arc<AtomicBool>) -> Receiver<Fetched> {
+/// Where a helper gets its blocks.
+enum Source {
+    Core(Rpc),
+    Disk { reader: Reader, spots: Arc<Vec<Spot>>, first: u32, core: Rpc }, // `first` is the height of the first spot
+}
+
+impl Source {
+    fn get(&mut self, h: u32) -> Fetched {
+        let (hash, raw) = match self {
+            Source::Core(rpc) => rpc.block_hash(h).and_then(|x| Ok((x, rpc.raw_block(&x)?))).map_err(|e| e.to_string())?,
+            Source::Disk { reader, spots, first, core } => {
+                let s = &spots[(h - *first) as usize];
+                match reader.block(s).and_then(|raw| parse_block(raw, &s.hash)) {
+                    Ok(b) => return Ok(b),
+                    Err(e) => {
+                        log(&format!("block {h} on disk: {e}. Asking Core for it"));
+                        (s.hash, core.raw_block(&s.hash).map_err(|e| e.to_string())?)
+                    }
+                }
+            }
+        };
+        parse_block(raw, &hash).map_err(|e| format!("block {h}: {e}"))
+    }
+}
+
+/// Several helpers fetch and check blocks at once: helper n takes every nth block, so they come back in order.
+fn fetcher(mut source: Source, from: u32, to: u32, by: u32, stop: Arc<AtomicBool>) -> Receiver<Fetched> {
     let (tx, rx) = sync_channel(8);
-    let conf = conf.clone();
     std::thread::spawn(move || {
-        let mut rpc = Rpc::new(&conf);
         for h in (from..=to).step_by(by as usize) {
             if stop.load(Ordering::Relaxed) {
                 return;
             }
-            let r = rpc.block_hash(h).and_then(|x| Ok((x, rpc.raw_block(&x)?))).map_err(|e| e.to_string())
-                .and_then(|(x, raw)| parse_block(raw, &x).map_err(|e| format!("block {h}: {e}")));
+            let r = source.get(h);
             let bad = r.is_err();
             if tx.send(r).is_err() || bad {
                 return;
@@ -94,7 +147,7 @@ fn run(a: &Args) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("can't make {dir}: {e}"))?;
     let path = format!("{dir}/dawg.sqlite");
     let port = a.num("port", 8090)?;
-    let threads = a.num("threads", 3)?.clamp(1, 16);
+    let threads = a.num("threads", 2)?.clamp(1, 16);
     let stop_at = a.num("stop-at", u32::MAX)?;
     let first = a.num("first-height", FIRST_HEIGHT)?; // for tests
     // Holding the port also stops a second ÐAWG from using the same database by mistake.
@@ -105,10 +158,16 @@ fn run(a: &Args) -> Result<(), String> {
     std::thread::spawn(move || server::serve(l, s2));
     log(&format!("ÐAWG {} ready on 127.0.0.1:{port}; {} Doginals so far, next block {}", env!("CARGO_PKG_VERSION"), ix.total(), ix.next_height()));
     let mut rpc = Rpc::new(&conf);
-    let mut look = FromCore { rpc: Rpc::new(&conf), cache: HashMap::new() };
+    let mut look = FromCore::new(&conf);
+    let blocks = a.0.get("blocks").map_or_else(|| conf.blocks.clone(), |b| b.into());
+    let mut files = Files::open(&blocks);
+    match &files {
+        Some(_) => log(&format!("reading blocks straight from {}", blocks.display())),
+        None => log(&format!("no Core block files in {}, so asking Core for each block (slower). Use --blocks to say where they are", blocks.display())),
+    }
     let mut waiting = String::new();
     loop {
-        match advance(&mut ix, &mut rpc, &mut look, &conf, &sh, threads, stop_at) {
+        match advance(&mut ix, &mut rpc, &mut look, &mut files, &conf, &sh, threads, stop_at) {
             Ok(true) => waiting.clear(),
             Ok(false) => std::thread::sleep(Duration::from_millis(a.num("poll", 2000)?.max(20) as u64)),
             Err(e) => {
@@ -124,8 +183,11 @@ fn run(a: &Args) -> Result<(), String> {
     }
 }
 
+const FROM_DISK: u32 = 50; // for fewer blocks than this, asking Core is quick enough
+
 /// Moves forward as far as it can in one go. Ok(false) when there is nothing to do.
-fn advance(ix: &mut Index, rpc: &mut Rpc, look: &mut FromCore, conf: &Conf, sh: &server::Shared, threads: u32, stop_at: u32) -> Result<bool, String> {
+#[allow(clippy::too_many_arguments)]
+fn advance(ix: &mut Index, rpc: &mut Rpc, look: &mut FromCore, files: &mut Option<Files>, conf: &Conf, sh: &server::Shared, threads: u32, stop_at: u32) -> Result<bool, String> {
     let e = |e: E| e.to_string();
     let (tip, tip_hash) = rpc.tip().map_err(e)?;
     sh.core_tip.store(tip, Ordering::Relaxed);
@@ -138,7 +200,6 @@ fn advance(ix: &mut Index, rpc: &mut Rpc, look: &mut FromCore, conf: &Conf, sh: 
         if on != ix.hash {
             log(&format!("the network replaced block {h}; taking it back"));
             ix.undo_block()?;
-            look.cache.clear();
             return Ok(true);
         }
     }
@@ -147,9 +208,27 @@ fn advance(ix: &mut Index, rpc: &mut Rpc, look: &mut FromCore, conf: &Conf, sh: 
     if from > to {
         return Ok(false);
     }
+    let mut spots = None;
+    if let Some(f) = files.as_mut().filter(|_| to - from >= FROM_DISK) {
+        // Core names the last block and the one to start after; everything between comes from its files.
+        let have = if ix.height.is_some() { ix.hash } else { rpc.block_hash(from - 1).map_err(e)? };
+        let time = rpc.call("getblockheader", &format!("[\"{}\",true]", chain::hex_rev(&have))).map_err(e)?.get("time").int().unwrap_or(0) as u32;
+        let last = if to == tip { tip_hash } else { rpc.block_hash(to).map_err(e)? };
+        spots = f.route(&have, time, &last, to - from + 1, &log)?.map(Arc::new);
+        match &spots {
+            Some(s) => log(&format!("found all {} blocks on disk", s.len())),
+            None => log("couldn't follow the blocks on disk this time, so asking Core for them"),
+        }
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let by = threads.min(to - from + 1);
-    let lines: Vec<_> = (0..by).map(|i| fetcher(conf, from + i, to, by, stop.clone())).collect();
+    let lines: Vec<_> = (0..by).map(|i| {
+        let source = match (&spots, &files) {
+            (Some(s), Some(f)) => Source::Disk { reader: Reader::new(f), spots: s.clone(), first: from, core: Rpc::new(conf) },
+            _ => Source::Core(Rpc::new(conf)),
+        };
+        fetcher(source, from + i, to, by, stop.clone())
+    }).collect();
     let (mut saved, mut told, mut last) = (Instant::now(), Instant::now(), from);
     let r = (|| {
         for h in from..=to {
@@ -164,7 +243,9 @@ fn advance(ix: &mut Index, rpc: &mut Rpc, look: &mut FromCore, conf: &Conf, sh: 
             }
             if told.elapsed() > Duration::from_secs(30) {
                 let speed = (h - last) as f64 / told.elapsed().as_secs_f64();
-                log(&format!("block {h} of {tip} · {} Doginals · {speed:.0} blocks a second", ix.total()));
+                let asked = if look.asked > 0 { format!(" · asked Core {} times, {} ms each", look.asked, look.waited.as_millis() / look.asked as u128) } else { String::new() };
+                log(&format!("block {h} of {tip} · {} Doginals · {speed:.0} blocks a second{asked}", ix.total()));
+                (look.asked, look.waited) = (0, Duration::ZERO);
                 (told, last) = (Instant::now(), h);
             }
         }

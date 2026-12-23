@@ -614,6 +614,26 @@ class Node:
             self.txs = {t.txid: (t, b) for b in blocks for t in b.txs}
             self.spent = {(i[0], i[1]) for b in blocks for t in b.txs for i in t.ins}
 
+    def save(self, folder, rng, extra=()):
+        """Writes blocks the way Core does: several files, slightly out of order, some that lost out, unused space at the end."""
+        folder.mkdir(parents=True, exist_ok=True)
+        done = getattr(self, "saved", set())
+        new = [b for b in [*self.blocks, *extra] if b.hash not in done]
+        self.saved = done | {b.hash for b in new}
+        order = sorted(range(len(new)), key=lambda i: new[i].height + rng.random() * 12)
+        n, room = getattr(self, "at", (0, 40))
+        for i in order:
+            p = folder / f"blk{n:05}.dat"
+            with open(p, "r+b" if p.exists() else "w+b") as f:
+                f.seek(getattr(self, "end", 0))
+                f.write(b"\xc0" * 4 + struct.pack("<I", len(new[i].raw)) + new[i].raw)
+                self.end = f.tell()
+                f.write(b"\0" * 500)
+            room -= 1
+            if not room:
+                n, room, self.end = n + 1, 40, 0
+        self.at = (n, room)
+
     def answer(self, m, p):
         with self.lock:
             self.calls[m] = self.calls.get(m, 0) + 1
@@ -630,7 +650,7 @@ class Node:
                 b = self.by_hash.get(h)
                 if not b:
                     raise LookupError("Block not found")
-                return b.raw.hex() if m == "getblock" else {"height": b.height, "confirmations": self.blocks[-1].height - b.height + 1}
+                return b.raw.hex() if m == "getblock" else {"height": b.height, "time": b.time, "confirmations": self.blocks[-1].height - b.height + 1}
             if m == "getrawtransaction":
                 if h not in self.txs:
                     raise LookupError("No such transaction")

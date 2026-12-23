@@ -422,3 +422,82 @@ def test_balances_are_refused_while_behind(exe, tmp_path):
             assert d.get(f"/api/v1/drc20/tokens?behind=ok&{q}")[0] == 400, q
     finally:
         d.kill()
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_reads_cores_block_files(exe, tmp_path, seed):
+    ch, node = Chain(20 + seed), Node()
+    ch.grow(90)
+    lost = ch.blocks[-4:]                              # blocks that lost out stay in Core's files
+    ch.drop(4)
+    ch.grow(60)
+    node.set(ch.blocks)
+    node.save(tmp_path / "blocks", ch.rng, lost)
+    d = Dawg(exe, node, tmp_path, threads=1 + seed)
+    try:
+        d.wait(ch.blocks[-1])
+        assert "getblock" not in node.calls and node.calls["getblockhash"] < 40       # Core only named the ends
+        same(d, ch.checked())
+        d.kill()                                       # catches up later, after some of what it had was replaced
+        ch.drop(3)
+        ch.grow(80)
+        node.set(ch.blocks)
+        node.save(tmp_path / "blocks", ch.rng)
+        d.start()
+        d.wait(ch.blocks[-1])
+        assert "getblock" not in node.calls
+        same(d, ch.checked())
+    finally:
+        d.kill()
+
+
+def test_block_files_that_are_damaged_or_incomplete(exe, tmp_path):
+    ch, node = Chain(30), Node()
+    ch.grow(100)
+    node.set(ch.blocks)
+    node.save(tmp_path / "blocks", ch.rng)
+    last = sorted((tmp_path / "blocks").iterdir())[-1]
+    whole = last.read_bytes()
+    last.write_bytes(whole[: len(whole) // 2])         # Core hasn't finished writing it: Core is asked instead
+    d = Dawg(exe, node, tmp_path)
+    try:
+        d.wait(ch.blocks[-1])
+        assert node.calls["getblock"] and "asking Core" in (tmp_path / "log").read_text()
+        same(d, ch.checked())
+        d.kill()
+        shutil.rmtree(tmp_path / "data")
+        last.write_bytes(whole)
+        victim = ch.blocks[80].raw                     # one changed bit inside a block
+        for f in (tmp_path / "blocks").iterdir():
+            b = f.read_bytes()
+            if victim in b:
+                i = b.index(victim) + len(victim) - 6
+                f.write_bytes(b[:i] + bytes([b[i] ^ 1]) + b[i + 1:])
+        d.start()
+        d.wait(ch.blocks[-1])                          # noticed, and asked for again
+        assert "Asking Core for it" in (tmp_path / "log").read_text()
+        same(d, ch.checked())
+    finally:
+        d.kill()
+
+
+@pytest.mark.parametrize("seed", range(int(os.environ.get("DAWG_SEEDS", "10")) // 2))
+def test_restart_then_the_network_takes_blocks_back(exe, tmp_path, seed):
+    """What a taken-back block had spent must be noticed when it's spent again, also after a restart."""
+    ch, node = Chain(200 + seed), Node()
+    ch.grow(70)
+    node.set(ch.blocks)
+    d = Dawg(exe, node, tmp_path)
+    try:
+        d.wait(ch.blocks[-1])
+        for _ in range(5):
+            d.kill()
+            d.start()
+            n = ch.rng.randint(2, 12)
+            ch.drop(n)
+            ch.grow(n + 1)
+            node.set(ch.blocks)
+            d.wait(ch.blocks[-1])
+            same(d, ch.checked())
+    finally:
+        d.kill()

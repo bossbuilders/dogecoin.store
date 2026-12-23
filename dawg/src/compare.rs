@@ -36,7 +36,7 @@ pub fn run(dir: &str, ord: &str, sample: u32) -> Result<(), String> {
     if count == 0 {
         return Err("nothing to compare yet".into());
     }
-    println!("ord has read up to block {ord_at}, ÐAWG up to {ours}. Checking {sample} of {count} shared Doginals.");
+    println!("ord has read up to block {ord_at}, ÐAWG up to {ours}. They share {count} Doginals; checking {sample} picked at random.");
     for _ in 0..sample {
         seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
         let n = seed % count;

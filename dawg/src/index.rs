@@ -42,9 +42,11 @@ pub struct Partial {
     body: u64,
 }
 
-/// Transactions looked up outside the block being read.
+/// Amounts of coins made outside the block being read.
 pub trait Lookup {
-    fn tx(&mut self, id: &Hash) -> Result<Tx, String>;
+    fn amount(&mut self, id: &Hash, vout: u32) -> Result<u64, String>;
+    /// Called with every block, so recent amounts needn't be looked up.
+    fn remember(&mut self, b: &Block);
 }
 
 /// "Probably have it / certainly don't": answers most questions without touching the disk.
@@ -418,7 +420,7 @@ impl Index {
                 for x in &t.ins {
                     inp += match inside.get(&x.prev) {
                         Some(j) => b.txs[*j].outs.get(x.vout as usize).ok_or("spends a missing output")?.value,
-                        None => amount(look, &x.prev, x.vout)?,
+                        None => look.amount(&x.prev, x.vout)?,
                     };
                 }
                 fees += inp.checked_sub(t.outs.iter().map(|o| o.value).sum()).ok_or("a transaction spends more than it has")?;
@@ -437,6 +439,7 @@ impl Index {
         if let Some(n) = self.note.take() {
             self.undo.push((height, n, self.kv.notes.take().unwrap_or_default()));
         }
+        look.remember(b);
         self.blocks.push((height, b.hash, b.time));
         (self.height, self.hash) = (Some(height), b.hash);
         Ok(())
@@ -480,7 +483,7 @@ impl Index {
                 } else {
                     before += match b.txs[..i].iter().rev().find(|p| p.txid == x.prev) {
                         Some(p) => p.outs.get(x.vout as usize).ok_or("spends a missing output")?.value,
-                        None => amount(look, &x.prev, x.vout)?,
+                        None => look.amount(&x.prev, x.vout)?,
                     };
                 }
             }
@@ -676,6 +679,14 @@ impl Index {
             }
         }
         self.kv.undo(&self.db, &tokens)?;
+        // Coins and transfers that are back must be found again when they're spent, even if ÐAWG was restarted since.
+        for (k, _) in self.kv.over.iter().filter(|(_, v)| v.is_some()) {
+            match k[0] {
+                b'C' => self.filter.add(key64(&h32(k[1..33].to_vec())?, u32::from_be_bytes(k[33..37].try_into().unwrap()) | DUNE_COIN)),
+                b'X' => self.filter.add(waiting_key(u64::from_be_bytes(k[1..9].try_into().unwrap()))),
+                _ => {}
+            }
+        }
         self.next_num = next_num;
         // Doginals made in that block go away completely; the rest is written like any other change, in the same step.
         self.db.exec("BEGIN IMMEDIATE")?;
@@ -706,11 +717,6 @@ impl Index {
         self.saved_num = self.next_num;
         self.load_tip()
     }
-}
-
-fn amount(look: &mut dyn Lookup, id: &Hash, vout: u32) -> Result<u64, String> {
-    let t = look.tx(id)?;
-    Ok(t.outs.get(vout as usize).ok_or("spends a missing output")?.value)
 }
 
 /// A transaction from Core, checked to really be the one asked for.

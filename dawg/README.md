@@ -55,6 +55,9 @@ cargo build --release
 ./target/release/dawg compare --data /path/to/folder        # against ord-dogecoin on port 8080
 ```
 
+Blocks are read straight from Core's own files (`blocks/` next to `dogecoin.conf`, its `datadir`, or `--blocks FOLDER`),
+which is much quicker than asking Core for each one. The files are never changed. If they can't be used, Core is asked.
+
 It listens on 127.0.0.1:8090 only, reads its login from `dogecoin.conf`, holds no keys and can't send anything.
 `--stop-at BLOCK` stops early, for a trial. Delete its data folder to start again; nothing else is touched.
 
