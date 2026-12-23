@@ -354,8 +354,9 @@ def api_send():
     if not _open():
         return jsonify(ok=False, error="The wallet isn't open yet."), 403
     rate_limit("wallet_send")
-    body = request.get_json(silent=True) or {}
-    raw, own = str(body.get("hex") or ""), [a for a in (body.get("own") or []) if isinstance(a, str)]
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    raw, own = str(body.get("hex") or ""), [a for a in body["own"] if isinstance(a, str)] if isinstance(body.get("own"), list) else []
     try:
         hit = doginals.check_purchase(raw)
         room = trades.match_completion(raw)
@@ -376,23 +377,23 @@ def api_send():
     except W.WalletError as e:
         return jsonify(ok=False, error=str(e)), 400
     try:
-        txid = walletchain.broadcast(body["hex"])
+        txid = walletchain.broadcast(raw)
     except ChainError as e:
         msg = str(e)
         nice = ("The network refused it: those coins may already be spent. Refresh and try again."
                 if any(w in msg.lower() for w in ("spent", "conflict", "missing")) else
                 "The Dogecoin network didn't accept it right now. Nothing was sent. Try again in a minute.")
         return jsonify(ok=False, error=nice, detail=msg[:300]), 502
-    W.record(txid, body["own"][0], info["out_koinu"])
+    W.record(txid, info["from"], info["out_koinu"])
     try:
         from .. import actionfees
         actionfees.observe(info["tx"], txid)               # platform fees for DogeWorld actions (OP_RETURN DSF:<token>)
     except Exception:
         current_app.logger.exception("action fee check failed for %s", txid)
     if bought:
-        doginals.mark_sold(bought, txid, body["hex"])
-    elif hit:
-        doginals.mark_gone(hit[0])
+        doginals.mark_sold(bought, txid, raw)
+    if hit:
+        doginals.end_moved(raw)
     if room:
         trades.mark_done(room, txid)
     audit("wallet.send", "wallet", txid, out_koinu=info["out_koinu"])

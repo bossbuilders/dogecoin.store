@@ -193,7 +193,7 @@ function afterUnlock() {
   if (m) return openBuy(m[1]);
   const st = location.hash.match(/^#studio=([\w-]{6,40})\.([\w-]{10,60})$/);
   if (st) return openStudio(st[1], st[2]);
-  const t = location.hash.match(/^#trade=([\w-]{6,40})$/);
+  const t = location.hash.match(/^#trade=(new|[\w-]{6,40})$/);
   if (t) return openTrade(t[1] === 'new' ? null : t[1]);
   show('home'); home();
   openPayLink();
@@ -306,7 +306,7 @@ $('#dd-hide').addEventListener('click', (e) => busy(e.target, async () => {
   const ts = Math.floor(Date.now() / 1000);
   const sig = await W.signMessage(current.key, V.action({ action: 'market.doginal.hide', listing: current.listing, ts }));
   await V.hideListing(current.listing, { seller: current.key.address, ts, sig });
-  current.listing = null; openDoginal(current); msg('Listing hidden.');
+  current.listing = null; openDoginal(current); msg('Listing hidden. Someone may have saved your signed price. To cancel it for certain, send the Doginal to yourself.');
 }));
 
 // ---------- buying ----------
@@ -532,6 +532,7 @@ $('#tr-agree').addEventListener('click', (e) => busy(e.target, async () => {
   const r = room, me = sideOf(r), them = me === 'a' ? 'b' : 'a';
   const ah = await W.offerHash(r.a_offer), bh = await W.offerHash(r.b_offer);
   if (ah !== r.a_hash || bh !== r.b_hash) throw new Error('The offers don’t match their fingerprints. Refresh and look again.');
+  W.checkTheirOffer(r[them + '_offer'], myAddrs());
   await W.buildTrade(r.a_offer, r.b_offer);                          // throws if either side can't cover it
   const t = r[them + '_offer'];
   const what = [`${t.doginals.length} Doginal${t.doginals.length === 1 ? '' : 's'}`, t.doge_koinu ? doge(BigInt(t.doge_koinu)) : ''].filter(Boolean).join(' + ');
@@ -546,16 +547,17 @@ $('#tr-sign').addEventListener('click', (e) => busy(e.target, async () => {
   const me = sideOf(r), keyList = [keys.spend, keys.vault].filter(Boolean);
   const mine = r[me + '_offer'], saved = V.notes().offers[r.id];
   if (!saved || W.canon(saved) !== W.canon(mine)) throw new Error('Your offer changed on the store. Don’t sign.');
+  W.checkTheirOffer(r[me === 'a' ? 'b_offer' : 'a_offer'], myAddrs());
   const tx = await W.buildTrade(r.a_offer, r.b_offer);               // my own copy of what we agreed
   if (r.tx_hex) {
     if (W.stripScripts(r.tx_hex) !== W.hex(W.serialize(tx))) throw new Error('Their signed transaction isn’t the agreed trade. Don’t sign.');
     const t = W.parseTx(r.tx_hex); t.vin.forEach((v, i) => { v.address = tx.vin[i].address; });
-    const full = await W.signTrade(t, keyList);
+    const full = await W.signTrade(t, keyList, saved);
     if (!confirm('Sign and send the trade? This can’t be undone.')) return;
     const s = await V.send(full, myAddrs(), 'Trade');
     $('#d-txid').textContent = s.txid; $('#d-link').href = V.explorer(s.txid); show('done'); return;
   }
-  const half = await W.signTrade(tx, keyList);
+  const half = await W.signTrade(tx, keyList, saved);
   const { ts, sig } = await signAct({ action: 'trade.sign', room: r.id, tx: await W.sha256hex(W.unhex(half)) });
   await V.tradeDo(r.id, 'signed', { address: keys.spend.address, tx_hex: half, ts, sig });
   await refreshRoom(r.id); msg('Signed. When they sign, the trade is sent.');

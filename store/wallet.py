@@ -113,7 +113,7 @@ def check(raw_hex, own, counted=None):
         raise WalletError(f"Payments are limited to {lim['max_send_koinu'] // KOINU:,} DOGE each for now.")
     if lim["daily_koinu"] and sent_today(own[0]) + out > lim["daily_koinu"]:
         raise WalletError(f"This wallet can send up to {lim['daily_koinu'] // KOINU:,} DOGE per day for now.")
-    return {"txid": txid_of(raw), "out_koinu": out, "tx": tx}
+    return {"txid": txid_of(raw), "out_koinu": out, "tx": tx, "from": own[0]}
 
 
 def record(txid, from_address, out_koinu):
