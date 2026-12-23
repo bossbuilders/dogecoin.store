@@ -1,4 +1,5 @@
 """Ðnode pages: run a node, approve a node, the agent's pairing API and the hub's internal sync."""
+import base64
 import functools
 import hashlib
 import hmac
@@ -8,7 +9,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response, abort, current_app, jsonify, render_template, request, url_for
 
-from .. import assets, dnode_auth, network, settings
+from .. import aimodels, assets, cloud, compute, dnode_auth, network, settings
 from ..security import audit, rate_limit
 
 bp = Blueprint("network", __name__, url_prefix="/network")
@@ -137,6 +138,130 @@ def api_withdraw(node, b):
     return jsonify(ok=True)
 
 
+# ---------- jobs: the node's side ----------
+@bp.post("/api/v1/jobs/lease")
+@node_api
+def api_job_lease(node, b):
+    j = compute.lease(node)
+    if not j:
+        return jsonify(ok=True, job=None)
+    return jsonify(ok=True, job={**j, "input": base64.b64encode(j["input"]).decode()})
+
+
+@bp.post("/api/v1/jobs/progress")
+@node_api
+def api_job_progress(node, b):
+    return jsonify(ok=True, go_on=compute.progress(node, b.get("lease"), b.get("percent")))
+
+
+@bp.post("/api/v1/jobs/result")
+@node_api
+def api_job_result(node, b):
+    try:
+        out = base64.b64decode(str(b.get("output") or ""), validate=True)
+        compute.finish(node, b.get("lease"), b.get("status"), out, b.get("seconds"), b.get("detail") or "")
+    except (compute.JobError, ValueError) as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True)
+
+
+# ---------- services: the customer's side (business account keys) ----------
+def service(scope):
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*a, **kw):
+            if not _open():
+                return jsonify(ok=False, error="Not open."), 403
+            try:
+                t = cloud.by_key(request.headers.get("Authorization"), scope)
+            except cloud.CloudError as e:
+                rate_limit("dnode_service_bad")
+                return jsonify(ok=False, error=str(e)), 401
+            rate_limit("dnode_service", t["public_id"])
+            b = request.get_json(silent=True) if request.method == "POST" else {}
+            try:
+                return fn(t, b if isinstance(b, dict) else {}, *a, **kw)
+            except (compute.JobError, cloud.CloudError, aimodels.ModelError, ValueError) as e:
+                return jsonify(ok=False, error=str(e)), 400
+        return wrapper
+    return deco
+
+
+def _data(b, name="input"):
+    """Input as text ("input") or base64 ("input_base64")."""
+    if f"{name}_base64" in b:
+        return base64.b64decode(str(b[f"{name}_base64"]), validate=True)
+    return str(b.get(name) or "").encode()
+
+
+@bp.post("/api/v1/services/jobs")
+@service("jobs:write")
+def svc_submit(t, b):
+    return jsonify(ok=True, id=compute.submit(t, b.get("runner"), _data(b), b.get("private") is True, b.get("request_key")))
+
+
+@bp.get("/api/v1/services/jobs/<jid>")
+@service("jobs:read")
+def svc_job(t, b, jid):
+    j = compute.job(t, jid)
+    if not j:
+        return jsonify(ok=False, error="Unknown job."), 404
+    out = compute.public_job(j)
+    if j["output"] is not None:
+        out["output_base64"] = base64.b64encode(j["output"]).decode()
+    return jsonify(ok=True, job=out)
+
+
+@bp.post("/api/v1/services/jobs/<jid>/cancel")
+@service("jobs:write")
+def svc_cancel(t, b, jid):
+    return jsonify(ok=compute.cancel(t, jid))
+
+
+@bp.post("/api/v1/services/jobs/<jid>/dispute")
+@service("jobs:write")
+def svc_dispute(t, b, jid):
+    cloud.dispute(t, jid, b.get("reason"))
+    return jsonify(ok=True)
+
+
+@bp.get("/api/v1/services/models")
+@service("ai")
+def svc_models(t, b):
+    return jsonify(ok=True, models=aimodels.available(t))
+
+
+@bp.post("/api/v1/services/ai")
+@service("ai")
+def svc_ai(t, b):
+    return jsonify(ok=True, id=aimodels.infer(t, b.get("model"), b.get("prompt"), b.get("private") is True, b.get("request_key")))
+
+
+@bp.post("/api/v1/services/datasets")
+@service("datasets")
+def svc_dataset(t, b):
+    return jsonify(ok=True, id=aimodels.add_dataset(t, b.get("name"), b.get("version"), b.get("sha256"), b.get("license") or "", b.get("keep_days")))
+
+
+@bp.post("/api/v1/services/datasets/<did>/consent")
+@service("datasets")
+def svc_consent(t, b, did):
+    aimodels.set_consent(t, did, b.get("training"), b.get("public_models"))
+    return jsonify(ok=True)
+
+
+@bp.post("/api/v1/services/train")
+@service("datasets")
+def svc_train(t, b):
+    return jsonify(ok=True, id=aimodels.train(t, b.get("runner"), b.get("dataset"), _data(b), b.get("request_key")))
+
+
+@bp.post("/api/v1/services/models")
+@service("datasets")
+def svc_save_model(t, b):
+    return jsonify(ok=True, id=aimodels.save_trained(t, b.get("job"), b.get("name"), b.get("version"), b.get("license") or ""))
+
+
 # ---------- multi-part assets ----------
 @bp.get("/asset/<mid>")
 def asset_page(mid):
@@ -201,4 +326,6 @@ def internal_sync():
         network.check_nodes()
         assets.check_history()
         assets.check_pending()
+        compute.tidy()
+        cloud.check_invoices()
     return jsonify(ok=True, removed=removed, keys=network.node_keys(), audience=hub["url"])

@@ -28,6 +28,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -657,6 +658,141 @@ def may_work(cfg, at=None, pw=None):
     return True
 
 
+# ---------- jobs, in a sandbox ----------
+IMAGE_RE = re.compile(r"^(?:[a-z0-9][a-z0-9._/:-]{0,200}@)?sha256:[0-9a-f]{64}$")
+MAX_IO = 2_000_000
+
+
+def docker_ok():
+    return bool(_out("docker", "version", "--format", "{{.Server.Version}}"))
+
+
+def sandbox_command(run, name):
+    """The program gets its input and a small scratch space, and nothing else: no network, none of this computer's
+    files, no privileges, not root, a read-only system, and hard limits on processor, memory and processes."""
+    n = lambda k, lo, hi: min(max(int(run[k]), lo), hi)
+    if not IMAGE_RE.match(str(run["image"])) or not isinstance(run["command"], list) or not all(isinstance(c, str) for c in run["command"]):
+        raise ValueError("refused: the program isn't named by its digest")
+    ram = n("ram_mb", 16, 1_048_576)
+    cmd = ["docker", "run", "--rm", "-i", "--name", name, "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+           "--user", "65534:65534", "--pids-limit", "128", "--memory", f"{ram}m", "--memory-swap", f"{ram}m", "--cpus", str(n("cpu", 1, 64)), "--ulimit", "nofile=256:256",
+           "--ulimit", "core=0", "--ipc", "none", "--log-driver", "none", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m", "--workdir", "/tmp", "--hostname", "dnode", "--pull", "never"]
+    if int(run.get("gpu") or 0):
+        cmd += ["--gpus", str(n("gpu", 1, 8))]
+    return cmd + ["--entrypoint", run["command"][0], run["image"]] + run["command"][1:] if run["command"] else cmd + [run["image"]]
+
+
+def run_job(run, data, keep_going=lambda: True):
+    """Returns (status, output, seconds, detail). Stops when time is up, output is too big, or the owner says so."""
+    name, t0 = "dnode-" + secrets.token_hex(6), time.time()
+    try:
+        cmd = sandbox_command(run, name)
+    except (ValueError, KeyError, TypeError) as e:
+        return "failed", b"", 0, str(e)
+    if not _out("docker", "image", "inspect", "--format", "ok", run["image"]):
+        if "@" not in run["image"] or subprocess.run(["docker", "pull", "-q", run["image"]], capture_output=True, timeout=3600).returncode:
+            return "stopped", b"", 0, "the program couldn't be downloaded"
+    out, why = bytearray(), []
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def feed():
+        try:
+            p.stdin.write(data)
+            p.stdin.close()
+        except OSError:
+            pass
+
+    def read():
+        while True:
+            b = p.stdout.read1(65536)
+            if not b:
+                return
+            if len(out) <= MAX_IO:
+                out.extend(b)
+                if len(out) > MAX_IO:
+                    why.append("too much output")
+            # keep reading (and dropping) the rest: a full pipe would jam Docker, and the program couldn't be stopped
+    threads = [threading.Thread(target=f, daemon=True) for f in (feed, read)]
+    [t.start() for t in threads]
+    limit, asked = min(max(int(run["seconds"]), 1), 86400), time.time()
+    status = None
+    while p.poll() is None:
+        time.sleep(0.2)
+        if why:
+            status = "failed"
+        elif time.time() - t0 > limit:
+            status = "failed"
+            why.append("ran out of time")
+        elif time.time() - asked > 10:
+            asked = time.time()
+            if not keep_going():
+                status = "stopped"
+                why.append("stopped")
+        if status:
+            for cmd in (["docker", "kill", name], ["docker", "rm", "-f", name]):
+                try:
+                    subprocess.run(cmd, capture_output=True, timeout=20)
+                except subprocess.TimeoutExpired:
+                    log(f"job: Docker is slow to stop {name}")
+            p.kill()
+            break
+    p.wait()
+    threads[1].join(10)
+    if not status:
+        status = "done" if p.returncode == 0 and not why else "failed"
+        why.append("" if status == "done" else f"exit code {p.returncode}")
+    return status, bytes(out) if status == "done" else b"", int(time.time() - t0), why[0]
+
+
+def work(cfg):
+    """Ask for one job, run it, send the answer. Returns True if there was one."""
+    st, j = call(cfg, cfg["store"], "/network/api/v1/jobs/lease", {})
+    job = (j or {}).get("job") if st == 200 else None
+    if not job:
+        return False
+    data = base64.b64decode(job["input"])
+    if hashlib.sha256(data).hexdigest() != job["input_sha256"]:
+        return False
+    o, r = cfg.get("share") or {}, job["runner"]          # the owner's limits hold here, whatever the store sent
+    if (r["name"] not in o.get("kinds", []) and "all" not in o.get("kinds", [])) or r["cpu"] > o.get("cpu", 0) or r["ram_mb"] > o.get("ram_mb", 0) or r.get("gpu", 0) > o.get("gpu", 0):
+        call(cfg, cfg["store"], "/network/api/v1/jobs/result", {"lease": job["lease"], "status": "stopped", "detail": "over this computer's limits"})
+        return False
+    log(f"job: {r['name']}")
+
+    def keep_going():
+        if not may_work(load()):
+            return False
+        s, r = call(cfg, cfg["store"], "/network/api/v1/jobs/progress", {"lease": job["lease"], "percent": 0}, timeout=15)
+        return not (s == 200 and r.get("go_on") is False)
+    status, out, secs, why = run_job(job["runner"], data, keep_going)
+    body = {"lease": job["lease"], "status": status, "output": base64.b64encode(out).decode(), "seconds": secs, "detail": why}
+    for wait in (0, 5, 20, 60):                            # a short outage shouldn't waste finished work
+        time.sleep(wait)
+        s, r = call(cfg, cfg["store"], "/network/api/v1/jobs/result", body, timeout=60)
+        if s in (200, 400):
+            break
+    log(f"job: {status}{' (' + why + ')' if why else ''} in {secs}s")
+    return True
+
+
+def job_loop():
+    checked, ok = 0, False
+    while True:
+        time.sleep(15)
+        try:
+            cfg = load()
+            if not cfg.get("signed") or not (cfg.get("share") or {}).get("kinds") or not may_work(cfg):
+                continue
+            if time.time() - checked > 600:
+                checked, ok = time.time(), docker_ok()
+                if not ok:
+                    log("jobs need Docker running on this computer")
+            while ok and may_work(load()) and work(cfg):
+                pass
+        except Exception as e:                             # a job must never take the agent down
+            log(f"job loop: {e.__class__.__name__}: {e}")
+
+
 def send_offer(cfg):
     if not cfg.get("signed"):
         return False
@@ -694,6 +830,7 @@ def cmd_run(a):
         sys.exit("Not paired yet. Run: dnode.py pair --store https://dogecoin.store")
     log(f"Ðnode {cfg['node']} v{VERSION} connecting to {cfg['hub']}")
     pool = ThreadPoolExecutor(max_workers=4)
+    threading.Thread(target=job_loop, daemon=True).start()
     wait, seen, last_dir, last_offer = 2, None, 0, None
     while True:
         try:                                             # pause, resume, share and withdraw take effect without a restart
@@ -776,6 +913,10 @@ def cmd_share(a):
             if a.hours != "always" and (not m or int(m[1]) > 23 or int(m[2]) > 23 or m[1] == m[2]):
                 sys.exit("Hours look like 22-7 (from 22:00 to 7:00), or always.")
             o["hours"] = [int(m[1]), int(m[2])] if m else None
+        if a.jobs is not None:
+            o["kinds"] = [] if a.jobs == "none" else sorted({x.strip().lower() for x in a.jobs.split(",") if x.strip()})
+            if o["kinds"] and not docker_ok():
+                print("Note: jobs run inside Docker, and Docker isn't running here yet.")
         if a.on_battery is not None:
             o["on_battery"] = a.on_battery == "yes"
         if a.min_battery is not None:
@@ -857,6 +998,7 @@ def main():
     c.add_argument("--storage", type=int, help="GB of disk"); c.add_argument("--gpu", type=int, help="graphics cards")
     c.add_argument("--bandwidth", type=int, help="GB a day"); c.add_argument("--hours", help="22-7, or always")
     c.add_argument("--on-battery", choices=("yes", "no")); c.add_argument("--min-battery", type=int)
+    c.add_argument("--jobs", help="job types to accept, separated by commas, or all, or none")
     c.add_argument("--off", action="store_true", help="share nothing")
     s = sub.add_parser("set")
     for k in ("conf", "datadir", "indexer"):

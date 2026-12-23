@@ -68,6 +68,10 @@ DEFAULTS = {
                            "Files over 500 KB are inscribed in parts with a manifest. About 13 DOGE in network fees per MB."),
     "dnode_asset_confirmations": ("int", 6, "Confirmations before an asset counts as published",
                                   "Every part and the manifest must be in a block at least this deep."),
+    "dnode_compute_enabled": ("bool", False, "Ðnode compute open",
+                              "Business accounts can send jobs, and nodes that opted in run them in a sandbox. Add runners in Admin → Ðnode services first."),
+    "dnode_billing_address": ("str", "", "Ðnode billing address",
+                              "Your Dogecoin address where businesses pay Ðnode invoices. Use one only for this. Blank = no invoices."),
     "network_payouts_enabled": ("bool", False, "Ðnode payouts on",
                                 "Keep off: points only measure time online, which a dishonest node can fake. "
                                 "Payouts come back when rewards are based on verified work."),
