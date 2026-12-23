@@ -1,0 +1,335 @@
+import json
+import os
+import random
+import shutil
+import signal
+import sqlite3
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+import sys
+sys.path.insert(0, str(Path(__file__).parent))
+from sim import Block, Checker, Node, Tx, SUBSIDY, num, push, random_block  # noqa: E402
+
+HERE = Path(__file__).resolve().parents[1]
+if not shutil.which("cargo"):
+    pytest.skip("needs Rust", allow_module_level=True)
+START = 6_582_800           # so the chain passes block 6,582,895, whose number spells "ord" in the miner's own script
+
+
+@pytest.fixture(scope="session")
+def exe():
+    subprocess.run(["cargo", "build", "--release", "--offline", "-q"], cwd=HERE, check=True)
+    return HERE / "target/release/dawg"
+
+
+def free_port():
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Dawg:
+    def __init__(self, exe, node, tmp, **opts):
+        self.conf = tmp / "dogecoin.conf"
+        self.conf.write_text(f"rpcuser=u\nrpcpassword=p # note\nrpcport={node.port}\n")
+        self.exe, self.tmp, self.opts, self.port = exe, tmp, opts, free_port()
+        self.start()
+
+    def start(self, **more):
+        a = {"conf": self.conf, "data": self.tmp / "data", "port": self.port, "first-height": START, "poll": 0, **self.opts, **more}
+        self.out = open(self.tmp / "log", "a")
+        self.p = subprocess.Popen([self.exe, "run"] + [str(x) for k, v in a.items() for x in ("--" + k, v)], stdout=self.out, stderr=self.out)
+
+    def kill(self):
+        self.p.send_signal(signal.SIGKILL)
+        self.p.wait()
+
+    def get(self, path):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=20) as r:
+                return r.status, r.read(), r.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), e.headers
+
+    def js(self, path):
+        c, b, _ = self.get(path)
+        return c, json.loads(b)
+
+    def wait(self, block, secs=40):
+        end = time.time() + secs
+        while time.time() < end:
+            assert self.p.poll() is None, (self.tmp / "log").read_text()
+            try:
+                if self.js("/status")[1].get("hash") == block.hash[::-1].hex():
+                    return
+            except OSError:
+                pass
+            time.sleep(.03)
+        raise AssertionError("didn't get there:\n" + (self.tmp / "log").read_text()[-1500:])
+
+    def table(self):
+        db = sqlite3.connect(self.tmp / "data/dawg.sqlite")
+        rows = db.execute("SELECT num, txid, ifnull(last, txid), height, parts, body, ifnull(at, ifnull(last, txid)), vout, off, value, lost FROM doginals ORDER BY num").fetchall()
+        coins = db.execute("SELECT count(*) FROM coins").fetchone()[0]
+        ids = db.execute("SELECT count(*) FROM ids").fetchone()[0]
+        opens = {bytes(r[0]) for r in db.execute("SELECT txid FROM partials")}
+        db.close()
+        return rows, coins, ids, opens
+
+
+class Chain:
+    """Grows random chains and can throw away the newest blocks and grow different ones."""
+    def __init__(self, seed):
+        self.rng, self.blocks, self.states, self.salt = random.Random(seed), [], [({}, [], [])], 0
+        for h in range(START - 25, START):
+            self.grow(count=False)
+
+    def grow(self, n=1, count=True):
+        for _ in range(n):
+            coins, hot, opens = self.states[-1]
+            coins, hot, opens = dict(coins), list(hot), list(opens)
+            h = self.blocks[-1].height + 1 if self.blocks else START - 25
+            self.blocks.append(random_block(self.rng, h, self.blocks[-1].hash if self.blocks else b"\0" * 32, coins, hot, opens, count, self.salt))
+            self.states.append((coins, hot, opens))
+
+    def drop(self, n):
+        del self.blocks[-n:], self.states[-n:]
+        self.salt += 1
+
+    def checked(self):
+        c = Checker()
+        for b in self.blocks:
+            c.apply(b, b.height >= START)
+        return c
+
+
+def same(d, c):
+    rows, coins, ids, opens = d.table()
+    where = {n: (coin, o) for coin, v in c.at.items() for o, n in v}
+    want = [(n, m["id"], m["last"], m["height"], m["parts"], len(m["body"]), *((where[n][0][0], where[n][0][1], where[n][1], c.value[where[n][0]], 0)
+             if n in where else (b"\0" * 32, 0xffffffff, 0, 0, 1))) for n, m in enumerate(c.made)]
+    got = [tuple(bytes(x) if isinstance(x, bytes) else x for x in r) for r in rows]
+    assert len(got) == len(want)
+    for g, w in zip(got, want):
+        assert g == w
+    assert coins == len(where) and ids == len(want) and opens == set(c.open)
+
+
+@pytest.mark.parametrize("seed", range(int(os.environ.get("DAWG_SEEDS", "6"))))
+def test_matches_a_checker_that_follows_every_coin(exe, tmp_path, seed):
+    ch, node = Chain(seed), Node()
+    ch.grow(130)
+    node.set(ch.blocks)
+    d = Dawg(exe, node, tmp_path, threads=1 + seed % 4)
+    try:
+        d.wait(ch.blocks[-1])
+        c = ch.checked()
+        assert len(c.made) > 100 and any(m["parts"] > 1 for m in c.made)
+        same(d, c)
+        for _ in range(4):                    # the network replaces blocks, again and again
+            n = ch.rng.randint(1, 25)
+            ch.drop(n)
+            ch.grow(n + ch.rng.randint(1, 4))
+            node.set(ch.blocks)
+            d.wait(ch.blocks[-1])
+            same(d, ch.checked())
+    finally:
+        d.kill()
+
+
+def test_survives_sudden_stops(exe, tmp_path):
+    ch, node = Chain(99), Node()
+    ch.grow(20)
+    node.set(ch.blocks)
+    d = Dawg(exe, node, tmp_path)
+    try:
+        for i in range(12):
+            if i % 3 == 2:
+                ch.drop(5)
+            ch.grow(12)
+            node.set(ch.blocks)
+            time.sleep(ch.rng.random() * .25)
+            d.kill()
+            d.start()
+        d.wait(ch.blocks[-1])
+        same(d, ch.checked())
+    finally:
+        d.kill()
+
+
+def test_answers_match_for_every_coin_and_doginal(exe, tmp_path):
+    ch, node = Chain(5), Node()
+    ch.grow(120)
+    node.set(ch.blocks)
+    d = Dawg(exe, node, tmp_path)
+    try:
+        d.wait(ch.blocks[-1])
+        c = ch.checked()
+        held = {}
+        for coin, v in c.at.items():
+            held[coin] = sorted(c.made[n]["id"][::-1].hex() + "i0" for _, n in v)
+        coins = list(c.value)
+        for t, v in ch.rng.sample(coins, min(400, len(coins))) + list(held)[:200]:
+            code, j = d.js(f"/output/{t[::-1].hex()}:{v}")
+            assert code == 200 and sorted(j["inscriptions"]) == held.get((t, v), []) and j["spent"] is False and j["value"] == c.value[t, v], j
+        where = {n: (coin, o) for coin, v in c.at.items() for o, n in v}
+        for n, m in enumerate(c.made):
+            i = m["id"][::-1].hex() + "i0"
+            code, j = d.js(f"/inscription/{i}")
+            assert code == 200 and (j["number"], j["height"], j["content_length"], j["parts"]) == (n, m["height"], len(m["body"]), m["parts"])
+            assert j["content_type"] == m["kind"].decode()
+            if n in where:
+                (t, v), o = where[n]
+                assert j["satpoint"] == f"{t[::-1].hex()}:{v}:{o}"
+            else:
+                assert j["lost"] is True and j["address"] is None
+            code, body, h = d.get(f"/content/{i}")
+            if code == 200:
+                assert body == m["body"] and "sandbox" in h["Content-Security-Policy"] and h["X-Content-Type-Options"] == "nosniff"
+            else:
+                assert code == 404                                   # it points at a Doginal that doesn't exist
+        assert d.get("/block-count")[1] == d.get("/blockcount")[1] == str(ch.blocks[-1].height + 1).encode()
+    finally:
+        d.kill()
+
+
+def one(script, coin, value, fee=0):
+    return Tx([(coin[0], coin[1], script)], [(value - fee, b"\x76\xa9\x14" + b"\1" * 20 + b"\x88\xac")])
+
+
+def test_never_says_no_doginals_when_it_isnt_sure(exe, tmp_path):
+    ch, node = Chain(7), Node()
+    ch.grow(30)
+    node.set(ch.blocks)
+    d = Dawg(exe, node, tmp_path, **{"stop-at": ch.blocks[-1].height})
+    try:
+        d.wait(ch.blocks[-1])
+        old = ch.blocks[:]
+        coins = ch.states[-1][0]
+        coin = next(c for c, v in coins.items() if v > 1000 and c not in ch.checked().at)
+        path = lambda t, v=0: f"/output/{t.txid[::-1].hex()}:{v}"  # noqa: E731
+        t = one(push(b"ord") + num(1) + push(b"text/plain") + num(0) + push(b"hello"), coin, coins[coin])
+        # 1. in a block ÐAWG hasn't read
+        cb = Tx([(b"\0" * 32, 0xffffffff, push(b"zzz"))], [(SUBSIDY, b"\x51")])
+        node.set(old + [Block(old[-1].hash, old[-1].height + 1, [cb, t])])
+        assert d.get(path(t))[0] == 503
+        assert d.get(f"/inscription/{t.txid[::-1].hex()}i0")[0] == 503
+        assert d.js(f"/output/{coin[0][::-1].hex()}:{coin[1]}")[1]["spent"] is True
+        # 2. not in any block yet
+        node.set(old)
+        node.txs[t.txid] = (t, None)
+        assert d.get(path(t))[0] == 503
+        # 3. unknown to Core
+        node.set(old)
+        assert d.get(path(t))[0] == 404
+        # 4. the network has just replaced the block ÐAWG is on
+        ch.drop(2)
+        ch.grow(2)
+        real = node.answer
+        node.set(ch.blocks)
+        safe = old[3].txs[0]
+        code, j = d.js(path(safe))
+        assert code in (200, 503)            # either still sorting it out, or done
+        # 5. Core stops answering, or answers with the wrong transaction
+        node.answer = lambda m, p: (_ for _ in ()).throw(LookupError("x")) if m == "getblockhash" else real(m, p)
+        assert d.get(path(safe))[0] == 503
+        node.answer = real
+        node.lie = old[4].txs[0]
+        assert d.get(path(safe))[0] == 503
+        node.lie = None
+        node.http.shutdown()
+        node.http.server_close()
+        assert d.get(path(safe))[0] == 503
+    finally:
+        d.kill()
+
+
+def test_a_false_block_is_refused(exe, tmp_path):
+    ch, node = Chain(8), Node()
+    ch.grow(10)
+    bad = ch.blocks[-1]
+    good = bad.raw
+    bad.raw = good[:-6] + bytes([good[-6] ^ 1]) + good[-5:]           # one changed bit
+    node.set(ch.blocks)
+    d = Dawg(exe, node, tmp_path)
+    try:
+        time.sleep(2)
+        assert "don't match" in (tmp_path / "log").read_text()
+        assert sqlite3.connect(tmp_path / "data/dawg.sqlite").execute("SELECT ifnull(max(height), 0) FROM blocks").fetchone()[0] < bad.height
+        bad.raw = good
+        d.wait(bad)
+        same(d, ch.checked())
+    finally:
+        d.kill()
+
+
+def test_junk_requests_and_a_second_copy(exe, tmp_path):
+    ch, node = Chain(9), Node()
+    ch.grow(5)
+    node.set(ch.blocks)
+    d = Dawg(exe, node, tmp_path)
+    try:
+        d.wait(ch.blocks[-1])
+        for p in ("/", "/output/", "/output/zz:0", "/output/" + "0" * 64 + ":-1", "/output/" + "0" * 64 + ":99999999999", "/inscription/x", "/content/../../etc/passwd",
+                  "/inscription/" + "é" * 3, "/" + "a" * 9000):
+            assert d.get(urllib.request.quote(p))[0] in (404, 503)
+        req = urllib.request.Request(f"http://127.0.0.1:{d.port}/status", data=b"x")
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req)
+        assert e.value.code == 405
+        r = subprocess.run([exe, "run", "--conf", d.conf, "--data", tmp_path / "data", "--port", str(d.port)], capture_output=True, text=True, timeout=20)
+        assert r.returncode == 1 and "already running" in r.stderr
+        assert "rpcpassword" not in (tmp_path / "log").read_text() and "dTpw" not in (tmp_path / "log").read_text()
+    finally:
+        d.kill()
+
+
+def test_compare_finds_agreement_and_every_kind_of_difference(exe, tmp_path):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+    ch, node = Chain(11), Node()
+    ch.grow(60)
+    node.set(ch.blocks)
+    d = Dawg(exe, node, tmp_path)
+    c, lie = ch.checked(), {}
+    where = {n: (coin, o) for coin, v in c.at.items() for o, n in v}
+    byid = {m["id"][::-1].hex() + "i0": n for n, m in enumerate(c.made)}
+
+    class Ord(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            if self.path == "/block-count":
+                b = str(ch.blocks[-1].height + 1 + lie.get("blocks", 0))
+            else:
+                n = byid[self.path.split("/")[-1]]
+                m = c.made[n]
+                (t, v), o = where.get(n, ((b"\0" * 32, 0), 0))
+                b = json.dumps({"number": n, "height": m["height"], "content_length": len(m["body"]), "satpoint": f"{t[::-1].hex()}:{v}:{o}", **lie.get("say", {})})
+            self.send_response(200); self.end_headers(); self.wfile.write(b.encode())
+
+    s = ThreadingHTTPServer(("127.0.0.1", 0), Ord)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    run = lambda: subprocess.run([exe, "compare", "--data", tmp_path / "data", "--ord", f"http://127.0.0.1:{s.server_port}", "--sample", "60"], capture_output=True, text=True, timeout=60)  # noqa: E731
+    try:
+        d.wait(ch.blocks[-1])
+        r = run()
+        assert r.returncode == 0 and "60 the same, 0 different" in r.stdout, r.stdout
+        for k, v in (("number", 10**6), ("height", 1), ("content_length", 10**6), ("satpoint", "x")):
+            lie["say"] = {k: v}
+            r = run()
+            assert r.returncode == 1 and "DIFFERENT" in r.stdout and "disagree" in r.stderr
+        lie.update(say={"satpoint": "x"}, blocks=3)       # not at the same block: places can't be compared, and it says so
+        r = run()
+        assert r.returncode == 0 and "Current place checked for 0" in r.stdout and "60 not checked" in r.stdout
+    finally:
+        d.kill()
+        s.shutdown()

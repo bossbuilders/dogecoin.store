@@ -1,0 +1,14 @@
+[package]
+name = "dawg"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "ÐAWG: a small Doginals indexer that follows only the coins holding Doginals."
+
+# No outside packages on purpose: only Rust's standard library and the system's SQLite.
+[dependencies]
+
+[profile.release]
+opt-level = 3
+overflow-checks = true
+debug = 1

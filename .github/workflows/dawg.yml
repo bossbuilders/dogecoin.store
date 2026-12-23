@@ -1,0 +1,27 @@
+name: DAWG tests
+
+on:
+  pull_request:
+    paths: ["dawg/**", ".github/workflows/dawg.yml"]
+  push:
+    branches: [main]
+    paths: ["dawg/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libsqlite3-dev
+      - run: pip install pytest
+      - run: cd dawg && DAWG_SEEDS=30 python3 -m pytest tests -q
