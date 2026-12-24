@@ -52,7 +52,7 @@ Dogecoin Core on the same computer with `server=1` and `txindex=1`, and Rust. No
 cargo build --release
 ./target/release/dawg run --conf /path/to/dogecoin.conf --data /path/to/folder
 ./target/release/dawg status
-./target/release/dawg compare --data /path/to/folder        # against ord-dogecoin on port 8080
+./target/release/dawg compare --data /path/to/folder --conf /path/to/dogecoin.conf     # against ord-dogecoin on port 8080
 ```
 
 Blocks are read straight from Core's own files (`blocks/` next to `dogecoin.conf`, its `datadir`, or `--blocks FOLDER`),
@@ -63,6 +63,20 @@ It listens on 127.0.0.1:8090 only, reads its login from `dogecoin.conf`, holds n
 
 Answers use ord-dogecoin's addresses: `/output/TXID:N`, `/inscription/ID`, `/content/ID`, `/block-count`, plus `/status`.
 **503 means "not sure"**, never "no".
+
+## Notes about old coins
+
+Sometimes ÐAWG needs to know how much was in an old coin. A busy Core can take a good part of a second to answer that. So ÐAWG
+notes where every transaction is in Core's block files (`notes/` in its data folder, 16 bytes each) and reads the amount
+itself. It makes the notes in the background the first time, and asks Core until they're ready. Each transaction found this
+way must hash to the id asked for, so a wrong note can't change a result. `--notes no` switches them off; the folder can be
+deleted at any time.
+
+## Comparing places
+
+`compare` checks the number, block, size and current place of random Doginals. Half are ones that have moved. The two indexers
+needn't be at the same block: with `--conf`, when they give different places, Core says which block the move was in. It's a
+mistake only if the one that has read less had already read that block. Tokens still need both at the same block.
 
 If the network replaces blocks, ÐAWG undoes up to 2,000 of them. After a power cut it carries on from its last saved point.
 

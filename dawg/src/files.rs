@@ -30,12 +30,12 @@ pub struct Files {
     next: Option<(u32, u64)>,
 }
 
-fn name(dir: &Path, n: u32) -> PathBuf {
+pub fn name(dir: &Path, n: u32) -> PathBuf {
     dir.join(format!("blk{n:05}.dat"))
 }
 
 /// Up to `buf.len()` bytes at a position; fewer at the end of the file.
-fn read_at(f: &File, mut buf: &mut [u8], mut pos: u64) -> std::io::Result<usize> {
+pub fn read_at(f: &File, mut buf: &mut [u8], mut pos: u64) -> std::io::Result<usize> {
     let mut got = 0;
     while !buf.is_empty() {
         match f.read_at(buf, pos) {
@@ -53,7 +53,7 @@ fn read_at(f: &File, mut buf: &mut [u8], mut pos: u64) -> std::io::Result<usize>
 }
 
 /// The block at a position: (its hash, the one before, its time, its length). None where the written part ends.
-fn head(f: &File, pos: u64) -> std::io::Result<Option<(Hash, Hash, u32, u32)>> {
+pub fn head(f: &File, pos: u64) -> std::io::Result<Option<(Hash, Hash, u32, u32)>> {
     let mut b = [0; 88];
     if read_at(f, &mut b, pos)? < 88 || b[..4] != MARK {
         return Ok(None);

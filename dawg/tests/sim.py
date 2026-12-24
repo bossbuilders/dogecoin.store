@@ -614,14 +614,15 @@ class Node:
             self.txs = {t.txid: (t, b) for b in blocks for t in b.txs}
             self.spent = {(i[0], i[1]) for b in blocks for t in b.txs for i in t.ins}
 
-    def save(self, folder, rng, extra=()):
+    def save(self, folder, rng, extra=(), room=40):
         """Writes blocks the way Core does: several files, slightly out of order, some that lost out, unused space at the end."""
         folder.mkdir(parents=True, exist_ok=True)
         done = getattr(self, "saved", set())
         new = [b for b in [*self.blocks, *extra] if b.hash not in done]
         self.saved = done | {b.hash for b in new}
         order = sorted(range(len(new)), key=lambda i: new[i].height + rng.random() * 12)
-        n, room = getattr(self, "at", (0, 40))
+        size = room
+        n, room = getattr(self, "at", (0, size))
         for i in order:
             p = folder / f"blk{n:05}.dat"
             with open(p, "r+b" if p.exists() else "w+b") as f:
@@ -631,7 +632,7 @@ class Node:
                 f.write(b"\0" * 500)
             room -= 1
             if not room:
-                n, room, self.end = n + 1, 40, 0
+                n, room, self.end = n + 1, size, 0
         self.at = (n, room)
 
     def answer(self, m, p):

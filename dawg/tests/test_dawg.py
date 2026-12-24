@@ -348,39 +348,57 @@ def test_junk_requests_and_a_second_copy(exe, tmp_path):
         d.kill()
 
 
+class FakeOrd:
+    """Answers like ord-dogecoin, from the checker, for a chain that may be shorter or longer than ÐAWG's."""
+    def __init__(self, d):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import threading
+        self.lie, ord_ = {}, self
+
+        class Ord(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                lie = ord_.lie
+                if self.path.startswith("/api/"):
+                    if not lie.get("tokens"):
+                        self.send_response(400); self.end_headers(); return
+                    b = urllib.request.urlopen(f"http://127.0.0.1:{d.port}{self.path}").read().decode().replace(*lie["tokens"])
+                elif self.path == "/block-count":
+                    b = str(ord_.top + 1)
+                else:
+                    n = ord_.byid[self.path.split("/")[-1]]
+                    m = ord_.c.made[n]
+                    (t, v), o = ord_.where.get(n, ((b"\0" * 32, 0), 0))
+                    b = json.dumps({"number": n, "height": m["height"], "content_length": len(m["body"]), "satpoint": f"{t[::-1].hex()}:{v}:{o}", **(lie.get("say", {}) if n in lie.get("about", [n]) else {})})
+                self.send_response(200); self.end_headers(); self.wfile.write(b.encode())
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Ord)
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+
+    def at(self, blocks):
+        self.c = Checker()
+        for b in blocks:
+            self.c.apply(b, b.height >= START)
+        self.top = blocks[-1].height
+        self.where = {n: (coin, o) for coin, v in self.c.at.items() for o, n in v}
+        self.byid = {m["id"][::-1].hex() + "i0": n for n, m in enumerate(self.c.made)}
+
+
+def comparer(exe, tmp_path, o):
+    def run(*more, sample=60):
+        return subprocess.run([exe, "compare", "--data", tmp_path / "data", "--ord", f"http://127.0.0.1:{o.http.server_port}", "--sample", str(sample), *more], capture_output=True, text=True, timeout=60)
+    return run
+
+
 def test_compare_finds_agreement_and_every_kind_of_difference(exe, tmp_path):
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    import threading
     ch, node = Chain(11), Node()
     ch.grow(60)
     node.set(ch.blocks)
     d = Dawg(exe, node, tmp_path)
-    c, lie = ch.checked(), {}
-    where = {n: (coin, o) for coin, v in c.at.items() for o, n in v}
-    byid = {m["id"][::-1].hex() + "i0": n for n, m in enumerate(c.made)}
-
-    class Ord(BaseHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
-
-        def do_GET(self):
-            if self.path.startswith("/api/"):
-                if not lie.get("tokens"):
-                    self.send_response(400); self.end_headers(); return
-                req = urllib.request.Request(f"http://127.0.0.1:{d.port}{self.path}")
-                b = urllib.request.urlopen(req).read().decode().replace(*lie["tokens"])
-            elif self.path == "/block-count":
-                b = str(ch.blocks[-1].height + 1 + lie.get("blocks", 0))
-            else:
-                n = byid[self.path.split("/")[-1]]
-                m = c.made[n]
-                (t, v), o = where.get(n, ((b"\0" * 32, 0), 0))
-                b = json.dumps({"number": n, "height": m["height"], "content_length": len(m["body"]), "satpoint": f"{t[::-1].hex()}:{v}:{o}", **lie.get("say", {})})
-            self.send_response(200); self.end_headers(); self.wfile.write(b.encode())
-
-    s = ThreadingHTTPServer(("127.0.0.1", 0), Ord)
-    threading.Thread(target=s.serve_forever, daemon=True).start()
-    run = lambda: subprocess.run([exe, "compare", "--data", tmp_path / "data", "--ord", f"http://127.0.0.1:{s.server_port}", "--sample", "60"], capture_output=True, text=True, timeout=60)  # noqa: E731
+    o = FakeOrd(d)
+    o.at(ch.blocks)
+    run, lie = comparer(exe, tmp_path, o), o.lie
     try:
         d.wait(ch.blocks[-1])
         r = run()
@@ -396,12 +414,51 @@ def test_compare_finds_agreement_and_every_kind_of_difference(exe, tmp_path):
             lie["say"] = {k: v}
             r = run()
             assert r.returncode == 1 and "DIFFERENT" in r.stdout and "disagree" in r.stderr
-        lie.update(say={"satpoint": "x"}, blocks=3)       # not at the same block: places can't be compared, and it says so
-        r = run()
-        assert r.returncode == 0 and "Current place checked for 0" in r.stdout and "60 not checked" in r.stdout
     finally:
         d.kill()
-        s.shutdown()
+        o.http.shutdown()
+
+
+@pytest.mark.parametrize("ahead", ["dawg", "ord"])
+def test_compare_checks_places_at_different_blocks(exe, tmp_path, ahead):
+    import re
+    ch, node = Chain(41), Node()
+    ch.grow(110)
+    node.set(ch.blocks)
+    cut = ch.blocks[:-25]
+    d = Dawg(exe, node, tmp_path, **({"stop-at": cut[-1].height} if ahead == "ord" else {}))
+    o = FakeOrd(d)
+    o.at(cut if ahead == "dawg" else ch.blocks)
+    run = comparer(exe, tmp_path, o)
+    both, late = Checker(), Checker()
+    for b in cut:
+        both.apply(b, b.height >= START)
+    for b in ch.blocks:
+        late.apply(b, b.height >= START)
+    place = lambda c: {n: (coin, off) for coin, v in c.at.items() for off, n in v}  # noqa: E731
+    p1, p2 = place(both), place(late)
+    still = [n for n in range(len(both.made)) if n in p1 and p1[n] == p2.get(n)]
+    gone = [n for n in p1 if p1[n] != p2.get(n)]
+    assert len(still) > 20 and len(gone) > 5
+    try:
+        d.wait(ch.blocks[-1] if ahead == "dawg" else cut[-1])
+        conf = ("--conf", tmp_path / "dogecoin.conf")
+        r = run(*conf, sample=400)
+        n, m, later = map(int, re.search(r"checked for (\d+), of which (\d+) had moved .*?; (\d+) not checked", r.stdout).groups())
+        assert r.returncode == 0 and "400 the same, 0 different" in r.stdout and n > 100 and m > 20 and later > 0, r.stdout
+        r = run(sample=400)                            # without Core it can't tell a later move from a mistake, so it doesn't guess
+        assert r.returncode == 0 and "add --conf" in r.stdout, r.stdout
+        t = lambda n, by=0: f"{p1[n][0][0][::-1].hex()}:{p1[n][0][1]}:{p1[n][1] + by}"  # noqa: E731
+        elsewhere = next(b.txs[0].txid[::-1].hex() for b in cut) + ":0:0"
+        # A wrong place for one that hasn't moved is found, whether it's another payment or another spot in the same one ...
+        for say in (elsewhere, t(still[5], 1), "nothing"):
+            o.lie.update(say={"satpoint": say}, about=[still[5]])
+            r = run(*conf, sample=3000)
+            assert r.returncode == 1 and f"DIFFERENT #{still[5]} " in r.stdout and "place: ord" in r.stdout, (say, r.stdout)
+            assert len(set(re.findall(r"DIFFERENT #(\d+)", r.stdout))) == 1
+    finally:
+        d.kill()
+        o.http.shutdown()
 
 
 def test_balances_are_refused_while_behind(exe, tmp_path):
@@ -499,5 +556,123 @@ def test_restart_then_the_network_takes_blocks_back(exe, tmp_path, seed):
             node.set(ch.blocks)
             d.wait(ch.blocks[-1])
             same(d, ch.checked())
+    finally:
+        d.kill()
+
+
+def notes_done(d, secs=30):
+    end = time.time() + secs
+    while "notes about old coins are complete" not in (d.tmp / "log").read_text():
+        assert time.time() < end and d.p.poll() is None, (d.tmp / "log").read_text()
+        time.sleep(.05)
+
+
+@pytest.mark.parametrize("seed", range(int(os.environ.get("DAWG_SEEDS", "10")) // 3))
+def test_notes_answer_instead_of_core(exe, tmp_path, seed):
+    ch, node = Chain(300 + seed), Node()
+    ch.grow(80)
+    lost = ch.blocks[-3:]
+    ch.drop(3)
+    ch.grow(60)
+    node.set(ch.blocks)
+    node.save(tmp_path / "blocks", ch.rng, lost, room=6)
+    d = Dawg(exe, node, tmp_path, recent=0, notes="no")
+    again = lambda: ((tmp_path / "data/dawg.sqlite").unlink(), node.calls.clear(), (tmp_path / "log").write_text(""), d.start(), d.wait(ch.blocks[-1]), same(d, ch.checked()))  # noqa: E731
+    try:
+        d.wait(ch.blocks[-1])
+        same(d, ch.checked())
+        before = node.calls["getrawtransaction"]
+        assert before > 30 and not (tmp_path / "data/notes").exists()
+        d.kill()
+        d.opts["notes"] = "yes"
+        again()                                        # made while blocks are being read
+        notes_done(d)
+        d.kill()
+        again()                                        # and used from the start: Core is only asked about the newest file
+        assert node.calls.get("getrawtransaction", 0) < before / 4, (before, node.calls)
+        assert "making notes" not in (tmp_path / "log").read_text()                       # it remembered what was done
+        assert len(list((tmp_path / "data/notes").glob("*.list"))) < 24                   # joined together
+        for _ in range(2):                             # new files are added, and replaced blocks are no trouble
+            ch.drop(3)
+            ch.grow(20)
+            node.set(ch.blocks)
+            node.save(tmp_path / "blocks", ch.rng, room=6)
+            d.wait(ch.blocks[-1])
+            same(d, ch.checked())
+    finally:
+        d.kill()
+
+
+def test_bad_notes_never_change_an_answer(exe, tmp_path):
+    ch, node = Chain(320), Node()
+    ch.grow(120)
+    node.set(ch.blocks)
+    node.save(tmp_path / "blocks", ch.rng, room=6)
+    d = Dawg(exe, node, tmp_path, recent=0)
+    notes, rng = tmp_path / "data/notes", random.Random(5)
+
+    def swap_places(f):                                # every id points at some other transaction
+        b = bytearray(f.read_bytes())
+        n = len(b) // 16 * 16 // 2 // 16 * 16
+        for i in range(0, n - 16, 16):
+            b[i + 8:i + 16], b[i + 24:i + 32] = b[i + 24:i + 32], b[i + 8:i + 16]
+        f.write_bytes(b)
+
+    def noise(f):
+        b = bytearray(f.read_bytes())
+        for _ in range(len(b) // 20):
+            b[rng.randrange(len(b))] = rng.randrange(256)
+        f.write_bytes(b)
+    lists = lambda f: [f(x) for x in notes.glob("*.list")]  # noqa: E731
+    book = notes / "notes.txt"
+    harm = [lambda: lists(swap_places), lambda: lists(noise), lambda: lists(lambda f: f.write_bytes(f.read_bytes()[:-9])), lambda: lists(lambda f: f.unlink()),
+            lambda: book.write_text(book.read_text()[:-30]), lambda: book.write_text("junk"), lambda: book.write_bytes(b"\xff\xfe"),
+            lambda: book.write_text(book.read_text().replace("list ", "list ../")), lambda: book.unlink(),
+            lambda: (notes / "999.list").write_bytes(b"x"), lambda: (tmp_path / "blocks/blk00003.dat").unlink()]
+    try:
+        d.wait(ch.blocks[-1])
+        notes_done(d)
+        for i, h in enumerate(harm):
+            d.kill()
+            h()
+            (tmp_path / "data/dawg.sqlite").unlink()
+            (tmp_path / "log").write_text("")
+            d.start()
+            d.wait(ch.blocks[-1])
+            same(d, ch.checked())
+            if i == len(harm) - 2:
+                assert not (notes / "999.list").exists()
+            if i != len(harm) - 1:
+                d.kill()
+                shutil.rmtree(notes)
+                (tmp_path / "log").write_text("")
+                d.start()
+                notes_done(d)
+    finally:
+        d.kill()
+
+
+def test_notes_survive_sudden_stops(exe, tmp_path):
+    ch, node = Chain(330), Node()
+    ch.grow(150)
+    node.set(ch.blocks)
+    node.save(tmp_path / "blocks", ch.rng, room=2)
+    d = Dawg(exe, node, tmp_path, recent=0)
+    try:
+        for i in range(25):
+            time.sleep(ch.rng.random() * .12)
+            d.kill()
+            d.start()
+        d.wait(ch.blocks[-1])
+        notes_done(d)
+        text = (tmp_path / "data/notes/notes.txt").read_text()
+        assert "can't be used" not in (tmp_path / "log").read_text()
+        files = len(list((tmp_path / "blocks").iterdir())) - 1
+        assert [f"file {n}" in text.split("\n") for n in range(files)] == [True] * files
+        # every transaction in the finished files is noted exactly once
+        noted = sum(int(x.split()[2]) for x in text.split("\n") if x.startswith("list "))
+        last = sorted((tmp_path / "blocks").iterdir())[-1].read_bytes()
+        assert noted == sum(len(b.txs) for b in ch.blocks if b.raw not in last)
+        same(d, ch.checked())
     finally:
         d.kill()

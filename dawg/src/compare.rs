@@ -1,9 +1,10 @@
 //! Checks ÐAWG against an ord-dogecoin indexer, using random Doginals. It only reads.
-use crate::chain::hex_rev;
-use crate::db::Db;
+use crate::chain::{hash_from_hex, hex_rev, Hash};
+use crate::db::{Db, V};
 use crate::index::rec_by_num;
-use crate::rpc::J;
+use crate::rpc::{Conf, Rpc, J};
 use crate::tokens::{count, holder_key, scan, Dune, Token};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
@@ -22,12 +23,32 @@ pub fn get(host: &str, path: &str) -> Result<(u16, String), String> {
     Ok((code, body.trim().to_string()))
 }
 
-pub fn run(dir: &str, ord: &str, sample: u32) -> Result<(), String> {
+/// Which block a transaction is in, according to Core.
+struct Core {
+    rpc: Rpc,
+    heights: HashMap<String, i64>,
+}
+
+impl Core {
+    fn height(&mut self, id: &Hash) -> Result<i64, String> {
+        let j = self.rpc.call("getrawtransaction", &format!("[\"{}\",1]", hex_rev(id))).map_err(|e| e.to_string())?;
+        let b = j.get("blockhash").str().ok_or("Core didn't say which block a transaction is in")?.to_string();
+        if let Some(h) = self.heights.get(&b) {
+            return Ok(*h);
+        }
+        let h = self.rpc.call("getblockheader", &format!("[\"{b}\",true]")).map_err(|e| e.to_string())?.get("height").int().ok_or("Core didn't say how high a block is")?;
+        self.heights.insert(b, h);
+        Ok(h)
+    }
+}
+
+pub fn run(dir: &str, ord: &str, sample: u32, conf: Option<&str>) -> Result<(), String> {
+    let mut core = conf.map(|c| Conf::read(c).map(|c| Core { rpc: Rpc::new(&c), heights: HashMap::new() })).transpose()?;
     let host = ord.strip_prefix("http://").unwrap_or(ord).trim_end_matches('/');
     let height = || get(host, "/block-count").and_then(|(_, b)| b.parse::<i64>().map_err(|_| "ord didn't give its block count".to_string())).map(|n| n - 1);
     let db = Db::open(&format!("{dir}/dawg.sqlite"), false)?;
     let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
-    let (mut same, mut places, mut later, mut wrong) = (0, 0, 0, 0);
+    let (mut same, mut places, mut moved, mut later, mut wrong) = (0, 0, 0, 0, 0);
     let ord_at = height()?;
     let ours = db.int("SELECT max(height) FROM blocks", &[])?.unwrap_or(0);
     let shared = ord_at.min(ours);
@@ -37,10 +58,14 @@ pub fn run(dir: &str, ord: &str, sample: u32) -> Result<(), String> {
         return Err("nothing to compare yet".into());
     }
     println!("ord has read up to block {ord_at}, ÐAWG up to {ours}. They share {count} Doginals; checking {sample} picked at random.");
-    for _ in 0..sample {
+    for i in 0..sample {
         seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
-        let n = seed % count;
+        let mut n = seed % count;
         db.exec("BEGIN")?;
+        if i % 2 == 1 {
+            // Every other one: a Doginal that has moved since it was made. Those are the ones a mistake would show up in.
+            n = db.int("SELECT num FROM doginals WHERE num>=? AND num<min(?,?) AND at IS NOT NULL LIMIT 1", &[V::I(n as i64), V::I(count as i64), V::I(n as i64 + 200_000)])?.unwrap_or(n as i64) as u64;
+        }
         let r = rec_by_num(&db, n)?;
         let ours = db.int("SELECT max(height) FROM blocks", &[])?.unwrap_or(0);
         db.exec("COMMIT")?;
@@ -48,7 +73,7 @@ pub fn run(dir: &str, ord: &str, sample: u32) -> Result<(), String> {
         let id = format!("{}i0", hex_rev(&r.first));
         let before = height()?;
         let (code, body) = get(host, &format!("/inscription/{id}"))?;
-        let level = before == ours && height()? == ours;
+        let after = height()?;
         let j = J::parse(&body).unwrap_or(J::Null);
         if code != 200 || j.get("number").int().is_none() {
             wrong += 1;
@@ -61,22 +86,38 @@ pub fn run(dir: &str, ord: &str, sample: u32) -> Result<(), String> {
                 diff.push(format!("{k}: ord {:?}, ÐAWG {v}", j.get(k).int()));
             }
         }
-        // Where it is now can only be compared when both have read exactly the same blocks.
-        if level && !r.lost {
-            places += 1;
-            let at = format!("{}:{}:{}", hex_rev(&r.at), r.vout, r.off);
-            if j.get("satpoint").str() != Some(&at) {
-                diff.push(format!("place: ord {:?}, ÐAWG {at}", j.get("satpoint").str()));
+        // The same place is agreement, whichever blocks the two have read. A different place is only a mistake if the one
+        // that has read less had already read the block with the move. Core knows which block that is.
+        let at = format!("{}:{}:{}", hex_rev(&r.at), r.vout, r.off);
+        let theirs = j.get("satpoint").str().unwrap_or("nothing").to_string();
+        let fair = if r.lost { None } else if theirs == at || before == ours && after == ours { Some(true) } else if let Some(c) = core.as_mut() {
+            match theirs.split(':').next().and_then(|t| hash_from_hex(t).ok()) {
+                None => Some(true),
+                Some(t) if t == r.at => Some(true), // the same payment, so no later move explains it
+                Some(_) if after <= ours => Some(c.height(&r.at)? <= before),
+                Some(t) if before >= ours => Some(c.height(&t)? <= ours),
+                Some(_) => Some(false), // one passed the other in the middle of this question
             }
-        } else {
-            later += 1;
+        } else { None };
+        match fair {
+            Some(true) => {
+                places += 1;
+                moved += (r.at != r.last) as u32;
+                if theirs != at {
+                    diff.push(format!("place: ord {theirs}, ÐAWG {at}"));
+                }
+            }
+            _ => later += 1,
         }
         if diff.is_empty() { same += 1 } else {
             wrong += 1;
             println!("DIFFERENT #{n} {id}: {}", diff.join("; "));
         }
     }
-    println!("{same} the same, {wrong} different. Current place checked for {places}{}.", if later > 0 { format!("; {later} not checked, because the two aren't at the same block") } else { String::new() });
+    println!("{same} the same, {wrong} different.");
+    let why = if later == 0 { String::new() } else if core.is_some() { format!("; {later} not checked, because they moved after the block the other one is at") }
+        else { format!("; {later} not checked, because the two aren't at the same block (add --conf to check more)") };
+    println!("Current place checked for {places}, of which {moved} had moved since they were made{why}.");
     wrong += tokens(&db, host, sample, &height)?;
     if wrong > 0 { Err("ÐAWG and ord disagree. Don't use ÐAWG for ÐWallet until this is explained.".into()) } else { Ok(()) }
 }

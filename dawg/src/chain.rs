@@ -140,6 +140,7 @@ pub struct TxOut {
 
 #[derive(Clone, Debug)]
 pub struct Tx {
+    pub span: (usize, usize), // where it is in the raw block
     pub txid: Hash,
     pub ins: Vec<TxIn>,
     pub outs: Vec<TxOut>,
@@ -177,7 +178,7 @@ pub fn read_tx(r: &mut Reader) -> Result<Tx, String> {
         outs.push(TxOut { value, script: (at, at + len) });
     }
     r.take(4)?;
-    Ok(Tx { txid: dsha(&r.raw[start..r.pos]), ins, outs })
+    Ok(Tx { txid: dsha(&r.raw[start..r.pos]), span: (start, r.pos), ins, outs })
 }
 
 pub fn parse_tx(raw: &[u8]) -> Result<Tx, String> {

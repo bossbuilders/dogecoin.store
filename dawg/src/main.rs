@@ -6,6 +6,7 @@ mod envelope;
 mod files;
 mod index;
 mod json;
+mod notes;
 mod rpc;
 mod server;
 mod tokens;
@@ -13,6 +14,7 @@ mod tokens;
 use chain::{parse_block, Block, Hash, Tx};
 use files::{Files, Reader, Spot};
 use index::{checked_tx, Index, Lookup, FIRST_HEIGHT, UNDO};
+use notes::Notes;
 use rpc::{Conf, Rpc, E};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -22,10 +24,11 @@ use std::time::{Duration, Instant};
 
 const HELP: &str = "ÐAWG, a small Doginals indexer
 
-  dawg run --conf /path/to/dogecoin.conf --data /path/to/folder [--port 8090] [--threads 2] [--stop-at BLOCK] [--blocks FOLDER]
+  dawg run --conf /path/to/dogecoin.conf --data /path/to/folder [--port 8090] [--threads 2] [--stop-at BLOCK] [--blocks FOLDER] [--notes yes|no]
       Reads blocks from your own Dogecoin Core and answers questions on this computer only.
-  dawg compare --data /path/to/folder [--ord http://127.0.0.1:8080] [--sample 500]
+  dawg compare --data /path/to/folder [--ord http://127.0.0.1:8080] [--sample 500] [--conf /path/to/dogecoin.conf]
       Checks ÐAWG's answers against an ord-dogecoin indexer. Reads only; changes nothing.
+      With --conf it can compare where Doginals are now even when the two aren't at the same block.
   dawg status [--port 8090]";
 
 pub fn log(m: &str) {
@@ -35,28 +38,31 @@ pub fn log(m: &str) {
 
 type Coin = ([u8; 12], u32);
 
-/// Amounts of coins from other blocks. Core is asked only when a coin isn't among the recent ones, because a busy Core can
-/// take most of a second to answer.
+/// Amounts of coins from other blocks: from memory if recent, then from ÐAWG's own notes. Core is asked last, because a busy
+/// Core can take most of a second to answer.
 struct FromCore {
     rpc: Rpc,
     new: HashMap<Coin, u64>,
     old: HashMap<Coin, u64>,
+    recent: usize,
+    notes: Option<Arc<Notes>>,
+    noted: u32,
     asked: u32,
     waited: Duration,
 }
 
-const RECENT: usize = 1_500_000;
+const RECENT: u32 = 1_500_000;
 
 fn coin(id: &Hash, vout: u32) -> Coin {
     (id[..12].try_into().unwrap(), vout)
 }
 
 impl FromCore {
-    fn new(conf: &Conf) -> FromCore {
-        FromCore { rpc: Rpc::new(conf), new: HashMap::new(), old: HashMap::new(), asked: 0, waited: Duration::ZERO }
+    fn new(conf: &Conf, recent: u32, notes: Option<Arc<Notes>>) -> FromCore {
+        FromCore { rpc: Rpc::new(conf), new: HashMap::new(), old: HashMap::new(), recent: recent as usize, notes, noted: 0, asked: 0, waited: Duration::ZERO }
     }
     fn remember_tx(&mut self, t: &Tx) {
-        if self.new.len() + t.outs.len() > RECENT {
+        if self.new.len() + t.outs.len() > self.recent {
             self.old = std::mem::take(&mut self.new);
         }
         self.new.extend(t.outs.iter().enumerate().map(|(v, o)| (coin(&t.txid, v as u32), o.value)));
@@ -68,6 +74,11 @@ impl Lookup for FromCore {
         let k = coin(id, vout);
         if let Some(v) = self.new.get(&k).or_else(|| self.old.get(&k)) {
             return Ok(*v);
+        }
+        if let Some(t) = self.notes.as_ref().and_then(|n| n.tx(id)) {
+            self.noted += 1;
+            self.remember_tx(&t);
+            return Ok(t.outs.get(vout as usize).ok_or("spends a missing output")?.value);
         }
         let start = Instant::now();
         let raw = self.rpc.raw_tx(id).map_err(|e| match e {
@@ -158,13 +169,18 @@ fn run(a: &Args) -> Result<(), String> {
     std::thread::spawn(move || server::serve(l, s2));
     log(&format!("ÐAWG {} ready on 127.0.0.1:{port}; {} Doginals so far, next block {}", env!("CARGO_PKG_VERSION"), ix.total(), ix.next_height()));
     let mut rpc = Rpc::new(&conf);
-    let mut look = FromCore::new(&conf);
     let blocks = a.0.get("blocks").map_or_else(|| conf.blocks.clone(), |b| b.into());
     let mut files = Files::open(&blocks);
     match &files {
         Some(_) => log(&format!("reading blocks straight from {}", blocks.display())),
         None => log(&format!("no Core block files in {}, so asking Core for each block (slower). Use --blocks to say where they are", blocks.display())),
     }
+    let notes = if files.is_some() && a.0.get("notes").is_none_or(|v| v != "no") {
+        let (n, work) = Notes::open(&std::path::Path::new(dir).join("notes"), &blocks)?;
+        std::thread::spawn(work);
+        Some(n)
+    } else { None };
+    let mut look = FromCore::new(&conf, a.num("recent", RECENT)?, notes);
     let mut waiting = String::new();
     loop {
         match advance(&mut ix, &mut rpc, &mut look, &mut files, &conf, &sh, threads, stop_at) {
@@ -183,6 +199,7 @@ fn run(a: &Args) -> Result<(), String> {
     }
 }
 
+const AT_ONCE: u32 = 10_000;
 const FROM_DISK: u32 = 50; // for fewer blocks than this, asking Core is quick enough
 
 /// Moves forward as far as it can in one go. Ok(false) when there is nothing to do.
@@ -204,7 +221,7 @@ fn advance(ix: &mut Index, rpc: &mut Rpc, look: &mut FromCore, files: &mut Optio
         }
     }
     let from = ix.next_height();
-    let to = tip.min(stop_at);
+    let to = tip.min(stop_at).min(from.saturating_add(AT_ONCE - 1)); // then look again at how far Core is
     if from > to {
         return Ok(false);
     }
@@ -236,6 +253,9 @@ fn advance(ix: &mut Index, rpc: &mut Rpc, look: &mut FromCore, files: &mut Optio
             if ix.height.is_some() && b.prev != ix.hash {
                 break; // replaced while we were reading: the next round takes the old block back
             }
+            if let (Some(n), Some(s)) = (&look.notes, &spots) {
+                n.near.store(s[(h - from) as usize].file, Ordering::Relaxed);
+            }
             ix.apply(&b, h, h as u64 + UNDO as u64 > tip as u64, look).map_err(|e| format!("block {h}: {e}"))?;
             if ix.pending() > 400_000 || saved.elapsed() > Duration::from_secs(60) {
                 ix.flush()?;
@@ -243,9 +263,10 @@ fn advance(ix: &mut Index, rpc: &mut Rpc, look: &mut FromCore, files: &mut Optio
             }
             if told.elapsed() > Duration::from_secs(30) {
                 let speed = (h - last) as f64 / told.elapsed().as_secs_f64();
+                let noted = if look.noted > 0 { format!(" · {} old coins from notes", look.noted) } else { String::new() };
                 let asked = if look.asked > 0 { format!(" · asked Core {} times, {} ms each", look.asked, look.waited.as_millis() / look.asked as u128) } else { String::new() };
-                log(&format!("block {h} of {tip} · {} Doginals · {speed:.0} blocks a second{asked}", ix.total()));
-                (look.asked, look.waited) = (0, Duration::ZERO);
+                log(&format!("block {h} of {tip} · {} Doginals · {speed:.1} blocks a second{noted}{asked}", ix.total()));
+                (look.noted, look.asked, look.waited) = (0, 0, Duration::ZERO);
                 (told, last) = (Instant::now(), h);
             }
         }
@@ -272,7 +293,7 @@ fn main() {
     let a = Args(m);
     let r = match cmd.as_str() {
         "run" => run(&a),
-        "compare" => compare::run(a.need("data").unwrap_or(""), a.0.get("ord").map_or("http://127.0.0.1:8080", |s| s), a.num("sample", 500).unwrap_or(500)),
+        "compare" => compare::run(a.need("data").unwrap_or(""), a.0.get("ord").map_or("http://127.0.0.1:8080", |s| s), a.num("sample", 500).unwrap_or(500), a.0.get("conf").map(|s| s.as_str())),
         "status" => a.num("port", 8090).and_then(|p| compare::get(&format!("127.0.0.1:{p}"), "/status")).map(|(_, b)| println!("{b}")),
         _ => { println!("{HELP}"); Ok(()) }
     };
