@@ -4,10 +4,11 @@ import * as V from './vault.js';
 import * as A from './asset.js';
 import * as T from './tokens.js';
 import * as S from './site.js';
+import * as N from './names.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'treasury', 'token', 'site'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'treasury', 'token', 'site', 'names', 'name'];
 let keys = null, idle = 0, pending = null, adding = false;
 
 function show(v) { for (const x of views) $('#v-' + x)?.classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
@@ -134,6 +135,7 @@ async function home() {
     }
   } catch (e) { msg(e.message, true); }
   S.refresh().catch(() => {});
+  N.refresh().then(() => N.step()).catch(() => {});
   T.refresh().catch(() => {});                                                // after the coins: that's when a disagreement would show
   loadDoginals();
 }
@@ -157,7 +159,7 @@ $('#h-send').addEventListener('click', () => { show('send'); $('#s-to').focus();
 $('#s-cancel').addEventListener('click', () => { show('home'); });
 $('#s-review').addEventListener('click', (e) => busy(e.target, async () => {
   const link = V.parsePayUri($('#s-to').value); if (link) { $('#s-to').value = link.address; if (link.amount && !$('#s-amt').value) $('#s-amt').value = link.amount; }
-  const to = $('#s-to').value.trim();
+  const name = await N.resolve($('#s-to').value), to = name ? name.address : $('#s-to').value.trim();
   if (!(await W.isAddress(to))) throw new Error('That isn’t a Dogecoin address.');
   if (to === keys.spend.address) throw new Error('That’s this wallet’s own address.');
   const koinu = W.toKoinu($('#s-amt').value);
@@ -165,11 +167,11 @@ $('#s-review').addEventListener('click', (e) => busy(e.target, async () => {
   const max = BigInt(p.limits.max_send_koinu || 0), daily = BigInt(p.limits.daily_koinu || 0);
   if (max && koinu > max) throw new Error(`Payments are limited to ${doge(max)} for now.`);
   if (daily && BigInt(p.sentToday) + koinu > daily) throw new Error(`Daily limit: ${doge(daily)}.`);
-  pending = p;
+  pending = p; p.to = to; p.name = name?.name || null;
   $('#cf-sum').innerHTML = '';
-  const who = V.contacts().find((c) => c.address === to), warn = await checkAddress(to);
+  const who = V.contacts().find((c) => c.address === to), warn = name ? { text: name.warn, bad: name.bad } : await checkAddress(to);
   $('#cf-warn').textContent = warn.text; $('#cf-warn').classList.toggle('hidden', !warn.text); $('#cf-warn').classList.toggle('bad', warn.bad);
-  for (const [k, v] of [['To', who ? `${who.name} (${to})` : to], ['Amount', doge(koinu) + fiatText(koinu, ' ≈ ')], ['Network fee', doge(p.built.fee) + fiatText(p.built.fee, ' ≈ ')], ['Total', doge(koinu + p.built.fee) + fiatText(koinu + p.built.fee, ' ≈ ')]]) {
+  for (const [k, v] of [['To', name ? `${name.name} (${to})` : who ? `${who.name} (${to})` : to], ['Amount', doge(koinu) + fiatText(koinu, ' ≈ ')], ['Network fee', doge(p.built.fee) + fiatText(p.built.fee, ' ≈ ')], ['Total', doge(koinu + p.built.fee) + fiatText(koinu + p.built.fee, ' ≈ ')]]) {
     const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#cf-sum').append(dt, dd);
   }
   show('confirm');
@@ -178,10 +180,10 @@ $('#cf-back').addEventListener('click', () => { pending = null; show('send'); })
 $('#cf-go').addEventListener('click', (e) => busy(e.target, async () => {
   if (!pending) return;
   const r = await V.send(pending.built.hex, pending.own, 'Sent DOGE');
-  const to = $('#s-to').value.trim();
-  V.markSent(to);
+  const { to, name } = pending;
+  V.markSent(to); if (name) N.paid(name, to);
   pending = null; $('#s-to').value = $('#s-amt').value = '';
-  if (!V.contacts().some((c) => c.address === to)) { const name = prompt('Save this address as a contact? Type a name, or leave empty.'); if (name && name.trim()) V.saveContact(name.trim(), to); }
+  if (!name && !V.contacts().some((c) => c.address === to)) { const name = prompt('Save this address as a contact? Type a name, or leave empty.'); if (name && name.trim()) V.saveContact(name.trim(), to); }
   $('#d-txid').textContent = r.txid; $('#d-link').href = V.explorer(r.txid);
   show('done');
 }));
@@ -229,7 +231,7 @@ async function loadDoginals() {
 }
 
 const amountOf = (it) => `${it.transfer.amount} ${it.transfer.ticker}`;
-const carries = (it) => [it.transfer ? `Sending this moves ${amountOf(it)}.` : '', it.dunes?.length ? `This coin also holds Dunes (${it.dunes.join(', ')}). They go with it.` : ''].filter(Boolean).join(' ');
+const carries = (it) => [N.nameOf(it.id) ? `This is the name ${N.nameOf(it.id)}. Whoever has it owns the name, and what it points at is forgotten when it goes to someone else.` : '', it.transfer ? `Sending this moves ${amountOf(it)}.` : '', it.dunes?.length ? `This coin also holds Dunes (${it.dunes.join(', ')}). They go with it.` : ''].filter(Boolean).join(' ');
 function openDoginal(it) {
   current = it; show('doginal');
   $('#dd-art').innerHTML = art(it);
@@ -1271,6 +1273,7 @@ $('#tr2-propose').addEventListener('click', (e) => busy(e.target, async () => {
 }));
 
 S.setup({ keys: () => keys, show, home, msg, doge, busy, insFee, own: myAddrs, gateway: main.dataset.gateway || '' });
+N.setup({ keys: () => keys, show, home, msg, doge, busy, insFee, own: myAddrs, sites: S.sites, gateway: main.dataset.gateway || '' });
 T.setup({ keys: () => keys, show, home, msg, doge, busy, insFee, sendChain, checkAddress, own: myAddrs,
   sent: (id) => { $('#d-txid').textContent = id; $('#d-link').href = V.explorer(id); show('done'); } });
 start();

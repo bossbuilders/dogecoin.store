@@ -14,7 +14,7 @@
 .dsw-addr code{font-size:.8rem;word-break:break-all;flex:1}
 .dsw-actions{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem}
 .dsw-recv{text-align:center}
-.dsw-recv img{width:220px;height:220px;image-rendering:pixelated;background:#fff;padding:8px;border-radius:12px}
+.dsw-qrimg{display:block;margin:.5rem auto}.dsw-recv img,.dsw-qrimg{width:220px;height:220px;image-rendering:pixelated;background:#fff;padding:8px;border-radius:12px}
 .dsw-sum{display:grid;grid-template-columns:auto 1fr;gap:.4rem 1rem;margin:1rem 0}
 .dsw-sum dt{color:var(--muted)}
 .dsw-sum dd{margin:0;overflow-wrap:anywhere}

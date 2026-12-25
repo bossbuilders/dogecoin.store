@@ -80,14 +80,14 @@ async function api(path, opts = {}) {
 }
 // Coins once seen holding a Doginal or Dunes are remembered on this device, so they stay protected while the indexer is away.
 export async function coins(address) {
-  const r = await api(`/wallet/api/coins?address=${encodeURIComponent(address)}`), was = notes().held || {}, now = {}, reserved = new Set(notes().reserved || []);
+  const r = await api(`/wallet/api/coins?address=${encodeURIComponent(address)}`), was = notes().held || {}, now = {}, reserved = new Set([...(notes().reserved || []), ...nameJobs().filter((j) => !j.revealed).map((j) => `${j.commit}:1`)]);
   for (const c of r.coins) {
     const k = `${c.txid}:${c.vout}`, w = was[address]?.[k] || 0;                 // 1: Doginal, 2: Dunes
     if (c.inscriptions == null && w & 1) c.inscriptions = true;
     if (c.dunes == null && w & 2) c.dunes = true;
     const v = (c.inscriptions === true ? 1 : 0) + (c.dunes === true ? 2 : 0);
     if (v) now[k] = v;
-    if (reserved.has(k)) c.reserved = true;                                       // already promised to a website that's still being sent
+    if (reserved.has(k)) c.reserved = true;                                       // already promised to a website or name that's still being sent
   }
   if (JSON.stringify(was[address] || {}) !== JSON.stringify(now)) note((n) => { n.held = { ...(n.held || {}), [address]: now }; });
   return r;
@@ -159,6 +159,15 @@ export function saveSiteJob(job, reserved = null) {
   catch { if (reserved) { localStorage.removeItem(SITE); throw new Error('This browser has no room to keep the site while it’s sent. Make it smaller, or free some space. Nothing was sent.'); } }
 }
 
+// Names being registered or changed: two transactions, the second sent once the first is in a block.
+export const nameJobs = () => notes().nameJobs || [];
+export function saveNameJobs(fn) {
+  const n = notes(); n.nameJobs = fn(n.nameJobs || []).slice(-30);
+  try { localStorage.setItem(NOTES, JSON.stringify(n)); } catch { throw new Error('This browser has no room to remember the name while it’s sent. Free some space. Nothing was sent.'); }
+}
+export const nameInfo = (name) => api(`/wallet/api/names/${encodeURIComponent(name)}`);
+export const namesOn = (address) => api(`/wallet/api/names?address=${encodeURIComponent(address)}`);
+
 export const inscribe = (hexes, own, start = 0) => post('/wallet/api/inscribe', { hexes, own, start });
 
 export const saveDrop = (body) => post('/wallet/api/drops', body);
@@ -193,7 +202,7 @@ export function markSent(address) { note((n) => { n.sentTo = { ...(n.sentTo || {
 // dogecoin:ADDRESS?amount=12.5&label=...  (also plain addresses)
 export function parsePayUri(text) {
   const t = String(text || '').trim();
-  const m = t.match(/^(?:dogecoin:)?([A-Za-z0-9]{25,40})(?:\?(.*))?$/i);
+  const m = t.match(/^(?:dogecoin:)?([A-Za-z0-9]{25,40}|[a-z0-9-]{1,63}\.(?:doge|dogecoin))(?:\?(.*))?$/i);
   if (!m) return null;
   const q = new URLSearchParams(m[2] || '');
   const amount = q.get('amount');

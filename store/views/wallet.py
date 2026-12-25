@@ -10,7 +10,7 @@ import re
 
 from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for)
 
-from .. import doginals, money, settings, tokens, trades, treasury, walletchain
+from .. import doginals, money, names, settings, tokens, trades, treasury, walletchain
 from .. import wallet as W
 from ..chain import ChainError
 from ..doge import is_address, is_p2pkh
@@ -102,12 +102,16 @@ def _dweb():
     return url if re.fullmatch(r"https://[a-z0-9.-]+(:\d+)?|http://[a-z0-9.-]*localhost(:\d+)?", url) else ""
 
 
+def _names_open():
+    return bool(_open() and (names.enabled() or session.get("wallet_preview") or (current_user() and current_user()["role"] == "admin")))
+
+
 def _ctx(**kw):
     from .. import actionfees
     fee = actionfees.required("inscribe")
     return dict(csrf=csrf_token(), is_open=_open(), limits=W.limits(), store_origins=store_origins(), market_open=_market_open(),
                 indexer=bool(current_app.config.get("DOGINALS_INDEXER_URL")),
-                dweb=_dweb(),
+                dweb=_dweb(), names_open=_names_open(),
                 ins_fee_koinu=str(fee[0]) if fee else "0", ins_fee_to=fee[1] if fee else "",
                 ins_fee_doge=money.doge_str(fee[0]) if fee else "0", **kw)
 
@@ -244,6 +248,24 @@ def api_tokens():
     if got is None:
         return jsonify(ok=False, error="Token balances can't be confirmed right now. Your tokens are safe; try again in a few minutes."), 503
     return jsonify(ok=True, address=address, **got)
+
+
+@bp.get("/api/names")
+@bp.get("/api/names/<name>")
+def api_names(name=None):
+    """One name, or every name on an address. Never guesses: 503 when it can't be sure."""
+    if not _names_open():
+        return jsonify(ok=False, error="Names aren't open in ÐWallet yet."), 403
+    address = (request.args.get("address") or "").strip()
+    if name is None and not is_address(address):
+        return jsonify(ok=False, error="Not a Dogecoin address."), 400
+    if name is not None and not names.normal(name):
+        return jsonify(ok=False, error="A name is letters, numbers and dashes, then .doge or .dogecoin."), 400
+    rate_limit("wallet_coins")
+    got = names.held_by(address) if name is None else names.look_up(name)
+    if got is None:
+        return jsonify(ok=False, error="Names can't be checked right now. Try again in a few minutes."), 503
+    return jsonify(ok=True, names=got) if name is None else jsonify(ok=True, **got)
 
 
 @bp.get("/api/doginals")

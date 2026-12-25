@@ -10,6 +10,9 @@ is used. It holds no keys, and it can't change a site or move coins.
 A site's address is its code: the last transaction id of its file list, written in base32.
     https://CODE.sites.example/       with a wildcard name and certificate: every site has its own web address
     https://sites.example/s/CODE/     without one: only links that are relative work
+With --names, the address of YOUR ÐAWG (0.5 or newer), .doge and .dogecoin names open too:
+    https://maria.doge.sites.example/ and https://sites.example/s/maria.doge/
+(the first form also needs wildcard certificates for *.doge.sites.example and *.dogecoin.sites.example.)
 Put a normal web server (nginx, Caddy) in front of it for HTTPS. By itself it listens on this computer only.
 """
 import argparse
@@ -437,8 +440,57 @@ class Store:
             pass                                   # a full disk only makes it slower
 
 
+NAME = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:doge|dogecoin)"
+ADDRESS = r"[1-9A-HJ-NP-Za-km-z]{25,40}"
+
+
+class Names:
+    """Asks the owner's own ÐAWG who holds a name and what it opens. Without a sure answer nothing is shown."""
+    def __init__(self, url):
+        self.url, self.known, self.lock = urllib.parse.urlsplit(url), {}, threading.Lock()
+
+    def get(self, name):
+        """{"site", "pay", "holder"}, or NotFound (nobody has it) or Down."""
+        t = time.time()
+        with self.lock:
+            at, got = self.known.get(name, (0, None))
+        if t - at > 20:
+            got = self.ask(name)
+            with self.lock:
+                if len(self.known) > 20_000:
+                    self.known.clear()
+                self.known[name] = (t, got)
+        if got is False:
+            raise NotFound()
+        return got
+
+    def ask(self, name):
+        try:
+            cls = http.client.HTTPSConnection if self.url.scheme == "https" else http.client.HTTPConnection
+            c = cls(self.url.hostname, self.url.port, timeout=10)
+            try:
+                c.request("GET", f"{self.url.path.rstrip('/')}/api/v1/names/{name}")
+                r = c.getresponse()
+                d = json.loads(r.read(100_000)) if r.status == 200 else None
+            finally:
+                c.close()
+            if d["free"] is True and d["name"]["name"] == name:
+                return False
+            n = d["name"]
+            if d["free"] is not False or n["name"] != name:
+                raise ValueError()
+            good = lambda v, p: v if isinstance(v, str) and re.fullmatch(p, v) else None  # noqa: E731
+            holder = good(n["holder"], ADDRESS)
+            pay = good(n["address"], ADDRESS) if n["address"] is not None else holder
+            return {"site": good(n["site"], r"[0-9a-f]{64}i0"), "holder": holder, "pay": pay if holder else None, "sure": n["final"] is True}
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+            raise Down("names can't be looked up at the moment")
+
+
 class Gateway:
     def __init__(self, a):
+        self.names = Names(a.names) if a.names else None
+        self.wallet = a.wallet.rstrip("/") + "/" if a.wallet else ""
         self.base = a.base.lower().rstrip(".") if a.base else ""
         self.https = a.https
         self.chain = Chain(Node(a.conf) if a.conf else None, a.peer)
@@ -532,7 +584,7 @@ class Gateway:
 
 
 PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>
-<style>body{font:17px/1.5 system-ui,sans-serif;margin:12vh auto;max-width:32rem;padding:0 1.2rem;color:#222;background:#fffdf6}h1{font-size:1.5rem}@media(prefers-color-scheme:dark){body{background:#111;color:#eee}}</style>
+<style>body{font:17px/1.5 system-ui,sans-serif;margin:12vh auto;max-width:32rem;padding:0 1.2rem;color:#222;background:#fffdf6}h1{font-size:1.5rem;overflow-wrap:anywhere}code{overflow-wrap:anywhere}.b{display:block;margin:.8rem 0;padding:.8rem 1rem;border-radius:12px;background:#ffd257;color:#231f17;font-weight:600;text-align:center;text-decoration:none}@media(prefers-color-scheme:dark){body{background:#111;color:#eee}}</style>
 <h1>%s</h1><p>%s</p>"""
 
 
@@ -579,13 +631,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except (UnicodeDecodeError, ValueError):
             return self.say(400, "Bad address", "That web address can't be read.")
         name = host.split(":")[0]
-        m = re.fullmatch(rf"({CODE})\.{re.escape(gw.base)}", name) if gw.base else None
+        which = f"{CODE}|{NAME}" if gw.names else CODE
+        m = re.fullmatch(rf"({which})\.{re.escape(gw.base)}", name) if gw.base else None
         own = bool(m)
         prefix = ""
         if not m:
             if path.startswith("/.dweb/"):
                 return self.tools(path, who)
-            m = re.match(rf"/s/({CODE})(?=/|$)", path)
+            m = re.match(rf"/s/({which})(?=/|$)", path)
             if not m:
                 if path == "/":
                     return self.say(200, "ÐWeb gateway", "This computer shows websites that are written on Dogecoin. Open one with its full address.")
@@ -595,17 +648,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.move(prefix + "/")
         if gw.slow_down(who):
             return self.say(429, "Too many requests", "Wait a few seconds, then try again.", **{"Retry-After": "5"})
+        called = m[1] if "." in m[1] else None
         try:
-            iid = from_code(m[1])
+            if called:
+                n = gw.names.get(called)
+                if path == "/.dweb/pay":
+                    return self.pay(called, n, prefix)
+                if not n["site"]:
+                    return self.say(404, f"{called} has no website yet", f'The name has a holder. <a href="{prefix}/.dweb/pay">Pay {called}</a>')
+                iid = n["site"]
+            else:
+                iid = from_code(m[1])
         except ValueError:
             return self.say(404, "Not found", "There's no site at this address.")
+        except NotFound:
+            return self.say(404, f"Nobody has {called}", "The name is still free. Check the spelling, or get it in ÐWallet.")
+        except Down as e:
+            return self.say(503, "Not ready yet", f"This can't be opened right now: {e}. Try again in a minute.", **{"Retry-After": "60"})
         refused = lambda: self.say(451, "Not shown here", "This gateway's owner has chosen not to show this. It may still open through another gateway.")  # noqa: E731
         if gw.is_refused(iid):
             return refused()
         try:
             site = gw.site(iid)
             if path == "/.dweb/site.json":
-                return self.js({"id": iid, "code": m[1], **site})
+                return self.js({"id": iid, "code": to_code(iid), **({"name": called} if called else {}), **site})
             at, move = find(site, path) if path_ok(path) else (None, None)
             if move:
                 return self.move(prefix + move)
@@ -623,18 +689,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.say(503, "Not ready yet", f"This site can't be opened right now: {e}. Try again in a minute.", **{"Retry-After": "60"})
         except ValueError:
             return self.say(502, "This site is damaged", "A file doesn't match the site's own list, so it isn't shown.")
-        self.file(host, own, fid, ctype, data, code)
+        self.file(host, own, fid, ctype, data, code, bool(called))
+
+    def pay(self, name, n, prefix):
+        """What a scanned code opens: this name's website, and a way to pay it. Made by the gateway, not by the site."""
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("amount", [""])[0]
+        amount = q if re.fullmatch(r"\d{1,9}(\.\d{1,8})?", q) and float(q) > 0 else ""
+        tail = f"?amount={amount}" if amount else ""
+        site = f'<a class="b" href="{prefix}/">Open the website</a>' if n["site"] else ""
+        if not n["pay"]:
+            return self.say(200, name, f"This name can't be paid right now.{site}")
+        wallet = f'<a class="b" href="{self.gw.wallet}#pay={name}{urllib.parse.quote(tail)}">Pay with ÐWallet</a>' if self.gw.wallet else ""
+        new = "" if n["sure"] else "<p><b>Careful:</b> this name is less than an hour old and could still go to someone else.</p>"
+        ask = f"asks for <b>{amount} DOGE</b>" if amount else "can be paid in Dogecoin"
+        self.say(200, name, f"""{name} {ask}.{new}{site}{wallet}<a class="b" href="dogecoin:{n["pay"]}{tail}">Pay with another wallet</a>
+<p>Or send it yourself to<br><code>{n["pay"]}</code></p><p>Check the name letter by letter. Dogecoin payments can't be taken back.</p>""")
 
     def move(self, to):
         self.out(301, "text/plain", b"", {"Location": urllib.parse.quote(to, safe="/-._~!$&'()*+,;=:@"), "Cache-Control": "max-age=300"})
 
-    def file(self, host, own, fid, ctype, data, code):
+    def file(self, host, own, fid, ctype, data, code, named=False):
         if not TYPES.fullmatch(ctype):
             ctype = "application/octet-stream"
         # Sites are strangers' code. Each runs in a box of its own: no cookies, no storage, nothing of this gateway or of
         # another site, and nothing loaded from or sent to anywhere else. Links to other websites still work.
         here = f"https://{host}" if self.gw.https else f"http://{host}"
-        head = {"ETag": f'"{fid}"', "Cache-Control": "public, max-age=600", "Accept-Ranges": "bytes", "Cross-Origin-Resource-Policy": "cross-origin",
+        head = {"ETag": f'"{fid}"', "Cache-Control": "no-cache" if named else "public, max-age=600", "Accept-Ranges": "bytes", "Cross-Origin-Resource-Policy": "cross-origin",
                 "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()",
                 "Content-Security-Policy": f"default-src {here} data: blob: 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
                                            "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-top-navigation-by-user-activation"}
@@ -694,12 +774,17 @@ def args(argv=None):
     p.add_argument("--https", action="store_true", help="visitors reach it through HTTPS (your web server adds that)")
     p.add_argument("--listen", default="127.0.0.1"); p.add_argument("--port", type=int, default=8095)
     p.add_argument("--cache", default=os.path.expanduser("~/.dweb/files")); p.add_argument("--cache-mb", type=int, default=2000)
+    p.add_argument("--names", help="your own ÐAWG, such as http://127.0.0.1:8090: opens .doge and .dogecoin names")
+    p.add_argument("--wallet", help="ÐWallet's address, for the pay button of a name")
     p.add_argument("--refuse", help="a text file of site codes or inscription ids this gateway won't show")
     a = p.parse_args(argv)
     if not a.conf and not a.peer:
         p.error("give --conf, --peer or both")
     if any(urllib.parse.urlsplit(u).scheme not in ("http", "https") or not urllib.parse.urlsplit(u).hostname for u in a.peer):
         p.error("--peer needs a full address, starting with https://")
+    for u in filter(None, (a.names, a.wallet)):
+        if not re.fullmatch(r"https?://[A-Za-z0-9.:\[\]-]+(/[A-Za-z0-9._/-]*)?", u):
+            p.error("--names and --wallet need a full address, such as http://127.0.0.1:8090")
     return a
 
 

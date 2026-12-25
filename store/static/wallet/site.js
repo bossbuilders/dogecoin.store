@@ -26,7 +26,7 @@ export function setup(a) {
   $('#h-site-drop').addEventListener('click', giveUp);
 }
 const mine = (j) => j && j.from === app.keys()?.spend.address;
-const sites = () => (V.notes().sites || []).filter(mine);
+export const sites = () => (V.notes().sites || []).filter(mine);
 
 function open(from = null) {
   updating = from; checked = made = null; app.show('site');

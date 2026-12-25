@@ -109,6 +109,10 @@
       <span class="small muted">Written on Dogecoin itself. Yours for good, with no monthly bill.</span>
       <div class="hidden" id="h-site-pending"><p class="small" id="h-site-left"></p><button class="btn sm" id="h-site-resume" type="button">Carry on</button> <button class="btn sm ghost" id="h-site-drop" type="button">Stop</button></div>
       <ul class="dsw-list" id="h-site-list"></ul></div>{% endif %}
+    {% if names_open %}<div class="dsw-card" id="h-names"><div class="dsw-row"><b>My names</b><button class="btn sm" id="h-names-new" type="button">Find a name</button></div>
+      <span class="small muted">A .doge or .dogecoin name people can pay and visit. Have one already? Send it to your vault address and it shows here.</span>
+      <p class="small" id="h-names-note" role="status"></p>
+      <ul class="dsw-list" id="h-names-list"></ul></div>{% endif %}
     <div class="dsw-card hidden" id="h-drops-card"><div class="dsw-row"><b>Drops</b><button class="btn sm" id="h-drop-new" type="button">Create a drop</button></div>
       <ul class="dsw-list" id="h-drops"></ul></div>
     <div class="dsw-card hidden" id="h-trades"><b>Your trades</b><ul class="dsw-list" id="h-trade-list"></ul></div>
@@ -159,6 +163,33 @@
     <button class="btn ghost block" id="cf-back" type="button">Back</button>
   </section>
 
+  {% if names_open %}<section id="v-names" class="hidden">
+    <h1>Find a name</h1>
+    <div class="field"><label for="nm-q">Name</label><input id="nm-q" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="80" placeholder="maria.doge"></div>
+    <button class="btn block" id="nm-look" type="button">Search</button>
+    <div class="dsw-card hidden" id="nm-found" role="status"><b id="nm-h"></b><p class="small" id="nm-t"></p>
+      <dl class="dsw-sum" id="nm-sum"></dl>
+      <button class="btn block" id="nm-get" type="button">Get this name</button></div>
+    <p class="small muted">Names open in ordinary browsers through a gateway, and in ÐWallet. They aren't ordinary internet domains: typing maria.doge into any browser doesn't work by itself.</p>
+    <button class="btn ghost block" id="nm-back" type="button">Back</button>
+  </section>
+  <section id="v-name" class="hidden">
+    <h1 id="nm-one"></h1>
+    <a class="small hidden" id="nm-link" target="_blank" rel="noopener noreferrer"></a>
+    <div class="dsw-card"><b>Its website</b>
+      <div class="field"><label for="nm-site">Opens</label><select id="nm-site"></select></div>
+      <button class="btn block" id="nm-site-go" type="button">Save website</button></div>
+    <div class="dsw-card"><b>Get paid</b>
+      <p class="small muted">Anyone can scan this code to see your website or pay you. Put an amount in to ask for exactly that.</p>
+      <img id="nm-qr" class="dsw-qrimg" alt="Payment code for this name">
+      <div class="dsw-addr"><code id="nm-tag"></code><button class="btn sm ghost" type="button" data-copy="nm-tag">Copy</button></div>
+      <div class="field"><label for="nm-amt">Amount (DOGE, optional)</label><input id="nm-amt" inputmode="decimal" autocomplete="off"></div>
+      <p class="small" id="nm-tag-note" role="status"></p></div>
+    <details class="dsw-card"><summary>Get paid at another address</summary>
+      <div class="field"><label for="nm-pay">Dogecoin address</label><input id="nm-pay" autocomplete="off" spellcheck="false"></div>
+      <button class="btn block" id="nm-pay-go" type="button">Save address</button></details>
+    <button class="btn ghost block" id="nm-one-back" type="button">Back</button>
+  </section>{% endif %}
   {% if dweb is not none %}<section id="v-site" class="hidden">
     <h1 id="st-h">Put a website on Dogecoin</h1>
     <p class="small hidden" id="st-updating">This makes a new version with its own address. The old one stays online: nothing on Dogecoin can be deleted. Files that didn't change are free.</p>
