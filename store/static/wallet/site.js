@@ -1,0 +1,198 @@
+// "My website" in ÐWallet: pick files, see problems and the exact price, publish, and carry on after a pause.
+import * as W from './core.js';
+import * as V from './vault.js';
+import * as D from './dweb.js';
+
+const $ = (s) => document.querySelector(s);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const kb = (n) => (n < 1000 ? `${n} bytes` : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)} KB`);
+const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+let app = null, checked = null, made = null, updating = null, running = false;
+// app: { keys(), show(view), home(), msg(text, isError), doge(koinu), busy(button, fn), insFee(), own(), gateway }
+export function setup(a) {
+  app = a;
+  if (!$('#h-site')) return;
+  $('#h-site-new').addEventListener('click', () => open());
+  $('#st-back').addEventListener('click', () => { app.show('home'); app.home(); });
+  $('#st-files').addEventListener('change', () => pick([...$('#st-files').files].map((f) => [f.name, f])));
+  $('#st-folder').addEventListener('change', () => pick([...$('#st-folder').files].map((f) => [f.webkitRelativePath || f.name, f])));
+  if (!('webkitdirectory' in document.createElement('input')) || /iPhone|iPad|Android/.test(navigator.userAgent)) $('#st-folder-box').classList.add('hidden');
+  $('#st-quick').addEventListener('click', (e) => app.busy(e.target, quick));
+  $('#st-look').addEventListener('click', look);
+  $('#st-price').addEventListener('click', (e) => app.busy(e.target, price));
+  $('#st-go').addEventListener('click', (e) => app.busy(e.target, publish));
+  $('#h-site-resume').addEventListener('click', (e) => app.busy(e.target, resume));
+  $('#h-site-drop').addEventListener('click', giveUp);
+}
+const mine = (j) => j && j.from === app.keys()?.spend.address;
+const sites = () => (V.notes().sites || []).filter(mine);
+
+function open(from = null) {
+  updating = from; checked = made = null; app.show('site');
+  $('#st-h').textContent = from ? `Update “${from.title}”` : 'Put a website on Dogecoin';
+  $('#st-updating').classList.toggle('hidden', !from);
+  for (const i of ['#st-files', '#st-folder', '#q-photo', '#q-name', '#q-line', '#q-about', '#q-l1', '#q-u1', '#q-l2', '#q-u2']) $(i).value = '';
+  $('#st-title').value = from?.title || ''; $('#st-ok').checked = false;
+  draw();
+}
+
+// ---------- 1: the files ----------
+async function pick(files) {
+  try {
+    if (files.length > 1000) throw new Error('That’s too many files.');
+    if (files.reduce((a, [, f]) => a + f.size, 0) > 40_000_000) throw new Error('That’s far too big for a site.');
+    let list = [];
+    for (const [path, f] of files) {
+      const data = new Uint8Array(await f.arrayBuffer());
+      if (/\.zip$/i.test(path)) list = list.concat(await D.unzip(data)); else list.push({ path, data });
+    }
+    await take(list);
+  } catch (e) { checked = made = null; draw(); app.msg(e.message, true); }
+}
+async function quick() {
+  const f = $('#q-photo').files[0]; let photo = null;
+  if (f) {
+    const ext = (f.name.split('.').pop() || '').toLowerCase();
+    if (!['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) throw new Error('Pick a JPG, PNG, GIF or WebP photo.');
+    photo = await smaller(f, ext);
+  }
+  await take(D.quickPage({ name: $('#q-name').value, line: $('#q-line').value, about: $('#q-about').value, photo, links: [{ label: $('#q-l1').value.trim(), url: $('#q-u1').value.trim() }, { label: $('#q-l2').value.trim(), url: $('#q-u2').value.trim() }] }));
+  if (!$('#st-title').value) $('#st-title').value = $('#q-name').value.trim().slice(0, 100);
+}
+// Phone photos are several MB and carry the place they were taken. Redrawing makes them small and drops all of that.
+async function smaller(f, ext) {
+  if (ext === 'gif') return { path: 'photo.gif', data: new Uint8Array(await f.arrayBuffer()) };
+  let img; try { img = await createImageBitmap(f); } catch { throw new Error('That photo can’t be opened. Try a JPG or PNG.'); }
+  for (const [side, q] of [[1200, 0.8], [1000, 0.72], [800, 0.65]]) {
+    const k = Math.min(1, side / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', q));
+    if (b && (b.size < 120_000 || side === 800)) return { path: 'photo.jpg', data: new Uint8Array(await b.arrayBuffer()) };
+  }
+  throw new Error('That photo can’t be made small enough.');
+}
+async function take(list) { checked = await D.check(list); made = null; draw(); $('#st-found').scrollIntoView({ block: 'nearest' }); }
+
+function rowsInto(dl, rows) { dl.textContent = ''; for (const [k, v] of rows) dl.append(el('dt', k), el('dd', v)); }
+function draw() {
+  $('#st-found').classList.toggle('hidden', !checked); $('#st-pay').classList.toggle('hidden', !made);
+  if (!checked) return;
+  const bad = $('#st-bad'), warn = $('#st-warn'), ul = $('#st-list');
+  bad.textContent = warn.textContent = ul.textContent = '';
+  for (const p of checked.problems.slice(0, 12)) bad.append(el('li', p));
+  for (const p of checked.warnings.slice(0, 12)) warn.append(el('li', p));
+  $('#st-bad-box').classList.toggle('hidden', !checked.problems.length); $('#st-warn-box').classList.toggle('hidden', !checked.warnings.length);
+  $('#st-count').textContent = `${checked.files.length} file${checked.files.length === 1 ? '' : 's'}, ${kb(checked.total)}`;
+  for (const f of checked.files) { const li = el('li'); li.append(el('span', f.path), el('span', kb(f.data.length), 'small muted')); ul.append(li); }
+  $('#st-price').disabled = !!checked.problems.length; $('#st-look').classList.toggle('hidden', !checked.files.some((f) => f.path === '/index.html'));
+}
+// A copy of the first page to look at. It's opened as a file, never inside the wallet.
+function look() {
+  const f = checked.files.find((x) => x.path === '/index.html'), a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([f.data], { type: 'application/octet-stream' })); a.download = 'index.html'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// ---------- 2: the exact price ----------
+// Files this wallet already put on Dogecoin are used again, but only if their coin is confirmed and still here.
+async function known() {
+  const to = app.keys().vault || app.keys().spend, n = V.notes().siteFiles || {}, here = new Set((await V.coins(to.address)).coins.filter((c) => c.confirmations > 0 && c.vout === 0).map((c) => `${c.txid}i0`));
+  return Object.fromEntries(Object.entries(n).filter(([, id]) => here.has(id)));
+}
+async function price() {
+  if (!checked || checked.problems.length) throw new Error('Fix the problems first.');
+  if (V.siteJob()) throw new Error('Finish the last website first (on the home screen).');
+  if (V.notes().inscribing) throw new Error('Finish the last inscription first (on the home screen).');
+  const k = app.keys(), c = await V.coins(k.spend.address), to = (k.vault || k.spend).address, have = await known();
+  try {
+    made = await D.plan({ key: k.spend, utxos: c.coins, to, title: $('#st-title').value, files: checked.files, prev: updating?.id || null, have, storeFee: app.insFee(),
+      progress: (i, n) => app.msg(`Preparing ${i + 1} of ${n}…`) });
+  } catch (e) {
+    if (!/not enough/i.test(e.message)) throw e;
+    const fee = app.insFee()?.koinu || 0n, count = checked.files.filter((f) => !have[`${f.sha} ${f.type}`]).length + 1, about = W.feeFor(Math.ceil(checked.total * 1.31) + count * 700) + (W.INSCRIBE.coin + fee) * BigInt(count);
+    throw new Error(`You need about ${app.doge(about)} in your spending address. You have ${app.doge(V.summarize(c.coins).free)} free.`);
+  }
+  app.msg('');
+  const again = new Set(checked.files.map((f) => `${f.sha} ${f.type}`)).size - made.fresh;
+  rowsInto($('#st-sum'), [['New files', `${made.fresh}, and the list of files`], ...(again ? [['Already on Dogecoin', `${again}, used again for free`]] : []),
+    ['Network fees', app.doge(made.fee)], ...(made.platformFee ? [['Platform fee', `${app.doge(made.platformFee)} (${app.doge(app.insFee().koinu)} for each)`]] : []),
+    ['Stays with your files', app.doge(made.total - made.fee - made.platformFee)], ['Total', app.doge(made.total)], ['Transactions', String(made.txs)], ['Time', `About ${made.minutes} minutes`],
+    ['Address', app.gateway ? D.addressOf(app.gateway, made.id) : `Code ${made.code}`]]);
+  $('#st-ok').checked = false; $('#st-pay').classList.remove('hidden'); $('#st-pay').scrollIntoView({ block: 'nearest' });
+}
+
+// ---------- 3: sending ----------
+async function publish() {
+  if (!made) throw new Error('See the price first.');
+  if (!$('#st-ok').checked) throw new Error('Tick the box first: a site on Dogecoin can’t be deleted.');
+  const k = app.keys(), title = $('#st-title').value.trim() || 'My website';
+  if (!confirm(`Publish “${title}” for ${app.doge(made.total)}? It’s public and permanent, and can’t be undone or refunded once it starts.`)) return;
+  const job = { v: 1, from: k.spend.address, id: made.id, code: made.code, title, files: checked.files.length, bytes: checked.total, prev: updating?.id || null, at: Date.now(), ids: made.ids,
+    chains: made.chains.map((c) => ({ name: c.name, id: c.id, hexes: c.hexes, sent: 0 })) };
+  V.saveSiteJob(job, made.chains.flatMap((c) => c.used));                       // throws when the phone has no room: then nothing was sent
+  made = null; app.show('home');
+  await send(job);
+}
+
+async function send(job) {
+  if (running) throw new Error('It’s already being sent.');
+  running = true;
+  try {
+    for (const [i, c] of job.chains.entries()) {
+      while (c.sent < c.hexes.length) {
+        app.msg(`Website: ${i + 1} of ${job.chains.length} (${c.name})… keep this page open.`);
+        try {
+          const r = await V.inscribe(c.hexes, app.own(), c.sent);
+          (r.txids || []).forEach((t, n) => V.labelTx(t, n === r.txids.length - 1 ? `Website “${job.title}”: ${c.name}` : 'Website (part)'));
+          c.sent = c.hexes.length;
+        } catch (e) {
+          c.sent = e.sent ?? c.sent; V.saveSiteJob(job);
+          if (!e.waiting) throw e;
+          app.msg(`Website: waiting for the next block (about a minute). ${i} of ${job.chains.length} done. Keep this page open, or carry on later from the home screen.`);
+          await nap(60_000);
+          continue;
+        }
+        V.saveSiteJob(job);
+      }
+    }
+  } finally { running = false; }
+  V.note((n) => {
+    n.siteFiles = Object.fromEntries(Object.entries({ ...(n.siteFiles || {}), ...job.ids }).slice(-1000));
+    n.sites = [{ from: job.from, id: job.id, code: job.code, title: job.title, files: job.files, bytes: job.bytes, prev: job.prev, at: job.at }, ...(n.sites || [])].slice(0, 100);
+  });
+  V.saveSiteJob(null);
+  app.msg('Every part is sent. Your site opens once it’s in a block, usually a few minutes.');
+  app.home();
+}
+async function resume() { const j = V.siteJob(); if (!mine(j)) return; await send(j); }
+function giveUp() {
+  const j = V.siteJob(); if (!mine(j) || running) return;
+  const done = j.chains.filter((c) => c.sent === c.hexes.length).length;
+  if (!confirm(`Stop publishing “${j.title}”? ${done} of ${j.chains.length} parts are already sent and paid for. If you publish the same files again later, those are used again for free.`)) return;
+  const ids = new Set(j.chains.filter((c) => c.sent === c.hexes.length).map((c) => c.id));
+  V.note((n) => { n.siteFiles = { ...(n.siteFiles || {}), ...Object.fromEntries(Object.entries(j.ids).filter(([, id]) => ids.has(id))) }; });
+  V.saveSiteJob(null); app.home();
+}
+
+// ---------- on the home screen ----------
+export async function refresh() {
+  if (!$('#h-site')) return;
+  const j = V.siteJob(), ul = $('#h-site-list'), keys = app.keys(), list = sites();
+  $('#h-site-pending').classList.toggle('hidden', !mine(j) || running);
+  if (mine(j)) $('#h-site-left').textContent = `“${j.title}” isn’t finished: ${j.chains.filter((c) => c.sent === c.hexes.length).length} of ${j.chains.length} parts sent.`;
+  ul.textContent = '';
+  if (!list.length) return;
+  const to = keys.vault || keys.spend, coins = (await V.coins(to.address).catch(() => ({ coins: [] }))).coins;
+  if (app.keys() !== keys) return;
+  for (const s of list) {
+    const li = el('li'), box = el('div', null, 'dsw-site'), old = list.some((x) => x.prev === s.id), c = coins.find((x) => `${x.txid}i0` === s.id);
+    const state = s.confirmed || c?.confirmations > 0 ? (old ? 'Earlier version, still online' : 'On Dogecoin') : 'Waiting for a block';
+    if (c?.confirmations > 0 && !s.confirmed) V.note((n) => { const x = (n.sites || []).find((y) => y.id === s.id); if (x) x.confirmed = true; });
+    box.append(el('b', s.title), el('div', `${state} · ${s.files} file${s.files === 1 ? '' : 's'} · ${kb(s.bytes)}`, 'small muted'));
+    if (app.gateway) { const a = el('a', D.addressOf(app.gateway, s.id).replace(/^https?:\/\//, ''), 'small'); a.href = D.addressOf(app.gateway, s.id); a.target = '_blank'; a.rel = 'noopener noreferrer'; box.append(a); } else box.append(el('code', s.code));
+    li.append(box);
+    if (!old) { const b = el('button', 'Update', 'btn sm ghost'); b.type = 'button'; b.addEventListener('click', () => open(s)); li.append(b); }
+    ul.append(li);
+  }
+}

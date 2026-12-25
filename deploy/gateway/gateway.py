@@ -1,0 +1,709 @@
+#!/usr/bin/env python3
+"""ÐWeb gateway: shows websites written on Dogecoin in any ordinary browser. One file, Python 3.9+, nothing to install.
+
+    python3 gateway.py --conf ~/.dogecoin/dogecoin.conf --base sites.example --port 8095
+
+It reads from YOUR Dogecoin node (txindex=1). Other ÐWeb gateways can be named with --peer as a backup: they're never
+trusted, because every transaction must hash to its id and every file to the hash in the site's own list. No other service
+is used. It holds no keys, and it can't change a site or move coins.
+
+A site's address is its code: the last transaction id of its file list, written in base32.
+    https://CODE.sites.example/       with a wildcard name and certificate: every site has its own web address
+    https://sites.example/s/CODE/     without one: only links that are relative work
+Put a normal web server (nginx, Caddy) in front of it for HTTPS. By itself it listens on this computer only.
+"""
+import argparse
+import base64
+import collections
+import http.client
+import http.server
+import json
+import os
+import re
+import threading
+import time
+import urllib.parse
+# --- onchain (identical in store/onchain.py and deploy/node/dnode.py; a test compares them) ---
+import hashlib as _h
+
+ASSET_MAX_CHUNKS = 200
+
+
+def dsha(b):
+    return _h.sha256(_h.sha256(b).digest()).digest()
+
+
+def _varint(b, i):
+    if i >= len(b):
+        raise ValueError("cut short")
+    n = b[i]
+    if n < 253:
+        return n, i + 1
+    size = {253: 2, 254: 4, 255: 8}[n]
+    if i + 1 + size > len(b):
+        raise ValueError("cut short")
+    return int.from_bytes(b[i + 1:i + 1 + size], "little"), i + 1 + size
+
+
+def parse_tx(b, i=0, witness=False):
+    """One transaction at offset i. Returns (inputs [(txid, vout, script)], number of outputs, end)."""
+    start = i
+    i += 4
+    n, i = _varint(b, i)
+    wit = False
+    if n == 0 and witness:                       # only a merge-mined parent coinbase can look like this
+        if b[i:i + 1] != b"\x01":
+            raise ValueError("bad transaction")
+        wit, (n, i) = True, _varint(b, i + 1)
+    if not 0 < n <= 20000:
+        raise ValueError("bad transaction")
+    vin = []
+    for _ in range(n):
+        txid, vout = b[i:i + 32][::-1].hex(), int.from_bytes(b[i + 32:i + 36], "little")
+        size, i = _varint(b, i + 36)
+        vin.append((txid, vout, b[i:i + size]))
+        i += size + 4
+    outs, i = _varint(b, i)
+    if not 0 < outs <= 20000:
+        raise ValueError("bad transaction")
+    for _ in range(outs):
+        size, i = _varint(b, i + 8)
+        i += size
+    if wit:
+        for _ in range(n):
+            items, i = _varint(b, i)
+            for _ in range(min(items, 20000)):
+                size, i = _varint(b, i)
+                i += size
+    i += 4
+    if i > len(b) or i - start < 60:
+        raise ValueError("cut short")
+    return vin, outs, i
+
+
+def read_block(raw, want_hash):
+    """The transaction ids of a raw block, after checking the header hashes to `want_hash` and commits to every one of
+    them. Merge-mining data is skipped, not judged: proof of work is the Dogecoin node's job."""
+    if len(raw) < 141 or dsha(raw[:80])[::-1].hex() != want_hash:
+        raise ValueError("not that block")
+    i = 80
+    if int.from_bytes(raw[:4], "little") & 0x100:
+        _, _, i = parse_tx(raw, i, witness=True)
+        i += 32
+        for _ in range(2):
+            n, i = _varint(raw, i)
+            i += 32 * n + 4
+        i += 80
+    n, i = _varint(raw, i)
+    if not 0 < n <= 20000:
+        raise ValueError("bad block")
+    ids = []
+    for _ in range(n):
+        _, _, end = parse_tx(raw, i)
+        ids.append(dsha(raw[i:end]))
+        i = end
+    if i != len(raw) or len(set(ids)) != len(ids):
+        raise ValueError("bad block")
+    level = ids
+    while len(level) > 1:
+        if len(level) % 2:
+            level = level + [level[-1]]
+        level = [dsha(level[k] + level[k + 1]) for k in range(0, len(level), 2)]
+    if level[0] != raw[36:68]:
+        raise ValueError("transactions don't match the header")
+    return [t[::-1].hex() for t in ids]
+
+
+def _pushes(s):
+    out, i = [], 0
+    while i < len(s):
+        op, i = s[i], i + 1
+        if op == 0:
+            size = 0
+        elif 0x51 <= op <= 0x60:
+            out.append(bytes([op - 0x50]))
+            continue
+        elif op < 0x4c:
+            size = op
+        elif op in (0x4c, 0x4d):
+            w = op - 0x4b
+            size, i = int.from_bytes(s[i:i + w], "little"), i + w
+        else:
+            raise ValueError("not an inscription")
+        if i + size > len(s):
+            raise ValueError("not an inscription")
+        out.append(s[i:i + size])
+        i += size
+    return out
+
+
+def read_inscription(iid, get_raw, max_txs=420):
+    """Rebuild one inscription from raw transactions. get_raw(txid) may be anyone: each answer is hashed.
+    Returns (content type, bytes, [txids, first to last])."""
+    m = re.fullmatch(r"([0-9a-f]{64})i0", str(iid))
+    if not m:
+        raise ValueError("not an inscription id")
+    txid, parts, ids = m[1], [], []
+    while True:
+        raw = get_raw(txid)
+        if not raw or dsha(raw)[::-1].hex() != txid:
+            raise ValueError(f"transaction {txid[:12]} is missing or wrong")
+        vin, _, end = parse_tx(raw)
+        if end != len(raw):
+            raise ValueError("bad transaction")
+        items = _pushes(vin[0][2])[:-2]            # the last two are the signature and the lock script
+        parts.insert(0, items)
+        ids.insert(0, txid)
+        if items and items[0] == b"ord":
+            break
+        if not items or len(ids) > max_txs:
+            raise ValueError("not an inscription")
+        txid = vin[0][0]
+    flat = [p for piece in parts for p in piece]
+    if len(flat) < 5 or len(flat) % 2 == 0:
+        raise ValueError("not an inscription")
+    count, body = int.from_bytes(flat[1], "little"), flat[3:]
+    if count != len(body) // 2 or [int.from_bytes(x, "little") for x in body[::2]] != list(range(count - 1, -1, -1)):
+        raise ValueError("parts are missing or out of order")
+    return flat[2].decode("utf-8", "replace"), b"".join(body[1::2]), ids
+
+
+def asset_root(hashes):
+    """Merkle root over the parts' SHA-256 hashes (an odd one moves up unchanged)."""
+    level = [bytes.fromhex(x) for x in hashes]
+    while len(level) > 1:
+        level = [_h.sha256(b"\x01" + level[k] + level[k + 1]).digest() if k + 1 < len(level) else level[k] for k in range(0, len(level), 2)]
+    return level[0].hex()
+
+
+def read_manifest(data):
+    """Check an asset manifest (version 1) and return it. Raises ValueError with the reason."""
+    if len(data) > 100_000:
+        raise ValueError("manifest too big")
+    m = json.loads(data)
+    hx = lambda v: isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)
+    num = lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0
+    if not isinstance(m, dict) or m.get("p") != "dnode" or m.get("op") != "asset" or m.get("v") != 1 or m.get("network") != "dogecoin":
+        raise ValueError("not a Dnode asset manifest")
+    chunks = m.get("chunks")
+    if not isinstance(chunks, list) or not 0 < len(chunks) <= ASSET_MAX_CHUNKS or not num(m.get("size")) or not hx(m.get("sha256")):
+        raise ValueError("bad manifest")
+    for c in chunks:
+        if not isinstance(c, dict) or not re.fullmatch(r"[0-9a-f]{64}i0", str(c.get("id"))) or not hx(c.get("sha256")) or not num(c.get("size")):
+            raise ValueError("bad manifest")
+    if len({c["id"] for c in chunks}) != len(chunks) or sum(c["size"] for c in chunks) != m["size"] or m.get("root") != asset_root([c["sha256"] for c in chunks]):
+        raise ValueError("the manifest doesn't add up")
+    if not all(isinstance(m.get(k, ""), str) and len(m.get(k, "")) <= 200 for k in ("name", "type", "mime")):
+        raise ValueError("bad manifest")
+    return m
+
+
+def rebuild_asset(manifest_id, get_raw, progress=lambda done, total: None):
+    """The whole file, from transactions alone: manifest, then every part in order, each checked, then the full hash.
+    Returns (manifest, bytes)."""
+    _, data, _ = read_inscription(manifest_id, get_raw)
+    m = read_manifest(data)
+    out = []
+    for k, c in enumerate(m["chunks"]):
+        _, part, _ = read_inscription(c["id"], get_raw)
+        if len(part) != c["size"] or _h.sha256(part).hexdigest() != c["sha256"]:
+            raise ValueError(f"part {k + 1} doesn't match its hash")
+        out.append(part)
+        progress(k + 1, len(m["chunks"]))
+    whole = b"".join(out)
+    if _h.sha256(whole).hexdigest() != m["sha256"]:
+        raise ValueError("the file doesn't match its hash")
+    return m, whole
+
+def tx_chain(txid, rpc, most=420):
+    """An inscription's raw transactions, last to first, read from a Dogecoin node (txindex=1). None if it has none."""
+    out, size, height, t = [], 0, None, txid
+    while len(out) <= most and size < 3_000_000:
+        d = rpc("getrawtransaction", [t, 1])
+        if not isinstance(d, dict) or not isinstance(d.get("hex"), str):
+            return None
+        if not out and d.get("blockhash"):
+            b = rpc("getblockheader", [d["blockhash"]])
+            height = b.get("height") if isinstance(b, dict) else None
+        out.append(d["hex"])
+        size += len(d["hex"])
+        try:
+            vin, _, _ = parse_tx(bytes.fromhex(d["hex"]))
+            items = _pushes(vin[0][2])[:-2]
+        except (ValueError, IndexError):
+            break
+        if not items or items[0] == b"ord":
+            break
+        t = vin[0][0]
+    return {"txs": out, "height": height}
+# --- end onchain ---
+
+VERSION = "0.1.0"
+FILES_MOST, SITE_MOST = 500, 20_000_000
+CODE = r"[a-z2-7]{52}"
+TYPES = re.compile(r"(text/(html|css|javascript|plain|markdown|csv|xml)|application/(javascript|json|manifest\+json|pdf|wasm|xml|rss\+xml|atom\+xml)"
+                   r"|image/(png|jpeg|gif|webp|avif|svg\+xml|x-icon|vnd\.microsoft\.icon)|font/(woff2?|ttf|otf)|audio/[a-z0-9.+-]{1,40}|video/[a-z0-9.+-]{1,40}"
+                   r"|model/(gltf-binary|gltf\+json))(; ?charset=utf-8)?", re.I)
+
+
+# --- dweb format (the same rules as store/static/wallet/dweb.js; tests/vectors/dweb.json checks both) ---
+def path_ok(p):
+    return (isinstance(p, str) and p.startswith("/") and len(p.encode("utf-8", "surrogatepass")) <= 256
+            and not re.search(r"[\s?#%\\\x00-\x20\x7f-\x9f\ud800-\udfff]", p) and not any(x in (".", "..") for x in p.split("/")) and "//" not in p)
+
+
+def read_site(data):
+    """A site's file list (ÐWeb version 1), checked. Raises ValueError with the reason."""
+    if len(data) > 200_000:
+        raise ValueError("the file list is too big")
+    try:
+        m = json.loads(data.decode("utf-8"), object_pairs_hook=_once)
+    except (UnicodeDecodeError, RecursionError, json.JSONDecodeError):
+        raise ValueError("not a site")
+    if not isinstance(m, dict) or m.get("p") != "dweb":
+        raise ValueError("not a site")
+    if type(m.get("v")) is not int or m["v"] != 1:
+        raise ValueError("a newer kind of site than this gateway knows")
+    files, sums = m.get("map"), m.get("sha256")
+    if not isinstance(files, dict) or not 0 < len(files) <= FILES_MOST or not isinstance(sums, dict) or set(sums) != set(files):
+        raise ValueError("bad file list")
+    for p, i in files.items():
+        if not path_ok(p) or not isinstance(i, str) or not re.fullmatch(r"[0-9a-f]{64}i0", i) or not isinstance(sums[p], str) or not re.fullmatch(r"[0-9a-f]{64}", sums[p]):
+            raise ValueError("bad file list")
+    if not path_ok(m.get("entry")) or m["entry"] not in files:
+        raise ValueError("no first page")
+    if "title" in m and not (isinstance(m["title"], str) and len(m["title"]) <= 100):
+        raise ValueError("bad title")
+    if "prev" in m and not (isinstance(m["prev"], str) and re.fullmatch(r"[0-9a-f]{64}i0", m["prev"])):
+        raise ValueError("bad earlier version")
+    return m
+
+
+def _once(pairs):
+    d = dict(pairs)
+    if len(d) != len(pairs):
+        raise ValueError("a name is in the file list twice")
+    return d
+
+
+def find(m, path):
+    """(the file that answers a path, or None; where to send the visitor instead, or None)."""
+    files = m["map"]
+    if path == "/":
+        return m["entry"], None
+    bare = path.rstrip("/")
+    if path in files:
+        return path, None
+    if bare + "/index.html" in files:
+        return (bare + "/index.html", None) if path.endswith("/") else (None, bare + "/")
+    if path.endswith("/") and (bare in files or bare + ".html" in files):
+        return None, bare
+    return (bare + ".html", None) if bare + ".html" in files else (None, None)
+
+
+def to_code(iid):
+    return base64.b32encode(bytes.fromhex(iid[:64])).decode().rstrip("=").lower()
+
+
+def from_code(code):
+    raw = base64.b32decode(code.upper() + "====")
+    if to_code(raw.hex()) != code:                 # one site, one address
+        raise ValueError("not a site code")
+    return raw.hex() + "i0"
+# --- end dweb format ---
+
+
+class NotFound(Exception):
+    pass
+
+
+class Down(Exception):
+    """Can't tell right now. Never shown as "no such site"."""
+
+
+class Node:
+    """The owner's own Dogecoin node."""
+    def __init__(self, conf):
+        c = {}
+        for line in open(conf, encoding="utf-8"):
+            k, eq, v = line.split("#")[0].strip().partition("=")
+            if eq:
+                c.setdefault(k.strip(), v.strip())
+        self.host, _, port = (c.get("rpcconnect") or "127.0.0.1").partition(":")
+        self.port = int(c.get("rpcport") or port or 22555)
+        user, pw = c.get("rpcuser"), c.get("rpcpassword")
+        self.cookie = None if user else os.path.join(c.get("datadir") or os.path.dirname(os.path.abspath(conf)), ".cookie")
+        self.auth = f"{user}:{pw}" if user else None
+        self.gate = threading.Semaphore(3)
+
+    def call(self, method, params):
+        try:
+            auth = self.auth or open(self.cookie, encoding="utf-8").read().strip()
+            with self.gate:
+                h = http.client.HTTPConnection(self.host, self.port, timeout=30)
+                try:
+                    h.request("POST", "/", json.dumps({"id": 1, "method": method, "params": params}),
+                              {"Authorization": "Basic " + base64.b64encode(auth.encode()).decode(), "Content-Type": "application/json"})
+                    r = h.getresponse()
+                    body = r.read(40_000_000)
+                finally:
+                    h.close()
+            d = json.loads(body)
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            raise Down(f"the Dogecoin node isn't answering ({e.__class__.__name__})")
+        if d.get("error"):
+            if d["error"].get("code") == -5:
+                raise NotFound()
+            raise Down("the Dogecoin node isn't ready")
+        return d["result"]
+
+
+class Chain:
+    """Raw transactions, from the own node first and then from other gateways. Whoever answers, the hash decides."""
+    def __init__(self, node, peers):
+        self.node, self.peers = node, peers
+
+    def tx(self, txid, ask_peers=True):
+        """(raw bytes, confirmed: True / False / None when only a peer said so)."""
+        why = Down("no source answered")
+        if self.node:
+            try:
+                d = self.node.call("getrawtransaction", [txid, 1])
+                raw = bytes.fromhex(d["hex"])
+                if dsha(raw)[::-1].hex() == txid:
+                    return raw, (d.get("confirmations") or 0) > 0
+            except (NotFound, Down) as e:
+                why = e
+            except (KeyError, TypeError, ValueError):
+                pass
+        missing = 0
+        for url in self.peers if ask_peers else ():
+            u = urllib.parse.urlsplit(url)
+            try:
+                kind = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+                h = kind(u.hostname, u.port, timeout=15)
+                try:
+                    h.request("GET", f"{u.path.rstrip('/')}/.dweb/tx/{txid}")
+                    r = h.getresponse()
+                    raw = r.read(400_001)
+                finally:
+                    h.close()
+                if r.status == 200 and dsha(raw)[::-1].hex() == txid:
+                    return raw, None
+                missing += r.status == 404
+            except (OSError, http.client.HTTPException):
+                pass
+        if isinstance(why, NotFound) and self.peers and ask_peers and missing < len(self.peers):
+            why = Down("not every source answered")
+        raise why
+
+
+class Store:
+    """Finished files, kept on disk by id so a site opens fast and still opens when the node is away. Checked when read."""
+    def __init__(self, folder, most):
+        self.dir, self.most, self.lock = folder, most, threading.Lock()
+        os.makedirs(folder, exist_ok=True)
+
+    def get(self, iid):
+        try:
+            with open(os.path.join(self.dir, iid), "rb") as f:
+                head, _, data = f.read().partition(b"\n")
+            ctype, sha = json.loads(head)
+        except (OSError, ValueError, TypeError):
+            return None
+        if _h.sha256(data).hexdigest() != sha:
+            return None
+        try:
+            os.utime(os.path.join(self.dir, iid))
+        except OSError:
+            pass
+        return ctype, data
+
+    def put(self, iid, ctype, data):
+        try:
+            with self.lock:
+                tmp = os.path.join(self.dir, f"new-{threading.get_ident()}")
+                with open(tmp, "wb") as f:
+                    f.write(json.dumps([ctype, _h.sha256(data).hexdigest()]).encode() + b"\n" + data)
+                os.replace(tmp, os.path.join(self.dir, iid))
+                have = [(e.stat().st_mtime, e.stat().st_size, e.path) for e in os.scandir(self.dir)]
+                total = sum(x[1] for x in have)
+                for _, size, path in sorted(have):
+                    if total <= self.most:
+                        break
+                    os.remove(path)
+                    total -= size
+        except OSError:
+            pass                                   # a full disk only makes it slower
+
+
+class Gateway:
+    def __init__(self, a):
+        self.base = a.base.lower().rstrip(".") if a.base else ""
+        self.https = a.https
+        self.chain = Chain(Node(a.conf) if a.conf else None, a.peer)
+        self.store = Store(a.cache, a.cache_mb * 1_000_000)
+        self.refuse_file, self.refused, self.refuse_at = a.refuse, set(), None
+        self.busy, self.lock, self.missing = {}, threading.Lock(), {}
+        self.seen = collections.OrderedDict()
+
+    def is_refused(self, iid):
+        """The owner's own list of things this gateway won't show: one site code or inscription id a line."""
+        if self.refuse_file:
+            try:
+                t = os.stat(self.refuse_file).st_mtime_ns
+                if t != self.refuse_at:
+                    out = set()
+                    for line in open(self.refuse_file, encoding="utf-8"):
+                        w = line.split("#")[0].strip().lower()
+                        out.add(from_code(w) if re.fullmatch(CODE, w) else w)
+                    self.refused, self.refuse_at = out, t
+            except (OSError, ValueError):
+                pass                               # keep the last good list
+        return iid in self.refused
+
+    def content(self, iid):
+        """(type, bytes) of one inscription, from disk or rebuilt from its transactions. Raises NotFound or Down."""
+        got = self.store.get(iid)
+        if got:
+            return got
+        with self.lock:
+            if self.missing.get(iid, 0) > time.time():
+                raise NotFound()
+            gate = self.busy.setdefault(iid, [threading.Lock(), 0])
+            gate[1] += 1
+        try:
+            with gate[0]:                          # ten visitors at once are one rebuild
+                got = self.store.get(iid)
+                if got:
+                    return got
+                sure = []
+
+                def raw(txid):
+                    b, confirmed = self.chain.tx(txid)
+                    sure.append(confirmed)
+                    if confirmed is False:
+                        raise Down("still being written to Dogecoin")
+                    return b
+                try:
+                    ctype, data, _ = read_inscription(iid, raw)
+                except (NotFound, ValueError, IndexError):
+                    with self.lock:
+                        if len(self.missing) > 5000:
+                            self.missing.clear()
+                        self.missing[iid] = time.time() + 5
+                    raise NotFound()
+                self.store.put(iid, ctype, data)
+                return ctype, data
+        finally:
+            with self.lock:
+                gate[1] -= 1
+                if not gate[1]:
+                    self.busy.pop(iid, None)
+
+    def site(self, iid):
+        ctype, data = self.content(iid)
+        try:
+            if not ctype.lower().startswith("application/json"):
+                raise ValueError("not a site")
+            return read_site(data)
+        except ValueError:
+            raise NotFound()
+
+    def file(self, m, path):
+        iid = m["map"][path]
+        if self.is_refused(iid):
+            raise PermissionError()
+        ctype, data = self.content(iid)
+        if _h.sha256(data).hexdigest() != m["sha256"][path]:
+            raise ValueError("a file doesn't match the site's own list")
+        return iid, ctype, data
+
+    def slow_down(self, who, cost=1):
+        """At most about 30 file requests a second from one visitor, in bursts of 300."""
+        t = time.time()
+        with self.lock:
+            left, at = self.seen.pop(who, (300.0, t))
+            left = min(300.0, left + (t - at) * 30) - cost
+            self.seen[who] = (max(left, 0.0), t)
+            while len(self.seen) > 20_000:
+                self.seen.popitem(last=False)
+        return left < 0
+
+
+PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s</title>
+<style>body{font:17px/1.5 system-ui,sans-serif;margin:12vh auto;max-width:32rem;padding:0 1.2rem;color:#222;background:#fffdf6}h1{font-size:1.5rem}@media(prefers-color-scheme:dark){body{background:#111;color:#eee}}</style>
+<h1>%s</h1><p>%s</p>"""
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version, server_version, sys_version, timeout = "HTTP/1.1", "dweb", "", 30
+    gw = None
+
+    def log_message(self, *a):
+        pass                                       # visitors aren't logged
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        try:
+            self.answer()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.close_connection = True
+
+    def say(self, code, title, text, **head):
+        self.out(code, "text/html; charset=utf-8", (PAGE % (title, title, text)).encode(), {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'", "Cache-Control": "no-store", **head})
+
+    def js(self, d, code=200):
+        self.out(code, "application/json", json.dumps(d, ensure_ascii=False).encode(), {"Cache-Control": "no-store"})
+
+    def out(self, code, ctype, data, head):
+        self.send_response(code)
+        for k, v in {"Content-Type": ctype, "Content-Length": str(len(data)), "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+                     "Access-Control-Allow-Origin": "*", **head}.items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def answer(self):
+        gw, host = self.gw, (self.headers.get("Host") or "").lower()
+        if not re.fullmatch(r"[a-z0-9.-]{1,253}(:\d{1,5})?", host):
+            return self.say(400, "Bad address", "That web address can't be read.")
+        who = self.client_address[0]
+        if who in ("127.0.0.1", "::1"):            # behind the owner's own web server
+            who = (self.headers.get("X-Real-IP") or who)[:64]
+        try:
+            path = urllib.parse.unquote(urllib.parse.urlsplit("http://x" + self.path if self.path.startswith("/") else "").path, errors="strict")
+        except (UnicodeDecodeError, ValueError):
+            return self.say(400, "Bad address", "That web address can't be read.")
+        name = host.split(":")[0]
+        m = re.fullmatch(rf"({CODE})\.{re.escape(gw.base)}", name) if gw.base else None
+        own = bool(m)
+        prefix = ""
+        if not m:
+            if path.startswith("/.dweb/"):
+                return self.tools(path, who)
+            m = re.match(rf"/s/({CODE})(?=/|$)", path)
+            if not m:
+                if path == "/":
+                    return self.say(200, "ÐWeb gateway", "This computer shows websites that are written on Dogecoin. Open one with its full address.")
+                return self.say(404, "Not found", "There's no site at this address.")
+            prefix, path = m[0], path[m.end():]
+            if not path:
+                return self.move(prefix + "/")
+        if gw.slow_down(who):
+            return self.say(429, "Too many requests", "Wait a few seconds, then try again.", **{"Retry-After": "5"})
+        try:
+            iid = from_code(m[1])
+        except ValueError:
+            return self.say(404, "Not found", "There's no site at this address.")
+        refused = lambda: self.say(451, "Not shown here", "This gateway's owner has chosen not to show this. It may still open through another gateway.")  # noqa: E731
+        if gw.is_refused(iid):
+            return refused()
+        try:
+            site = gw.site(iid)
+            if path == "/.dweb/site.json":
+                return self.js({"id": iid, "code": m[1], **site})
+            at, move = find(site, path) if path_ok(path) else (None, None)
+            if move:
+                return self.move(prefix + move)
+            code = 200
+            if not at:
+                if "/404.html" not in site["map"]:
+                    return self.say(404, "Page not found", "This site has no page at that address.")
+                at, code = "/404.html", 404
+            fid, ctype, data = gw.file(site, at)
+        except PermissionError:
+            return refused()
+        except NotFound:
+            return self.say(404, "No site here", "Nothing on Dogecoin at this address is a ÐWeb site. Just published? Wait for the next block, then try again. Otherwise check the address, letter by letter.")
+        except Down as e:
+            return self.say(503, "Not ready yet", f"This site can't be opened right now: {e}. Try again in a minute.", **{"Retry-After": "60"})
+        except ValueError:
+            return self.say(502, "This site is damaged", "A file doesn't match the site's own list, so it isn't shown.")
+        self.file(host, own, fid, ctype, data, code)
+
+    def move(self, to):
+        self.out(301, "text/plain", b"", {"Location": urllib.parse.quote(to, safe="/-._~!$&'()*+,;=:@"), "Cache-Control": "max-age=300"})
+
+    def file(self, host, own, fid, ctype, data, code):
+        if not TYPES.fullmatch(ctype):
+            ctype = "application/octet-stream"
+        # Sites are strangers' code. Each runs in a box of its own: no cookies, no storage, nothing of this gateway or of
+        # another site, and nothing loaded from or sent to anywhere else. Links to other websites still work.
+        here = f"https://{host}" if self.gw.https else f"http://{host}"
+        head = {"ETag": f'"{fid}"', "Cache-Control": "public, max-age=600", "Accept-Ranges": "bytes", "Cross-Origin-Resource-Policy": "cross-origin",
+                "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()",
+                "Content-Security-Policy": f"default-src {here} data: blob: 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+                                           "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-top-navigation-by-user-activation"}
+        if self.headers.get("If-None-Match") == head["ETag"] and code == 200:
+            self.send_response(304)
+            for k in ("ETag", "Cache-Control", "Content-Security-Policy"):
+                self.send_header(k, head[k])
+            self.end_headers()
+            return
+        # iPhones only play sound and video from servers that can send a piece of a file.
+        r = re.fullmatch(r"bytes=(\d{0,12})-(\d{0,12})", self.headers.get("Range") or "")
+        if r and (r[1] or r[2]) and code == 200:
+            a = int(r[1]) if r[1] else max(0, len(data) - int(r[2]))
+            z = min(int(r[2]), len(data) - 1) if r[1] and r[2] else len(data) - 1
+            if a > z:
+                return self.out(416, "text/plain", b"", {"Content-Range": f"bytes */{len(data)}"})
+            head["Content-Range"] = f"bytes {a}-{z}/{len(data)}"
+            return self.out(206, ctype, data[a:z + 1], head)
+        self.out(code, ctype, data, head)
+
+    def tools(self, path, who):
+        gw = self.gw
+        if path == "/.dweb/health":
+            height = None
+            if gw.chain.node:
+                try:
+                    height = gw.chain.node.call("getblockcount", [])
+                except (Down, NotFound):
+                    pass
+            return self.js({"service": "dweb-gateway", "version": VERSION, "node": height is not None, "height": height, "peers": len(gw.chain.peers)}, 200)
+        m = re.fullmatch(r"/\.dweb/tx/([0-9a-f]{64})", path)
+        if not m:
+            return self.say(404, "Not found", "There's nothing at this address.")
+        if gw.slow_down("tx " + who):
+            return self.js({"error": "slow down"}, 429)
+        try:
+            raw, _ = gw.chain.tx(m[1], ask_peers=False)      # only from the own node, so gateways never ask in a circle
+        except NotFound:
+            return self.js({"error": "unknown transaction"}, 404)
+        except Down:
+            return self.js({"error": "not ready"}, 503)
+        self.out(200, "application/octet-stream", raw, {"Cache-Control": "no-store"})
+
+
+def server(a):
+    h = type("H", (Handler,), {"gw": Gateway(a)})
+    s = http.server.ThreadingHTTPServer((a.listen, a.port), h)
+    s.daemon_threads = True
+    return s
+
+
+def args(argv=None):
+    p = argparse.ArgumentParser(description="ÐWeb gateway: shows websites written on Dogecoin.")
+    p.add_argument("--conf", help="your dogecoin.conf (the node needs txindex=1)")
+    p.add_argument("--peer", action="append", default=[], help="another gateway to ask when your node can't answer, such as https://sites.example")
+    p.add_argument("--base", default="", help="your web address for sites; each opens at CODE.BASE")
+    p.add_argument("--https", action="store_true", help="visitors reach it through HTTPS (your web server adds that)")
+    p.add_argument("--listen", default="127.0.0.1"); p.add_argument("--port", type=int, default=8095)
+    p.add_argument("--cache", default=os.path.expanduser("~/.dweb/files")); p.add_argument("--cache-mb", type=int, default=2000)
+    p.add_argument("--refuse", help="a text file of site codes or inscription ids this gateway won't show")
+    a = p.parse_args(argv)
+    if not a.conf and not a.peer:
+        p.error("give --conf, --peer or both")
+    if any(urllib.parse.urlsplit(u).scheme not in ("http", "https") or not urllib.parse.urlsplit(u).hostname for u in a.peer):
+        p.error("--peer needs a full address, starting with https://")
+    return a
+
+
+if __name__ == "__main__":
+    a = args()
+    print(f"ÐWeb gateway {VERSION} on http://{a.listen}:{a.port}", flush=True)
+    server(a).serve_forever()

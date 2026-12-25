@@ -208,7 +208,7 @@ export const feeFor = (bytes, perKb = FEE_PER_KB) => (BigInt(bytes) * perKb + 99
 // nothing, or (indexer unavailable) when it is large enough that it can't be an inscription coin.
 export const SAFE_UNKNOWN_MIN = KOINU;         // 1 DOGE
 export function spendable(u) {
-  if (u.inscriptions === true || u.dunes === true || u.disputed) return false;   // Dunes tokens would go to whoever is paid
+  if (u.inscriptions === true || u.dunes === true || u.disputed || u.reserved) return false;   // Dunes tokens would go to whoever is paid
   if (u.inscriptions === false && u.dunes !== null) return true;
   return BigInt(u.koinu) >= SAFE_UNKNOWN_MIN;                                // null: nobody could tell
 }

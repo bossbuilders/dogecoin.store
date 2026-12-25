@@ -6,6 +6,7 @@ can reach it. Shop pages talk to it through a popup (connect) that only answers 
 """
 import hashlib
 import hmac
+import re
 
 from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for)
 
@@ -92,11 +93,21 @@ def _tokens_open():
     return _open() and (tokens.enabled() or session.get("wallet_preview") or (current_user() and current_user()["role"] == "admin"))
 
 
+def _dweb():
+    """ÐWeb's gateway address ('' if none is set), or None when publishing isn't open to this visitor."""
+    from .. import settings
+    if not _open() or not (settings.get("dweb_enabled") or session.get("wallet_preview") or (current_user() and current_user()["role"] == "admin")):
+        return None
+    url = settings.get("dweb_gateway").strip().rstrip("/")
+    return url if re.fullmatch(r"https://[a-z0-9.-]+(:\d+)?|http://[a-z0-9.-]*localhost(:\d+)?", url) else ""
+
+
 def _ctx(**kw):
     from .. import actionfees
     fee = actionfees.required("inscribe")
     return dict(csrf=csrf_token(), is_open=_open(), limits=W.limits(), store_origins=store_origins(), market_open=_market_open(),
                 indexer=bool(current_app.config.get("DOGINALS_INDEXER_URL")),
+                dweb=_dweb(),
                 ins_fee_koinu=str(fee[0]) if fee else "0", ins_fee_to=fee[1] if fee else "",
                 ins_fee_doge=money.doge_str(fee[0]) if fee else "0", **kw)
 

@@ -80,13 +80,14 @@ async function api(path, opts = {}) {
 }
 // Coins once seen holding a Doginal or Dunes are remembered on this device, so they stay protected while the indexer is away.
 export async function coins(address) {
-  const r = await api(`/wallet/api/coins?address=${encodeURIComponent(address)}`), was = notes().held || {}, now = {};
+  const r = await api(`/wallet/api/coins?address=${encodeURIComponent(address)}`), was = notes().held || {}, now = {}, reserved = new Set(notes().reserved || []);
   for (const c of r.coins) {
     const k = `${c.txid}:${c.vout}`, w = was[address]?.[k] || 0;                 // 1: Doginal, 2: Dunes
     if (c.inscriptions == null && w & 1) c.inscriptions = true;
     if (c.dunes == null && w & 2) c.dunes = true;
     const v = (c.inscriptions === true ? 1 : 0) + (c.dunes === true ? 2 : 0);
     if (v) now[k] = v;
+    if (reserved.has(k)) c.reserved = true;                                       // already promised to a website that's still being sent
   }
   if (JSON.stringify(was[address] || {}) !== JSON.stringify(now)) note((n) => { n.held = { ...(n.held || {}), [address]: now }; });
   return r;
@@ -148,6 +149,15 @@ export const tradeDo = (id, what, body) => post(`/wallet/api/trades/${encodeURIC
 const NOTES = 'dsw.notes.v1';
 export function notes() { try { return { bids: {}, trades: [], offers: {}, ...JSON.parse(localStorage.getItem(NOTES) || '{}') }; } catch { return { bids: {}, trades: [], offers: {} }; } }
 export function note(fn) { const n = notes(); fn(n); try { localStorage.setItem(NOTES, JSON.stringify(n)); } catch { /* storage blocked */ } }
+
+// A website being sent: every transaction, signed, so it can carry on after a pause. Kept apart from the notes, because it's big.
+const SITE = 'dsw.site.v1';
+export function siteJob() { try { return JSON.parse(localStorage.getItem(SITE) || 'null'); } catch { return null; } }
+export function saveSiteJob(job, reserved = null) {
+  if (!job) { localStorage.removeItem(SITE); note((n) => { delete n.reserved; }); return; }
+  try { localStorage.setItem(SITE, JSON.stringify(job)); if (reserved) localStorage.setItem(NOTES, JSON.stringify({ ...notes(), reserved })); }
+  catch { if (reserved) { localStorage.removeItem(SITE); throw new Error('This browser has no room to keep the site while it’s sent. Make it smaller, or free some space. Nothing was sent.'); } }
+}
 
 export const inscribe = (hexes, own, start = 0) => post('/wallet/api/inscribe', { hexes, own, start });
 

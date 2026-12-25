@@ -3,13 +3,14 @@ import * as W from './core.js';
 import * as V from './vault.js';
 import * as A from './asset.js';
 import * as T from './tokens.js';
+import * as S from './site.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'treasury', 'token'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'treasury', 'token', 'site'];
 let keys = null, idle = 0, pending = null, adding = false;
 
-function show(v) { for (const x of views) $('#v-' + x).classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
+function show(v) { for (const x of views) $('#v-' + x)?.classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
 function msg(t, err = false) { const m = $('#msg'); m.textContent = t; m.classList.toggle('err', err); }
 const doge = (k) => `Ð ${Number(W.fromKoinu(k)).toLocaleString(undefined, { maximumFractionDigits: 8 })}`;
 async function busy(btn, fn) {
@@ -132,6 +133,7 @@ async function home() {
       $('#v-ins').textContent = sv.ins ? `${sv.ins} Doginal${sv.ins > 1 ? 's' : ''} in your vault` : 'No Doginals found yet.';
     }
   } catch (e) { msg(e.message, true); }
+  S.refresh().catch(() => {});
   T.refresh().catch(() => {});                                                // after the coins: that's when a disagreement would show
   loadDoginals();
 }
@@ -1268,6 +1270,7 @@ $('#tr2-propose').addEventListener('click', (e) => busy(e.target, async () => {
   await openTreasury(t.id); msg(t.m > 1 ? `Proposed and signed. It needs ${t.m - 1} more signature${t.m > 2 ? 's' : ''}.` : 'Proposed and signed. Send it when ready.');
 }));
 
+S.setup({ keys: () => keys, show, home, msg, doge, busy, insFee, own: myAddrs, gateway: main.dataset.gateway || '' });
 T.setup({ keys: () => keys, show, home, msg, doge, busy, insFee, sendChain, checkAddress, own: myAddrs,
   sent: (id) => { $('#d-txid').textContent = id; $('#d-link').href = V.explorer(id); show('done'); } });
 start();
