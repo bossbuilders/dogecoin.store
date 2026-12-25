@@ -74,6 +74,8 @@ def _host():
 def _headers(resp):
     # Doginal pictures come from the store's own content address (sandboxed there), never from the wallet's.
     resp.headers["Content-Security-Policy"] = WALLET_CSP.replace("img-src 'self' data: blob:", "img-src 'self' data: blob: " + " ".join(store_origins()))
+    if request.endpoint == "wallet.app_page" and _dweb():      # to collect a shop's orders, and to read back its own sites
+        resp.headers["Content-Security-Policy"] = resp.headers["Content-Security-Policy"].replace("connect-src 'self'", "connect-src 'self' " + " ".join(_gateways("dweb_gateway", "dweb_more")))
     resp.headers["Cache-Control"] = "no-store"
     # The approval popup must keep its link to the shop page that opened it (to answer it), so only the main
     # wallet page cuts ties with other windows.
@@ -98,8 +100,12 @@ def _dweb():
     from .. import settings
     if not _open() or not (settings.get("dweb_enabled") or session.get("wallet_preview") or (current_user() and current_user()["role"] == "admin")):
         return None
-    url = settings.get("dweb_gateway").strip().rstrip("/")
-    return url if re.fullmatch(r"https://[a-z0-9.-]+(:\d+)?|http://[a-z0-9.-]*localhost(:\d+)?", url) else ""
+    return next(iter(_gateways("dweb_gateway")), "")
+
+
+def _gateways(*which):
+    urls = [u.strip().rstrip("/") for k in which for u in settings.get(k).split(",")]
+    return [u for u in urls if re.fullmatch(r"https://[a-z0-9.-]+(:\d+)?|http://[a-z0-9.-]*localhost(:\d+)?", u)]
 
 
 def _names_open():
@@ -111,7 +117,7 @@ def _ctx(**kw):
     fee = actionfees.required("inscribe")
     return dict(csrf=csrf_token(), is_open=_open(), limits=W.limits(), store_origins=store_origins(), market_open=_market_open(),
                 indexer=bool(current_app.config.get("DOGINALS_INDEXER_URL")),
-                dweb=_dweb(), names_open=_names_open(),
+                dweb=_dweb(), gateways=" ".join(_gateways("dweb_gateway", "dweb_more")) if _dweb() else "", names_open=_names_open(),
                 ins_fee_koinu=str(fee[0]) if fee else "0", ins_fee_to=fee[1] if fee else "",
                 ins_fee_doge=money.doge_str(fee[0]) if fee else "0", **kw)
 

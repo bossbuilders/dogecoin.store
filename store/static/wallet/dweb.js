@@ -154,9 +154,10 @@ export async function plan({ key, utxos, to, title, files, prev = null, have = {
 
 // ---------- a one-page site from a few words ----------
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const goodLinks = (links) => links.filter((l) => l.url).map((l) => { let u; try { u = new URL(l.url); } catch { throw new Error(`${l.url} isn’t a full web address. Start it with https://`); } if (!['https:', 'http:', 'mailto:', 'tel:', 'dogecoin:'].includes(u.protocol)) throw new Error(`${l.url} can’t be used as a link.`); return { url: u.href, label: l.label || u.host || l.url }; });
 export function quickPage({ name, line, about, photo, links = [] }) {
   if (!String(name || '').trim()) throw new Error('Give the page a name.');
-  const good = links.filter((l) => l.url).map((l) => { let u; try { u = new URL(l.url); } catch { throw new Error(`${l.url} isn’t a full web address. Start it with https://`); } if (!['https:', 'http:', 'mailto:', 'tel:', 'dogecoin:'].includes(u.protocol)) throw new Error(`${l.url} can’t be used as a link.`); return { url: u.href, label: l.label || u.host || l.url }; });
+  const good = goodLinks(links);
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(name.trim())}</title>
 <style>body{margin:0;font:18px/1.6 system-ui,sans-serif;background:#fffaf0;color:#231f17}main{max-width:38rem;margin:auto;padding:3rem 1.3rem 4rem}h1{font-size:clamp(2rem,9vw,3.2rem);line-height:1.1;margin:.2em 0}.l{font-size:1.25rem;color:#6b5b33;margin-top:0}img{width:100%;border-radius:18px}p{white-space:pre-line;overflow-wrap:anywhere}a{display:block;margin:.7rem 0;padding:.9rem 1.1rem;border-radius:12px;background:#231f17;color:#ffd257;text-decoration:none;font-weight:600;text-align:center}@media(prefers-color-scheme:dark){body{background:#15130e;color:#f5ecd7}.l{color:#d6bd7a}a{background:#ffd257;color:#231f17}}</style></head>

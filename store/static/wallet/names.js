@@ -35,7 +35,7 @@ export function payTo(info, last = null) {
   const changed = last && last !== info.pay;
   const warn = changed ? `Careful: ${info.name} pays a different address than last time you paid it. Ask them whether that’s right before you send.`
     : !info.final ? `${info.name} was registered less than an hour ago and could still go to someone else. Wait a little, or ask for the address.`
-    : info.held < 1440 ? `${info.name} went to a new holder in the last day. Make sure it’s still who you think it is.`
+    : info.held < 1440 ? info.age - info.held <= 30 ? `${info.name} was only registered in the last day. Make sure it’s who you think it is.` : `${info.name} went to a new holder in the last day. Make sure it’s still who you think it is.`
     : !last ? 'You haven’t paid this name before. Check the spelling, letter by letter.' : '';
   return { address: info.pay, warn, bad: !!(changed || !info.final || info.held < 1440) };
 }

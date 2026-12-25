@@ -66,6 +66,8 @@ DEFAULTS = {
                      "People can publish websites from ÐWallet. Admins can try it before it's open. Set the gateway address first, or sites have nowhere to open."),
     "dweb_gateway": ("str", "", "ÐWeb gateway address",
                      "Where sites open, such as https://sites.example. Use a web address of its own, not dogecoin.store: these are strangers' pages."),
+    "dweb_more": ("str", "", "More ÐWeb gateways",
+                  "Other gateways ÐWallet also collects a shop's orders from, comma-separated. Then an order isn't missed when one of them is off."),
     "names_enabled": ("bool", False, "Names open (.doge and .dogecoin)",
                       "People can get, pay and point names from ÐWallet. Needs your own ÐAWG 0.5 or newer that has read every block. Admins can try it before it's open."),
     "network_enabled": ("bool", False, "Ðnode open (node network)",

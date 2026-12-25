@@ -2,13 +2,14 @@
 import * as W from './core.js';
 import * as V from './vault.js';
 import * as D from './dweb.js';
+import * as Shop from './shop.js';
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const kb = (n) => (n < 1000 ? `${n} bytes` : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)} KB`);
 const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
-let app = null, checked = null, made = null, updating = null, running = false;
+let app = null, checked = null, made = null, updating = null, running = false, goods = [], shop = null, oldPhoto = null;
 // app: { keys(), show(view), home(), msg(text, isError), doge(koinu), busy(button, fn), insFee(), own(), gateway }
 export function setup(a) {
   app = a;
@@ -19,6 +20,7 @@ export function setup(a) {
   $('#st-folder').addEventListener('change', () => pick([...$('#st-folder').files].map((f) => [f.webkitRelativePath || f.name, f])));
   if (!('webkitdirectory' in document.createElement('input')) || /iPhone|iPad|Android/.test(navigator.userAgent)) $('#st-folder-box').classList.add('hidden');
   $('#st-quick').addEventListener('click', (e) => app.busy(e.target, quick));
+  $('#q-add').addEventListener('click', () => { goods.push({}); drawGoods(); $(`#g-n${goods.length - 1}`).focus(); });
   $('#st-look').addEventListener('click', look);
   $('#st-price').addEventListener('click', (e) => app.busy(e.target, price));
   $('#st-go').addEventListener('click', (e) => app.busy(e.target, publish));
@@ -32,9 +34,11 @@ function open(from = null) {
   updating = from; checked = made = null; app.show('site');
   $('#st-h').textContent = from ? `Update “${from.title}”` : 'Put a website on Dogecoin';
   $('#st-updating').classList.toggle('hidden', !from);
-  for (const i of ['#st-files', '#st-folder', '#q-photo', '#q-name', '#q-line', '#q-about', '#q-l1', '#q-u1', '#q-l2', '#q-u2']) $(i).value = '';
+  for (const i of ['#st-files', '#st-folder', '#q-photo', '#q-name', '#q-line', '#q-about', '#q-l1', '#q-u1', '#q-l2', '#q-u2', '#q-ship']) $(i).value = '';
+  $('#q-deliver').checked = $('#q-shop').open = false; goods = []; shop = oldPhoto = null; drawGoods();
   $('#st-title').value = from?.title || ''; $('#st-ok').checked = false;
   draw();
+  if (from?.shop) bringBack(from).catch((e) => app.msg(e.message, true));
 }
 
 // ---------- 1: the files ----------
@@ -47,17 +51,25 @@ async function pick(files) {
       const data = new Uint8Array(await f.arrayBuffer());
       if (/\.zip$/i.test(path)) list = list.concat(await D.unzip(data)); else list.push({ path, data });
     }
-    await take(list);
+    shop = null; await take(list);
   } catch (e) { checked = made = null; draw(); app.msg(e.message, true); }
 }
+async function photoOf(f, name) {
+  const ext = (f.name.split('.').pop() || '').toLowerCase();
+  if (!['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) throw new Error('Pick a JPG, PNG, GIF or WebP photo.');
+  const p = await smaller(f, ext); return { ...p, path: p.path.replace('photo', name) };
+}
 async function quick() {
-  const f = $('#q-photo').files[0]; let photo = null;
-  if (f) {
-    const ext = (f.name.split('.').pop() || '').toLowerCase();
-    if (!['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) throw new Error('Pick a JPG, PNG, GIF or WebP photo.');
-    photo = await smaller(f, ext);
+  const f = $('#q-photo').files[0], photo = f ? await photoOf(f, 'photo') : oldPhoto;
+  const page = { name: $('#q-name').value, line: $('#q-line').value, about: $('#q-about').value, photo, links: [{ label: $('#q-l1').value.trim(), url: $('#q-u1').value.trim() }, { label: $('#q-l2').value.trim(), url: $('#q-u2').value.trim() }] };
+  let files = D.quickPage(page); shop = null;                                   // also checks the name and the links
+  const items = goods.filter((g) => g.name || g.price || g.photo);
+  if (items.length) {
+    if (!app.gateway) throw new Error('A shop needs a gateway to take its orders, and none is set up yet.');
+    const s = Shop.shopFiles({ ...page, links: D.goodLinks(page.links), products: items, ship: $('#q-ship').value, deliver: $('#q-deliver').checked, pay: app.keys().spend.address, keys: await Shop.shopKeys(app.keys().spend), wallet: location.origin + location.pathname });
+    files = s.files; shop = { items: s.shop.items.map(({ id, name, price }) => ({ id, name, price })), ship: s.shop.ship || '' };
   }
-  await take(D.quickPage({ name: $('#q-name').value, line: $('#q-line').value, about: $('#q-about').value, photo, links: [{ label: $('#q-l1').value.trim(), url: $('#q-u1').value.trim() }, { label: $('#q-l2').value.trim(), url: $('#q-u2').value.trim() }] }));
+  await take(files);
   if (!$('#st-title').value) $('#st-title').value = $('#q-name').value.trim().slice(0, 100);
 }
 // Phone photos are several MB and carry the place they were taken. Redrawing makes them small and drops all of that.
@@ -74,6 +86,42 @@ async function smaller(f, ext) {
   throw new Error('That photo can’t be made small enough.');
 }
 async function take(list) { checked = await D.check(list); made = null; draw(); $('#st-found').scrollIntoView({ block: 'nearest' }); }
+
+// ---------- products ----------
+function drawGoods() {
+  const box = $('#q-items'); box.textContent = '';
+  goods.forEach((g, i) => {
+    const d = el('div', null, 'dsw-good'), field = (id, label, key, more = {}) => {
+      const f = el('div', null, 'field'), l = el('label', label), n = el(more.area ? 'textarea' : 'input'); n.id = `g-${id}${i}`; l.htmlFor = n.id; n.maxLength = more.max || 80; n.autocomplete = 'off'; if (more.mode) n.inputMode = more.mode; if (more.area) n.rows = 2;
+      n.value = g[key] || ''; n.addEventListener('input', () => { g[key] = n.value; }); f.append(l, n); return f;
+    };
+    const pf = el('div', null, 'field'), pl = el('label', g.photo ? 'Photo (you have one; pick another to change it)' : 'Photo (optional)'), pi = el('input'), rm = el('button', `Remove product ${i + 1}`, 'btn sm ghost');
+    pi.type = 'file'; pi.id = `g-f${i}`; pi.accept = 'image/png,image/jpeg,image/gif,image/webp'; pl.htmlFor = pi.id; pf.append(pl, pi);
+    pi.addEventListener('change', async () => { try { if (pi.files[0]) g.photo = await photoOf(pi.files[0], `p${i + 1}-${Math.random().toString(36).slice(2, 6)}`); } catch (e) { pi.value = ''; app.msg(e.message, true); } });
+    rm.type = 'button'; rm.addEventListener('click', () => { goods.splice(i, 1); drawGoods(); });
+    d.append(field('n', `Product ${i + 1}`, 'name'), field('p', 'Price (DOGE)', 'price', { mode: 'decimal', max: 20 }), field('a', 'About it (optional)', 'about', { max: 300, area: true }), pf, rm); box.append(d);
+  });
+}
+// Fills the form in: from an earlier version of a shop, or from a draft. photos: product number -> { path, data }.
+export function fill(s, photos = {}) {
+  for (const [id, v] of [['#q-name', s.name], ['#q-line', s.line], ['#q-about', s.about], ['#q-ship', s.ship], ['#q-l1', s.links?.[0]?.label], ['#q-u1', s.links?.[0]?.url], ['#q-l2', s.links?.[1]?.label], ['#q-u2', s.links?.[1]?.url]]) $(id).value = v || '';
+  goods = (s.items || []).map((x, i) => ({ name: x.name, price: x.price, about: x.about || '', photo: photos[i] || null }));
+  $('#q-deliver').checked = !!s.deliver; $('#q-shop').open = goods.length > 0; drawGoods();
+}
+// Reads an earlier version back from the gateway. Every file must match the hash in the site's own list.
+async function bringBack(from) {
+  if (!app.gateway) return;
+  app.msg('Bringing back your shop…');
+  const sorry = 'Your shop can’t be read back right now. Try again in a few minutes.';
+  const at = `${app.gateway}/s/${D.toCode(from.id)}`, get = async (p) => { const r = await fetch(at + p, { credentials: 'omit' }).catch(() => null); if (!r?.ok) throw new Error(sorry); return new Uint8Array(await r.arrayBuffer()); };
+  const list = D.readSite(await get('/.dweb/site.json')); if (list.id !== from.id) throw new Error(sorry);
+  const file = async (p) => { const b = await get(p); if (W.hex(await W.sha256(b)) !== list.sha256[p]) throw new Error('That gateway sent something else than what’s on Dogecoin.'); return b; };
+  const s = Shop.readShop(await file('/shop.json')), photo = async (p) => (p ? { path: p.slice(1), data: await file(p) } : null), photos = {};
+  for (const [i, x] of s.items.entries()) photos[i] = await photo(x.photo);
+  const main = await photo(s.photo);
+  if (updating !== from) return;
+  fill(s, photos); oldPhoto = main; app.msg('Here’s your shop as it is now. Change what you like, then press “Make the page”.');
+}
 
 function rowsInto(dl, rows) { dl.textContent = ''; for (const [k, v] of rows) dl.append(el('dt', k), el('dd', v)); }
 function draw() {
@@ -128,7 +176,7 @@ async function publish() {
   if (!$('#st-ok').checked) throw new Error('Tick the box first: a site on Dogecoin can’t be deleted.');
   const k = app.keys(), title = $('#st-title').value.trim() || 'My website';
   if (!confirm(`Publish “${title}” for ${app.doge(made.total)}? It’s public and permanent, and can’t be undone or refunded once it starts.`)) return;
-  const job = { v: 1, from: k.spend.address, id: made.id, code: made.code, title, files: checked.files.length, bytes: checked.total, prev: updating?.id || null, at: Date.now(), ids: made.ids,
+  const job = { v: 1, from: k.spend.address, id: made.id, code: made.code, title, files: checked.files.length, bytes: checked.total, prev: updating?.id || null, at: Date.now(), ids: made.ids, shop,
     chains: made.chains.map((c) => ({ name: c.name, id: c.id, hexes: c.hexes, sent: 0 })) };
   V.saveSiteJob(job, made.chains.flatMap((c) => c.used));                       // throws when the phone has no room: then nothing was sent
   made = null; app.show('home');
@@ -159,7 +207,7 @@ async function send(job) {
   } finally { running = false; }
   V.note((n) => {
     n.siteFiles = Object.fromEntries(Object.entries({ ...(n.siteFiles || {}), ...job.ids }).slice(-1000));
-    n.sites = [{ from: job.from, id: job.id, code: job.code, title: job.title, files: job.files, bytes: job.bytes, prev: job.prev, at: job.at }, ...(n.sites || [])].slice(0, 100);
+    n.sites = [{ from: job.from, id: job.id, code: job.code, title: job.title, files: job.files, bytes: job.bytes, prev: job.prev, at: job.at, ...(job.shop ? { shop: job.shop } : {}) }, ...(n.sites || [])].slice(0, 100);
   });
   V.saveSiteJob(null);
   app.msg('Every part is sent. Your site opens once it’s in a block, usually a few minutes.');

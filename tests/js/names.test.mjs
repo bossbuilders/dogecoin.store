@@ -52,7 +52,7 @@ test('who gets paid, and when to be careful', () => {
   assert.deepEqual(N.payTo(i, 'D1'), { address: 'D1', warn: '', bad: false });
   assert.match(N.payTo(i).warn, /haven’t paid/); assert.equal(N.payTo(i).bad, false);
   assert.match(N.payTo(i, 'D2').warn, /different address/); assert.equal(N.payTo(i, 'D2').bad, true);
-  assert.match(N.payTo({ ...i, final: false }, 'D1').warn, /less than an hour/); assert.match(N.payTo({ ...i, held: 100 }, 'D1').warn, /new holder/);
+  assert.match(N.payTo({ ...i, final: false }, 'D1').warn, /less than an hour/); assert.match(N.payTo({ ...i, held: 100, age: 900 }, 'D1').warn, /new holder/); assert.match(N.payTo({ ...i, held: 100, age: 103 }, 'D1').warn, /registered in/);
   assert.throws(() => N.payTo({ name: 'x.doge', free: true }), /Nobody/); assert.throws(() => N.payTo({ ...i, pay: null }), /can’t be paid/);
   assert.equal(N.tagLink('maria.doge', '5', { gateway: 'https://sites.example', wallet: 'x' }), 'https://maria.doge.sites.example/.dweb/pay?amount=5');
   assert.equal(N.tagLink('maria.doge', '', { gateway: '', wallet: 'https://w.example/wallet/' }), 'https://w.example/wallet/#pay=maria.doge');

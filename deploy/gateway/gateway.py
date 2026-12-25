@@ -13,6 +13,8 @@ A site's address is its code: the last transaction id of its file list, written 
 With --names, the address of YOUR ÐAWG (0.5 or newer), .doge and .dogecoin names open too:
     https://maria.doge.sites.example/ and https://sites.example/s/maria.doge/
 (the first form also needs wildcard certificates for *.doge.sites.example and *.dogecoin.sites.example.)
+With --orders FOLDER it also takes orders for shops written on Dogecoin. They're locked by the customer's browser and only the
+shop's owner can read them; this computer keeps them for 60 days and passes a copy to each --peer.
 Put a normal web server (nginx, Caddy) in front of it for HTTPS. By itself it listens on this computer only.
 """
 import argparse
@@ -487,8 +489,93 @@ class Names:
             raise Down("names can't be looked up at the moment")
 
 
+class Orders:
+    """Locked orders waiting for a shop's owner. One small file each, in a folder per shop. Nobody here can read them.
+    A shop's `box` is the hash of a secret only its owner's wallet knows; showing the secret opens the box."""
+    KEEP, BOX_MOST, ALL_MOST, SIZE = 60 * 86400, 2000, 50_000, 6000
+
+    def __init__(self, folder):
+        self.folder, self.lock = folder, threading.Lock()
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        self.count, self.swept = 0, 0
+
+    @staticmethod
+    def check(b):
+        """The order as it will be kept, or ValueError."""
+        if len(b) > Orders.SIZE:
+            raise ValueError()
+        o = json.loads(b)
+        b64 = lambda k, lo, hi: isinstance(o[k], str) and re.fullmatch(r"[A-Za-z0-9_-]{%d,%d}" % (lo, hi), o[k])  # noqa: E731
+        if not isinstance(o, dict) or set(o) != {"v", "box", "e", "iv", "c"} or o["v"] != 1 or not re.fullmatch(r"[0-9a-f]{64}", str(o["box"])) or not (b64("e", 87, 87) and b64("iv", 16, 16) and b64("c", 30, 5800)):
+            raise ValueError()
+        return {k: o[k] for k in ("v", "box", "e", "iv", "c")}
+
+    def sweep(self):
+        """Forgets orders older than 60 days, and counts the rest. At most once an hour."""
+        if time.time() - self.swept < 3600:
+            return
+        self.swept, n = time.time(), 0
+        for box in os.scandir(self.folder):
+            if box.is_dir():
+                for f in os.scandir(box.path):
+                    if int(f.name.split("-")[0]) < (time.time() - self.KEEP) * 1000:
+                        os.remove(f.path)
+                    else:
+                        n += 1
+                if not os.listdir(box.path):
+                    os.rmdir(box.path)
+        self.count = n
+
+    def add(self, o):
+        data = json.dumps(o, separators=(",", ":")).encode()
+        oid = _h.sha256(data).hexdigest()[:32]
+        with self.lock:
+            self.sweep()
+            box = os.path.join(self.folder, o["box"])
+            os.makedirs(box, mode=0o700, exist_ok=True)
+            have = os.listdir(box)
+            if any(f.endswith(oid) for f in have):
+                return oid                              # the same order again, for example from another gateway
+            if len(have) >= self.BOX_MOST or self.count >= self.ALL_MOST:
+                raise Down("full")
+            tmp = os.path.join(self.folder, f".{oid}")
+            with open(tmp, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())                    # the customer pays only after this
+            os.replace(tmp, os.path.join(box, f"{int(time.time() * 1000):013}-{oid}"))
+            self.count += 1
+        return oid
+
+    def of(self, secret, after):
+        box = os.path.join(self.folder, _h.sha256(secret.encode()).hexdigest())
+        try:
+            names = sorted(f for f in os.listdir(box) if f > after)
+        except FileNotFoundError:
+            return [], False
+        out = []
+        for f in names[:200]:
+            try:
+                with open(os.path.join(box, f), "rb") as h:
+                    out.append({"at": f, "id": f.split("-")[1], "order": json.loads(h.read())})
+            except (OSError, ValueError):
+                continue
+        return out, len(names) > 200
+
+    def done(self, secret, ids):
+        box, n = os.path.join(self.folder, _h.sha256(secret.encode()).hexdigest()), 0
+        with self.lock:
+            for f in os.listdir(box) if os.path.isdir(box) else []:
+                if f.split("-")[1] in ids:
+                    os.remove(os.path.join(box, f))
+                    n += 1
+            self.count = max(0, self.count - n)
+        return n
+
+
 class Gateway:
     def __init__(self, a):
+        self.orders = Orders(a.orders) if a.orders else None
         self.names = Names(a.names) if a.names else None
         self.wallet = a.wallet.rstrip("/") + "/" if a.wallet else ""
         self.base = a.base.lower().rstrip(".") if a.base else ""
@@ -571,6 +658,37 @@ class Gateway:
             raise ValueError("a file doesn't match the site's own list")
         return iid, ctype, data
 
+    def shop_box(self, iid):
+        """The order box of the shop in this site, or NotFound."""
+        if self.is_refused(iid):
+            raise NotFound()
+        site = self.site(iid)
+        if "/shop.json" not in site["map"]:
+            raise NotFound()
+        try:
+            s = json.loads(self.file(site, "/shop.json")[2])
+            if s["p"] == "dweb-shop" and re.fullmatch(r"[0-9a-f]{64}", s["box"]):
+                return s["box"]
+        except (ValueError, KeyError, TypeError, PermissionError):
+            pass
+        raise NotFound()
+
+    def pass_on(self, iid, order):
+        """A copy for every other gateway, so the owner still gets the order when this computer is off."""
+        def one(peer):
+            u = urllib.parse.urlsplit(peer)
+            try:
+                c = (http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection)(u.hostname, u.port, timeout=20)
+                try:
+                    c.request("POST", u.path.rstrip("/") + "/.dweb/orders/pass", json.dumps({"site": iid, "order": order}).encode())
+                    c.getresponse().read(1000)
+                finally:
+                    c.close()
+            except (OSError, http.client.HTTPException, ValueError):
+                pass
+        for p in self.chain.peers:
+            threading.Thread(target=one, args=(p,), daemon=True).start()
+
     def slow_down(self, who, cost=1):
         """At most about 30 file requests a second from one visitor, in bursts of 300."""
         t = time.time()
@@ -597,6 +715,76 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         self.do_GET()
+
+    def do_POST(self):
+        self.close_connection = True               # whatever happens, nothing of this request is left on the line
+        try:
+            self.post()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            pass
+
+    def post(self):
+        """Orders: from a shop's page, from another gateway, and to the shop's owner."""
+        gw = self.gw
+        no = lambda code, why: self.js({"ok": False, "error": why}, code)  # noqa: E731
+        size = self.headers.get("Content-Length") or ""
+        if not re.fullmatch(r"\d{1,7}", size) or int(size) > 40_000:
+            return no(413, "too big")
+        body = self.rfile.read(int(size))
+        if not gw.orders:
+            return no(501, "this gateway doesn't take orders")
+        iid, path, who = self.place()
+        try:
+            if path == "/.dweb/order":
+                if gw.slow_down("order " + who, 30):
+                    return no(429, "slow down")
+                if not iid:
+                    return no(404, "no shop here")
+                o = Orders.check(body)
+                if o["box"] != gw.shop_box(iid):
+                    return no(400, "not for this shop")
+                oid = gw.orders.add(o)
+                gw.pass_on(iid, o)
+                return self.js({"ok": True, "id": oid})
+            if gw.slow_down("orders " + who, 3):
+                return no(429, "slow down")
+            d = json.loads(body)
+            if path == "/.dweb/orders/pass":
+                if not re.fullmatch(r"[0-9a-f]{64}i0", str(d["site"])):
+                    raise ValueError()
+                o = Orders.check(json.dumps(d["order"]).encode())
+                if o["box"] != gw.shop_box(d["site"]):
+                    return no(400, "not for this shop")
+                return self.js({"ok": True, "id": gw.orders.add(o)})
+            if path in ("/.dweb/orders", "/.dweb/orders/done"):
+                if not re.fullmatch(r"[0-9a-f]{64}", str(d["secret"])):
+                    raise ValueError()
+                if path.endswith("done"):
+                    return self.js({"ok": True, "gone": gw.orders.done(d["secret"], {str(i) for i in d["ids"][:500]})})
+                got, more = gw.orders.of(d["secret"], str(d.get("after") or ""))
+                return self.js({"ok": True, "orders": got, "more": more})
+            return no(404, "not found")
+        except NotFound:
+            return no(404, "no shop here")
+        except Down:
+            return no(503, "not ready")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return no(400, "not an order")
+
+    def place(self):
+        """(the site a request is for, or None; the path in it; the visitor)"""
+        gw, host, who = self.gw, (self.headers.get("Host") or "").lower().split(":")[0], self.client_address[0]
+        if who in ("127.0.0.1", "::1"):
+            who = (self.headers.get("X-Real-IP") or who)[:64]
+        path, which = urllib.parse.urlsplit("http://x" + self.path if self.path.startswith("/") else "").path, f"{CODE}|{NAME}" if gw.names else CODE
+        m = re.fullmatch(rf"({which})\.{re.escape(gw.base)}", host) if gw.base else None
+        if not m:
+            m = re.match(rf"/s/({which})(?=/)", path)
+            path = path[m.end():] if m else path
+        try:
+            return (gw.names.get(m[1])["site"] if "." in m[1] else from_code(m[1])) if m else None, path, who
+        except (NotFound, Down, ValueError):
+            return None, path, who
 
     def do_GET(self):
         try:
@@ -744,7 +932,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     height = gw.chain.node.call("getblockcount", [])
                 except (Down, NotFound):
                     pass
-            return self.js({"service": "dweb-gateway", "version": VERSION, "node": height is not None, "height": height, "peers": len(gw.chain.peers)}, 200)
+            return self.js({"service": "dweb-gateway", "version": VERSION, "node": height is not None, "height": height, "peers": len(gw.chain.peers), "names": bool(gw.names), "orders": bool(gw.orders)}, 200)
         m = re.fullmatch(r"/\.dweb/tx/([0-9a-f]{64})", path)
         if not m:
             return self.say(404, "Not found", "There's nothing at this address.")
@@ -776,6 +964,7 @@ def args(argv=None):
     p.add_argument("--cache", default=os.path.expanduser("~/.dweb/files")); p.add_argument("--cache-mb", type=int, default=2000)
     p.add_argument("--names", help="your own ÐAWG, such as http://127.0.0.1:8090: opens .doge and .dogecoin names")
     p.add_argument("--wallet", help="ÐWallet's address, for the pay button of a name")
+    p.add_argument("--orders", metavar="FOLDER", help="take orders for shops written on Dogecoin, and keep them here (locked) until the owner collects them")
     p.add_argument("--refuse", help="a text file of site codes or inscription ids this gateway won't show")
     a = p.parse_args(argv)
     if not a.conf and not a.peer:

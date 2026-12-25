@@ -5,10 +5,11 @@ import * as A from './asset.js';
 import * as T from './tokens.js';
 import * as S from './site.js';
 import * as N from './names.js';
+import * as O from './orders.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'treasury', 'token', 'site', 'names', 'name'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'treasury', 'token', 'site', 'names', 'name', 'order'];
 let keys = null, idle = 0, pending = null, adding = false;
 
 function show(v) { for (const x of views) $('#v-' + x)?.classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
@@ -135,6 +136,7 @@ async function home() {
     }
   } catch (e) { msg(e.message, true); }
   S.refresh().catch(() => {});
+  O.refresh().catch((e) => { $('#h-orders-note').textContent = e.message; });
   N.refresh().then(() => N.step()).catch(() => {});
   T.refresh().catch(() => {});                                                // after the coins: that's when a disagreement would show
   loadDoginals();
@@ -1273,6 +1275,7 @@ $('#tr2-propose').addEventListener('click', (e) => busy(e.target, async () => {
 }));
 
 S.setup({ keys: () => keys, show, home, msg, doge, busy, insFee, own: myAddrs, gateway: main.dataset.gateway || '' });
+O.setup({ keys: () => keys, show, home, msg, busy, sites: S.sites, gateways: (main.dataset.gateways || '').split(' ').filter(Boolean) });
 N.setup({ keys: () => keys, show, home, msg, doge, busy, insFee, own: myAddrs, sites: S.sites, gateway: main.dataset.gateway || '' });
 T.setup({ keys: () => keys, show, home, msg, doge, busy, insFee, sendChain, checkAddress, own: myAddrs,
   sent: (id) => { $('#d-txid').textContent = id; $('#d-link').href = V.explorer(id); show('done'); } });

@@ -3,7 +3,7 @@
 <head>{% include "wallet/_head.html" %}<title>ÐWallet</title></head>
 <body class="dsw">
 <header class="dsw-top"><span class="d" aria-hidden="true">Ð</span><b>Wallet</b><span class="dsw-by">by Dogecoin.Store</span><span class="dsw-beta">Beta</span></header>
-<main class="dsw-main" id="main" data-open="{{ 1 if is_open else 0 }}" data-indexer="{{ 1 if indexer else 0 }}" data-ins-fee="{{ ins_fee_koinu }}" data-gateway="{{ dweb or '' }}" data-ins-fee-to="{{ ins_fee_to }}"
+<main class="dsw-main" id="main" data-open="{{ 1 if is_open else 0 }}" data-indexer="{{ 1 if indexer else 0 }}" data-ins-fee="{{ ins_fee_koinu }}" data-gateway="{{ dweb or '' }}" data-gateways="{{ gateways }}" data-ins-fee-to="{{ ins_fee_to }}"
       data-market="{{ 1 if market_open else 0 }}" data-store="{{ store_origins[0] if store_origins else '' }}"
       data-max="{{ limits.max_send_koinu }}" data-daily="{{ limits.daily_koinu }}">
 
@@ -108,7 +108,11 @@
     {% if dweb is not none %}<div class="dsw-card" id="h-site"><div class="dsw-row"><b>My websites</b><button class="btn sm" id="h-site-new" type="button">New website</button></div>
       <span class="small muted">Written on Dogecoin itself. Yours for good, with no monthly bill.</span>
       <div class="hidden" id="h-site-pending"><p class="small" id="h-site-left"></p><button class="btn sm" id="h-site-resume" type="button">Carry on</button> <button class="btn sm ghost" id="h-site-drop" type="button">Stop</button></div>
-      <ul class="dsw-list" id="h-site-list"></ul></div>{% endif %}
+      <ul class="dsw-list" id="h-site-list"></ul></div>
+    <div class="dsw-card" id="h-orders"><div class="dsw-row"><b>Orders</b><button class="btn sm ghost" id="h-orders-go" type="button">Check now</button></div>
+      <span class="small muted">From shops you made here. Only this wallet can read them.</span>
+      <p class="small" id="h-orders-note" role="status"></p>
+      <ul class="dsw-list" id="h-orders-list"></ul></div>{% endif %}
     {% if names_open %}<div class="dsw-card" id="h-names"><div class="dsw-row"><b>My names</b><button class="btn sm" id="h-names-new" type="button">Find a name</button></div>
       <span class="small muted">A .doge or .dogecoin name people can pay and visit. Have one already? Send it to your vault address and it shows here.</span>
       <p class="small" id="h-names-note" role="status"></p>
@@ -190,7 +194,15 @@
       <button class="btn block" id="nm-pay-go" type="button">Save address</button></details>
     <button class="btn ghost block" id="nm-one-back" type="button">Back</button>
   </section>{% endif %}
-  {% if dweb is not none %}<section id="v-site" class="hidden">
+  {% if dweb is not none %}<section id="v-order" class="hidden">
+    <h1 id="or-h"></h1>
+    <p id="or-state" role="status"></p>
+    <p class="small dsw-warn bad hidden" id="or-warn" role="alert"></p>
+    <dl class="dsw-sum" id="or-sum"></dl>
+    <button class="btn block" id="or-done" type="button">Done, put it away</button>
+    <button class="btn ghost block" id="or-back" type="button">Back</button>
+  </section>
+  <section id="v-site" class="hidden">
     <h1 id="st-h">Put a website on Dogecoin</h1>
     <p class="small hidden" id="st-updating">This makes a new version with its own address. The old one stays online: nothing on Dogecoin can be deleted. Files that didn't change are free.</p>
     <div class="dsw-card"><b>Quick page</b>
@@ -201,6 +213,12 @@
       <div class="field"><label for="q-photo">Photo (made smaller here; its location data is removed)</label><input id="q-photo" type="file" accept="image/png,image/jpeg,image/gif,image/webp"></div>
       <div class="field"><label for="q-u1">Button 1: web address</label><input id="q-u1" inputmode="url" autocomplete="off" placeholder="https://"><label for="q-l1">Its words</label><input id="q-l1" maxlength="60" autocomplete="off"></div>
       <div class="field"><label for="q-u2">Button 2: web address</label><input id="q-u2" inputmode="url" autocomplete="off" placeholder="https://"><label for="q-l2">Its words</label><input id="q-l2" maxlength="60" autocomplete="off"></div>
+      <details id="q-shop"><summary>Products to sell (makes it a shop)</summary>
+        <p class="small muted">Customers pay your spending address in Dogecoin, and you get their orders here. The site's gateway has to take orders.</p>
+        <div id="q-items"></div>
+        <button class="btn sm ghost" id="q-add" type="button">Add a product</button>
+        <div class="field"><label for="q-ship">Delivery price for an order (DOGE, optional)</label><input id="q-ship" inputmode="decimal" autocomplete="off"></div>
+        <label class="check"><input type="checkbox" id="q-deliver"> Ask for a delivery address</label></details>
       <button class="btn block" id="st-quick" type="button">Make the page</button></div>
     <div class="dsw-card"><b>Or your own files</b>
       <div class="field"><label for="st-files">A .zip, or the files themselves (index.html is the first page)</label><input id="st-files" type="file" multiple></div>
