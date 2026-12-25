@@ -60,7 +60,7 @@ def test_a_site_opens_with_every_page(world):
     assert r.status == 200 and r.body == b"" and r.headers["Content-Length"] == "840"
     assert get(s, "/", iid, If_None_Match=r.headers["ETag"]).status == 304
     assert get(s, "/.dweb/site.json", iid).body.startswith(b'{"id"')
-    assert json.loads(get(s, "/.dweb/health").body) == {"service": "dweb-gateway", "version": G.VERSION, "node": True, "height": 100, "peers": 0}
+    assert json.loads(get(s, "/.dweb/health").body) == {"service": "dweb-gateway", "version": G.VERSION, "node": True, "height": 100, "peers": 0, "names": False, "orders": False}
 
 
 def test_pieces_of_a_file_for_iphones(world):

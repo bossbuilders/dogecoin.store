@@ -93,7 +93,7 @@ def play(w, p):
     ok("switched off, nobody sees names or orders", not g.locator("#h-names").count() and not g.locator("#h-orders").count())
     two = w.gate("two")
     one = w.gate("one", "--peer", two.replace("sites.localhost", "127.0.0.1"))
-    w.set(names_enabled="1", dweb_enabled="1", dweb_gateway=one, dweb_more=two, fee_address=T.name_of(b"\x76\xa9\x14" + b"\x77" * 20 + b"\x88\xac"))
+    w.set(names_enabled="1", dweb_enabled="1", site_ai_enabled="1", dweb_gateway=one, dweb_more=two, fee_address=T.name_of(b"\x76\xa9\x14" + b"\x77" * 20 + b"\x88\xac"))
     w.mine([w.source([(80 * K, script_of(m.spend))])])
 
     def again(ph):
@@ -117,7 +117,9 @@ def play(w, p):
     ok("the first step is sent", "Step 1 of 2" in m.text("#msg") and len(w.sent) == w.seen + 1, m.text("#msg"))
     ok("and gives nothing away", b"maria".hex() not in w.sent[-1])
     g.evaluate("window.T = 1")
-    m.home(); ok("the second waits for a block", len(w.sent) == w.seen + 1 and "Step 2 follows" in m.text("#h-names-list"), m.text("#h-names-list"))
+    p0 = T.WL.parse_tx(bytes.fromhex(w.sent[-1]))                  # explorers list a coin before it's in a block
+    w.app.config["FAKE_UTXOS"][m.spend].append({"txid": T.WL.txid_of(bytes.fromhex(w.sent[-1])), "vout": 1, "koinu": p0["vout"][1]["value"], "confirmations": 0})
+    m.home(); g.wait_for_timeout(600); ok("the second waits for a block", len(w.sent) == w.seen + 1 and "Step 2 follows" in m.text("#h-names-list"), m.text("#h-names-list"))
     w.confirm()
     m.home(); m.until(lambda: len(w.sent) > w.seen)
     ok("then goes out by itself", len(w.sent) == w.seen + 1 and b"maria.doge".hex() in w.sent[-1])
@@ -214,7 +216,7 @@ def play(w, p):
             break
         s.wait_for_timeout(100); kept = [f for n in ("one", "two") for f in (w.tmp / f"orders-{n}").glob("*/*")]
     ok("both gateways have the order", len(kept) == 2, kept)
-    ok("and can't read it", not any(x in f.read_bytes() for f in kept for x in (b"Ann", b"Queen", b"31")))
+    ok("and can't read it", not any(x in f.read_bytes() for f in kept for x in (b"Ann", b"Queen", b"Toronto")))
 
     # ---- the owner, with the first gateway switched off
     w.gates["one"].shutdown(); w.gates["one"].server_close(); port = w.gates.pop("one").server_port
@@ -244,7 +246,7 @@ def play(w, p):
     m.home(); m.until(lambda: "Ann Lee" in m.text("#h-orders-list"))
     ok("an order with made-up prices is pointed out", "Check this one" in m.text("#h-orders-list"), m.text("#h-orders-list"))
     g.locator("#h-orders-list button").first.click(); ok("with what it should have been", "it should be 31 DOGE" in m.text("#or-warn"), m.text("#or-warn")); g.click("#or-done"); g.wait_for_selector("#v-home:not(.hidden)")
-    s3 = br.new_context(**iphone).new_page(); s3.route("**/.dweb/order", lambda r: r.abort())
+    s3 = br.new_context(**iphone).new_page(); s3.route("**/.dweb/order", lambda r: r.fulfill(status=503, json={"ok": False}))
     s3.goto(f"http://maria.doge.sites.localhost:{port}/"); order(s3, fail=True)
     ok("an order that can't be delivered never asks for money", not s3.locator("#am").count())
 
@@ -259,6 +261,25 @@ def play(w, p):
     point("Maria"); s.goto(f"http://maria.doge.sites.localhost:{port}/"); s.wait_for_selector("text=Margherita")
     ok("the name shows the new price", "13 DOGE" in s.content(), s.text_content("main"))
     ok("the old version is still at its own address", b"12.5" in w_get(f"{two}/s/{site['code']}/shop.json"))
+
+    # ---- telling DogeAI instead (its AI service is pretend here: it answers with one price the owner never said)
+    said = []
+
+    def brain(payload):
+        said.append(json.dumps(payload))
+        return {"stop_reason": "tool_use", "usage": {}, "content": [{"type": "tool_use", "id": "1", "name": "site", "input": {
+            "name": "Bob’s Bikes", "line": "Repairs while you wait", "about": "Open every day", "products": [{"name": "Tune-up", "price": "30", "about": ""}, {"name": "New bell", "price": "7", "about": ""}], "ship": "", "deliver": False, "links": []}}]}
+    w.app.config["DOGEAI_TRANSPORT"] = brain
+    n = len(w.sent)
+    m.home(); g.click("#h-site-new"); g.fill("#ai-say", "Bob's Bikes. Repairs while you wait, open every day. Tune-up 30 DOGE, and I sell bells."); g.set_input_files("#ai-photos", [jpg("navy"), jpg("silver")])
+    g.click("#ai-go"); m.until(lambda: m.text("#ai-note") or m.text("#msg"))
+    ok("DogeAI fills in the form", g.input_value("#q-name") == "Bob’s Bikes" and g.input_value("#g-p0") == "30" and "you have one" in m.text("#q-items"), m.text("#msg"))
+    ok("and leaves out a price nobody gave it", g.input_value("#g-p1") == "" and "needs a price: New bell" in m.text("#ai-note") and "7 DOGE" in m.text("#ai-note"), m.text("#ai-note"))
+    ok("photos stay on the phone", len(said) == 1 and "image" not in said[0] and m.spend not in said[0])
+    g.click("#st-quick"); m.until(lambda: "New bell" in m.text("#msg")); ok("it can't go on without that price", "put in a price" in m.text("#msg"), m.text("#msg"))
+    g.fill("#g-p1", "5"); g.click("#st-quick"); m.until(lambda: g.is_visible("#st-prev"))
+    ok("and the owner sees the page before paying", "Bob’s Bikes" in m.text("#st-prev") and "5 DOGE" in m.text("#st-prev") and g.locator("#st-prev img").count() == 2 and len(w.sent) == n, m.text("#msg"))
+    m.shot("9-dogeai", "#v-site")
 
     # ---- giving the name away
     m.home(); m.until(lambda: g.locator("#dg-grid button").count() > 3)

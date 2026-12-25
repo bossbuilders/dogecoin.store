@@ -68,6 +68,8 @@ DEFAULTS = {
                      "Where sites open, such as https://sites.example. Use a web address of its own, not dogecoin.store: these are strangers' pages."),
     "dweb_more": ("str", "", "More ÐWeb gateways",
                   "Other gateways ÐWallet also collects a shop's orders from, comma-separated. Then an order isn't missed when one of them is off."),
+    "site_ai_enabled": ("bool", False, "DogeAI drafts websites in ÐWallet",
+                        "People describe their page or shop and DogeAI fills in the form; they check and publish it themselves. Uses the players' share of the AI budget."),
     "names_enabled": ("bool", False, "Names open (.doge and .dogecoin)",
                       "People can get, pay and point names from ÐWallet. Needs your own ÐAWG 0.5 or newer that has read every block. Admins can try it before it's open."),
     "network_enabled": ("bool", False, "Ðnode open (node network)",

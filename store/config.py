@@ -106,6 +106,7 @@ class Config:
         "wallet_coins": (120, 600),
         "wallet_send": (20, 600),
         "wallet_treasury": (120, 600),
+        "site_ai": (20, 3600),
     }
 
     @classmethod

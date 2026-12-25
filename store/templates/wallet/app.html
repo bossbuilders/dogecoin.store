@@ -205,6 +205,13 @@
   <section id="v-site" class="hidden">
     <h1 id="st-h">Put a website on Dogecoin</h1>
     <p class="small hidden" id="st-updating">This makes a new version with its own address. The old one stays online: nothing on Dogecoin can be deleted. Files that didn't change are free.</p>
+    {% if site_ai %}<div class="dsw-card"><b>Tell DogeAI</b>
+      <span class="small muted">Type it, or use the microphone on your keyboard. DogeAI fills in the page below; nothing is published until you do it.</span>
+      <div class="field"><label for="ai-say">What is your page or shop about?</label><textarea id="ai-say" rows="5" maxlength="4000" placeholder="Maria's Pizza in Toronto, wood-fired. Open Tuesday to Sunday, 11 to 10. Margherita 12.5 DOGE, garlic bread 4 DOGE. We deliver for 2 DOGE."></textarea></div>
+      <div class="field"><label for="ai-photos">Photos, in the order of your products (optional)</label><input id="ai-photos" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp"></div>
+      <p class="small muted">Your words go to DogeAI's AI service. Your photos stay on this phone until you publish.</p>
+      <button class="btn block" id="ai-go" type="button">Fill in my page</button>
+      <p class="small" id="ai-note" role="status"></p></div>{% endif %}
     <div class="dsw-card"><b>Quick page</b>
       <span class="small muted">One good-looking page, no files needed.</span>
       <div class="field"><label for="q-name">Name</label><input id="q-name" maxlength="80" autocomplete="off" placeholder="Maria's Pizza"></div>
@@ -223,7 +230,7 @@
     <div class="dsw-card"><b>Or your own files</b>
       <div class="field"><label for="st-files">A .zip, or the files themselves (index.html is the first page)</label><input id="st-files" type="file" multiple></div>
       <div class="field" id="st-folder-box"><label for="st-folder">Or a whole folder</label><input id="st-folder" type="file" webkitdirectory></div></div>
-    <div id="st-found" class="hidden">
+    <div id="st-found" class="hidden"><div class="dsw-prev hidden" id="st-prev"></div>
       <div id="st-bad-box" class="hidden" role="alert"><p><b>Fix these first</b></p><ul class="small dsw-warn bad" id="st-bad"></ul></div>
       <div id="st-warn-box" class="hidden"><p><b>Good to know</b></p><ul class="small dsw-warn" id="st-warn"></ul></div>
       <details><summary id="st-count"></summary><ul class="dsw-list" id="st-list"></ul></details>

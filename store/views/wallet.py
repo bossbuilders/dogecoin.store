@@ -108,6 +108,11 @@ def _gateways(*which):
     return [u for u in urls if re.fullmatch(r"https://[a-z0-9.-]+(:\d+)?|http://[a-z0-9.-]*localhost(:\d+)?", u)]
 
 
+def _site_ai():
+    from .. import sitemaker
+    return bool(_dweb() is not None and settings.get("dogeai_enabled") and (sitemaker.enabled() or (current_user() and current_user()["role"] == "admin")))
+
+
 def _names_open():
     return bool(_open() and (names.enabled() or session.get("wallet_preview") or (current_user() and current_user()["role"] == "admin")))
 
@@ -117,7 +122,7 @@ def _ctx(**kw):
     fee = actionfees.required("inscribe")
     return dict(csrf=csrf_token(), is_open=_open(), limits=W.limits(), store_origins=store_origins(), market_open=_market_open(),
                 indexer=bool(current_app.config.get("DOGINALS_INDEXER_URL")),
-                dweb=_dweb(), gateways=" ".join(_gateways("dweb_gateway", "dweb_more")) if _dweb() else "", names_open=_names_open(),
+                dweb=_dweb(), site_ai=_site_ai(), gateways=" ".join(_gateways("dweb_gateway", "dweb_more")) if _dweb() else "", names_open=_names_open(),
                 ins_fee_koinu=str(fee[0]) if fee else "0", ins_fee_to=fee[1] if fee else "",
                 ins_fee_doge=money.doge_str(fee[0]) if fee else "0", **kw)
 
@@ -254,6 +259,22 @@ def api_tokens():
     if got is None:
         return jsonify(ok=False, error="Token balances can't be confirmed right now. Your tokens are safe; try again in a few minutes."), 503
     return jsonify(ok=True, address=address, **got)
+
+
+@bp.post("/api/site-draft")
+def api_site_draft():
+    """DogeAI fills in the website form. It publishes nothing and changes nothing here."""
+    from .. import dogeai, sitemaker
+    if not _site_ai():
+        return jsonify(ok=False, error="DogeAI doesn't make websites here yet."), 403
+    rate_limit("site_ai")
+    b = request.get_json(silent=True)
+    b = b if isinstance(b, dict) else {}
+    try:
+        page, left_out = sitemaker.draft(b.get("say"), b.get("now"), (current_user() or {"id": None})["id"])
+    except dogeai.DogeAIError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, page=page, left_out=left_out)
 
 
 @bp.get("/api/names")

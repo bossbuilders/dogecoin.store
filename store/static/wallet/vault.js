@@ -165,6 +165,7 @@ export function saveNameJobs(fn) {
   const n = notes(); n.nameJobs = fn(n.nameJobs || []).slice(-30);
   try { localStorage.setItem(NOTES, JSON.stringify(n)); } catch { throw new Error('This browser has no room to remember the name while it’s sent. Free some space. Nothing was sent.'); }
 }
+export const siteDraft = (body) => post('/wallet/api/site-draft', body);
 export const nameInfo = (name) => api(`/wallet/api/names/${encodeURIComponent(name)}`);
 export const namesOn = (address) => api(`/wallet/api/names?address=${encodeURIComponent(address)}`);
 

@@ -9,7 +9,7 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 const kb = (n) => (n < 1000 ? `${n} bytes` : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)} KB`);
 const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
-let app = null, checked = null, made = null, updating = null, running = false, goods = [], shop = null, oldPhoto = null;
+let app = null, checked = null, made = null, updating = null, running = false, goods = [], shop = null, oldPhoto = null, shown = null;
 // app: { keys(), show(view), home(), msg(text, isError), doge(koinu), busy(button, fn), insFee(), own(), gateway }
 export function setup(a) {
   app = a;
@@ -20,6 +20,7 @@ export function setup(a) {
   $('#st-folder').addEventListener('change', () => pick([...$('#st-folder').files].map((f) => [f.webkitRelativePath || f.name, f])));
   if (!('webkitdirectory' in document.createElement('input')) || /iPhone|iPad|Android/.test(navigator.userAgent)) $('#st-folder-box').classList.add('hidden');
   $('#st-quick').addEventListener('click', (e) => app.busy(e.target, quick));
+  $('#ai-go')?.addEventListener('click', (e) => app.busy(e.target, draft));
   $('#q-add').addEventListener('click', () => { goods.push({}); drawGoods(); $(`#g-n${goods.length - 1}`).focus(); });
   $('#st-look').addEventListener('click', look);
   $('#st-price').addEventListener('click', (e) => app.busy(e.target, price));
@@ -35,7 +36,8 @@ function open(from = null) {
   $('#st-h').textContent = from ? `Update “${from.title}”` : 'Put a website on Dogecoin';
   $('#st-updating').classList.toggle('hidden', !from);
   for (const i of ['#st-files', '#st-folder', '#q-photo', '#q-name', '#q-line', '#q-about', '#q-l1', '#q-u1', '#q-l2', '#q-u2', '#q-ship']) $(i).value = '';
-  $('#q-deliver').checked = $('#q-shop').open = false; goods = []; shop = oldPhoto = null; drawGoods();
+  $('#q-deliver').checked = $('#q-shop').open = false; goods = []; shop = oldPhoto = shown = null; drawGoods();
+  if ($('#ai-say')) { $('#ai-say').value = $('#ai-photos').value = ''; $('#ai-note').textContent = ''; }
   $('#st-title').value = from?.title || ''; $('#st-ok').checked = false;
   draw();
   if (from?.shop) bringBack(from).catch((e) => app.msg(e.message, true));
@@ -51,7 +53,7 @@ async function pick(files) {
       const data = new Uint8Array(await f.arrayBuffer());
       if (/\.zip$/i.test(path)) list = list.concat(await D.unzip(data)); else list.push({ path, data });
     }
-    shop = null; await take(list);
+    shop = shown = null; await take(list);
   } catch (e) { checked = made = null; draw(); app.msg(e.message, true); }
 }
 async function photoOf(f, name) {
@@ -69,6 +71,7 @@ async function quick() {
     const s = Shop.shopFiles({ ...page, links: D.goodLinks(page.links), products: items, ship: $('#q-ship').value, deliver: $('#q-deliver').checked, pay: app.keys().spend.address, keys: await Shop.shopKeys(app.keys().spend), wallet: location.origin + location.pathname });
     files = s.files; shop = { items: s.shop.items.map(({ id, name, price }) => ({ id, name, price })), ship: s.shop.ship || '' };
   }
+  shown = { ...page, items, ship: shop?.ship || '' };
   await take(files);
   if (!$('#st-title').value) $('#st-title').value = $('#q-name').value.trim().slice(0, 100);
 }
@@ -102,6 +105,36 @@ function drawGoods() {
     d.append(field('n', `Product ${i + 1}`, 'name'), field('p', 'Price (DOGE)', 'price', { mode: 'decimal', max: 20 }), field('a', 'About it (optional)', 'about', { max: 300, area: true }), pf, rm); box.append(d);
   });
 }
+// How the page will read, drawn here from the same words and photos.
+let urls = [];
+function preview() {
+  const box = $('#st-prev'), pic = (p) => { const i = el('img'), u = URL.createObjectURL(new Blob([p.data])); urls.push(u); i.src = u; i.alt = ''; return i; };
+  urls.forEach((u) => URL.revokeObjectURL(u)); urls = []; box.textContent = '';
+  if (shown.photo) box.append(pic(shown.photo));
+  box.append(el('h2', shown.name.trim())); if (shown.line) box.append(el('p', shown.line)); if (shown.about) box.append(el('p', shown.about, 'pre'));
+  for (const g of shown.items) { const d = el('div', null, 'g'); if (g.photo) d.append(pic(g.photo)); d.append(el('b', g.name), el('div', `${g.price} DOGE`)); if (g.about) d.append(el('p', g.about, 'small')); box.append(d); }
+  if (shown.ship) box.append(el('p', `Delivery: ${shown.ship} DOGE`, 'small'));
+}
+
+// ---------- DogeAI fills in the form ----------
+async function draft() {
+  const now = { name: $('#q-name').value, line: $('#q-line').value, about: $('#q-about').value, products: goods.map((g) => ({ name: g.name || '', price: g.price || '', about: g.about || '' })), ship: $('#q-ship').value, deliver: $('#q-deliver').checked,
+    links: [{ label: $('#q-l1').value, url: $('#q-u1').value }, { label: $('#q-l2').value, url: $('#q-u2').value }].filter((l) => l.url) };
+  const empty = !now.name && !now.about && !now.products.length, was = goods, photos = {}, picked = [...$('#ai-photos').files].slice(0, Shop.LIMITS.items);
+  const r = await V.siteDraft({ say: $('#ai-say').value, now: empty ? null : now }), p = r.page;
+  p.items.forEach((x, i) => { photos[i] = was.find((g) => g.photo && (g.name || '').trim().toLowerCase() === x.name.toLowerCase())?.photo || null; });
+  let n = 0;
+  for (const f of picked) {                                                       // each photo goes to the next product without one; a page without products gets the first
+    const i = p.items.findIndex((_, k) => !photos[k]);
+    if (i >= 0) photos[i] = await photoOf(f, `p${i + 1}-${Math.random().toString(36).slice(2, 6)}`); else if (!p.items.length && !n) oldPhoto = await photoOf(f, 'photo'); else break;
+    n++;
+  }
+  fill(p, photos); $('#ai-photos').value = ''; $('#ai-say').value = ''; checked = made = shown = null; draw();
+  const no = p.items.filter((x) => !x.price).map((x) => x.name);
+  $('#ai-note').textContent = [`It’s filled in below. Read it through: once published it can’t be taken back.`, no.length ? `Still needs a price: ${no.join(', ')}.` : '', r.left_out.length ? `Left out, because you didn’t say it: ${r.left_out.join(', ')}.` : '', n < picked.length ? `${picked.length - n} photo${picked.length - n === 1 ? '' : 's'} had no product to go with.` : '', 'Want a change? Tell DogeAI again, or change it yourself.'].filter(Boolean).join(' ');
+  $('#q-name').scrollIntoView({ block: 'center' });
+}
+
 // Fills the form in: from an earlier version of a shop, or from a draft. photos: product number -> { path, data }.
 export function fill(s, photos = {}) {
   for (const [id, v] of [['#q-name', s.name], ['#q-line', s.line], ['#q-about', s.about], ['#q-ship', s.ship], ['#q-l1', s.links?.[0]?.label], ['#q-u1', s.links?.[0]?.url], ['#q-l2', s.links?.[1]?.label], ['#q-u2', s.links?.[1]?.url]]) $(id).value = v || '';
@@ -125,6 +158,7 @@ async function bringBack(from) {
 
 function rowsInto(dl, rows) { dl.textContent = ''; for (const [k, v] of rows) dl.append(el('dt', k), el('dd', v)); }
 function draw() {
+  $('#st-prev').classList.toggle('hidden', !shown || !checked); if (shown && checked) preview();
   $('#st-found').classList.toggle('hidden', !checked); $('#st-pay').classList.toggle('hidden', !made);
   if (!checked) return;
   const bad = $('#st-bad'), warn = $('#st-warn'), ul = $('#st-list');
@@ -134,7 +168,7 @@ function draw() {
   $('#st-bad-box').classList.toggle('hidden', !checked.problems.length); $('#st-warn-box').classList.toggle('hidden', !checked.warnings.length);
   $('#st-count').textContent = `${checked.files.length} file${checked.files.length === 1 ? '' : 's'}, ${kb(checked.total)}`;
   for (const f of checked.files) { const li = el('li'); li.append(el('span', f.path), el('span', kb(f.data.length), 'small muted')); ul.append(li); }
-  $('#st-price').disabled = !!checked.problems.length; $('#st-look').classList.toggle('hidden', !checked.files.some((f) => f.path === '/index.html'));
+  $('#st-price').disabled = !!checked.problems.length; $('#st-look').classList.toggle('hidden', !!shown || !checked.files.some((f) => f.path === '/index.html'));
 }
 // A copy of the first page to look at. It's opened as a file, never inside the wallet.
 function look() {
