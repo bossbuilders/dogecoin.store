@@ -5,6 +5,8 @@
 pub enum Val {
     Text(String),
     Null,
+    /// A nested object, as written.
+    Object(String),
     Other,
 }
 
@@ -14,7 +16,7 @@ struct P<'a> {
 }
 
 /// The fields of a JSON object, the last one winning when a name is repeated. None for anything that isn't valid JSON or
-/// isn't an object. Nested values are checked but not kept.
+/// isn't an object. Nested values are checked but not taken apart.
 pub fn object(s: &str) -> Option<Vec<(String, Val)>> {
     let mut p = P { b: s.as_bytes(), i: 0 };
     p.ws();
@@ -67,7 +69,9 @@ impl P<'_> {
         match *self.b.get(self.i)? {
             b'"' => return self.string().map(Val::Text),
             b'{' => {
+                let from = self.i;
                 self.members(&mut None, depth.checked_sub(1).filter(|d| *d > 0)?)?;
+                return Some(Val::Object(std::str::from_utf8(&self.b[from..self.i]).ok()?.into()));
             }
             b'[' => {
                 let depth = depth.checked_sub(1).filter(|d| *d > 0)?;

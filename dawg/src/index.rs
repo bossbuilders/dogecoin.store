@@ -12,6 +12,7 @@
 use crate::chain::{hex_rev, parse_tx, Block, Hash, Tx};
 use crate::db::{Db, V};
 use crate::envelope::{first, may_start, next, Step};
+use crate::names::{Find, Move, Registry};
 use crate::tokens::{owner, scan, Event, Kv, Ledger, Owner, FIRST_DUNE};
 use std::collections::{BTreeMap, HashMap};
 
@@ -43,7 +44,7 @@ pub struct Partial {
 }
 
 /// Amounts of coins made outside the block being read.
-pub trait Lookup {
+pub trait Lookup: Find {
     fn amount(&mut self, id: &Hash, vout: u32) -> Result<u64, String>;
     /// Called with every block, so recent amounts needn't be looked up.
     fn remember(&mut self, b: &Block);
@@ -96,6 +97,13 @@ fn waiting_key(num: u64) -> u64 {
     key64(&h, u32::MAX - 1)
 }
 
+/// A name that may move.
+fn named_key(num: u64) -> u64 {
+    let mut h = [0; 32];
+    h[..8].copy_from_slice(&num.to_le_bytes());
+    key64(&h, u32::MAX - 2)
+}
+
 struct Flot {
     offset: u64,
     tx: usize, // the transaction in this block that moves or makes it
@@ -120,6 +128,8 @@ pub struct Index {
     undo: Vec<(u32, Vec<u8>, Vec<u8>)>,
     kv: Kv,
     events: Vec<Event>,
+    moves: Vec<Move>,
+    names: bool, // false: this folder was begun before ÐAWG kept names, so its list would be incomplete
     block_num: u64, // the first number this block can give out
     // Undo notes for the block being read:
     note: Option<Vec<u8>>,
@@ -221,9 +231,13 @@ impl Index {
         let next_num = db.int("SELECT v FROM meta WHERE k='next'", &[])?.unwrap_or(0) as u64;
         let mut ix = Index {
             height: None, hash: [0; 32], first_height, next_num, saved_num: next_num, filter: Filter::new(0), recs: HashMap::new(), saved_at: HashMap::new(),
-            coins: HashMap::new(), partials: HashMap::new(), blocks: vec![], undo: vec![], kv: Kv::default(), events: vec![], block_num: 0, note: None, noted: Default::default(), db,
+            coins: HashMap::new(), partials: HashMap::new(), blocks: vec![], undo: vec![], kv: Kv::default(), events: vec![], moves: vec![], names: false, block_num: 0, note: None, noted: Default::default(), db,
         };
         ix.load_tip()?;
+        if ix.height.is_none() {
+            ix.db.exec("INSERT OR IGNORE INTO meta VALUES('names',1)")?;
+        }
+        ix.names = ix.db.int("SELECT v FROM meta WHERE k='names'", &[])? == Some(1);
         ix.load_filter()?;
         Ok(ix)
     }
@@ -236,7 +250,7 @@ impl Index {
     }
 
     fn load_filter(&mut self) -> Result<(), String> {
-        let n = self.db.int("SELECT (SELECT count(*) FROM coins) + (SELECT count(*) FROM partials) + (SELECT count(*) FROM tokens WHERE k>=x'43' AND k<x'44') + (SELECT count(*) FROM tokens WHERE k>=x'58' AND k<x'59')", &[])?.unwrap_or(0) as usize;
+        let n = self.db.int("SELECT (SELECT count(*) FROM coins) + (SELECT count(*) FROM partials) + (SELECT count(*) FROM tokens WHERE k>=x'43' AND k<x'44') + (SELECT count(*) FROM tokens WHERE k>=x'58' AND k<x'59') + (SELECT count(*) FROM tokens WHERE k>=x'6d' AND k<x'6e')", &[])?.unwrap_or(0) as usize;
         let mut f = Filter::new(n * 2);
         // `coins` holds the first 8 bytes, which is all the filter uses.
         self.db.each("SELECT h, vout FROM coins", &[], |s| {
@@ -251,6 +265,7 @@ impl Index {
             Ok(())
         })?;
         scan(&self.db, b"X", b"", u32::MAX, |k, _| { f.add(waiting_key(u64::from_be_bytes(k[1..9].try_into().unwrap()))); Ok(()) })?;
+        scan(&self.db, b"m", b"", u32::MAX, |k, _| { f.add(named_key(u64::from_be_bytes(k[1..9].try_into().unwrap()))); Ok(()) })?;
         self.filter = f;
         Ok(())
     }
@@ -363,13 +378,16 @@ impl Index {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn place(&mut self, f: Flot, to: Option<Owner>, height: u32, at: Hash, vout: u32, off: u64, value: u64, lost: bool) -> Result<(), String> {
+    fn place(&mut self, f: Flot, to: Option<Owner>, now: Option<Owner>, height: u32, at: Hash, vout: u32, off: u64, value: u64, lost: bool) -> Result<(), String> {
         let (num, mut r) = match (f.num, f.fresh) {
             (Some(n), _) => {
                 let r = self.rec(n)?;
                 // Only the first move of a one-part Doginal can carry a DRC-20 transfer.
                 if r.at == r.first && (n >= self.block_num || self.filter.has(waiting_key(n))) {
                     self.events.push(Event { tx: f.tx, num: n, new: false, to });
+                }
+                if self.names && (n >= self.block_num || self.filter.has(named_key(n))) {
+                    self.moves.push(Move { tx: f.tx, num: n, new: false, to: now });
                 }
                 self.note_rec(n, Some(&r));
                 (n, r)
@@ -380,6 +398,9 @@ impl Index {
                 self.note_rec(n, None);
                 if f.tx > 0 && p.parts == 1 {
                     self.events.push(Event { tx: f.tx, num: n, new: true, to });
+                    if self.names {
+                        self.moves.push(Move { tx: f.tx, num: n, new: true, to: now });
+                    }
                 }
                 (n, Rec { first: p.first, last, height, parts: p.parts, body: p.body, at, vout, off, value, lost })
             }
@@ -403,6 +424,7 @@ impl Index {
         self.noted.clear();
         self.kv.start_block(keep_undo);
         self.events.clear();
+        self.moves.clear();
         self.block_num = self.next_num;
         let mut to_fee: Vec<(usize, Flot)> = vec![];
         for i in 1..b.txs.len() {
@@ -433,9 +455,15 @@ impl Index {
         let mut own = self.reveal(b, 0, &[])?;
         own.extend(late);
         for f in self.spread(b, 0, own, height)? {
-            self.place(f, None, height, [0; 32], u32::MAX, 0, 0, true)?;
+            self.place(f, None, None, height, [0; 32], u32::MAX, 0, 0, true)?;
         }
         self.apply_tokens(b, height)?;
+        if !self.moves.is_empty() {
+            let Index { db, kv, moves, filter, .. } = self;
+            for n in (Registry { db, kv, height }).block(b, std::mem::take(moves), look)? {
+                filter.add(named_key(n));
+            }
+        }
         if let Some(n) = self.note.take() {
             self.undo.push((height, n, self.kv.notes.take().unwrap_or_default()));
         }
@@ -547,8 +575,9 @@ impl Index {
             while it.peek().is_some_and(|f| f.offset < end) {
                 let f = it.next().unwrap();
                 let off = f.offset - start;
-                let to = (f.tx == i).then(|| owner(&b.raw[o.script.0..o.script.1]));
-                self.place(f, to, height, t.txid, v as u32, off, o.value, false)?;
+                let now = owner(&b.raw[o.script.0..o.script.1]);
+                let own = (f.tx == i).then_some(now);
+                self.place(f, own, Some(now), height, t.txid, v as u32, off, o.value, false)?;
             }
             start = end;
         }
@@ -684,6 +713,7 @@ impl Index {
             match k[0] {
                 b'C' => self.filter.add(key64(&h32(k[1..33].to_vec())?, u32::from_be_bytes(k[33..37].try_into().unwrap()) | DUNE_COIN)),
                 b'X' => self.filter.add(waiting_key(u64::from_be_bytes(k[1..9].try_into().unwrap()))),
+                b'm' => self.filter.add(named_key(u64::from_be_bytes(k[1..9].try_into().unwrap()))),
                 _ => {}
             }
         }

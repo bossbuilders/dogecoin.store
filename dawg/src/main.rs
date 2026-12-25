@@ -6,12 +6,13 @@ mod envelope;
 mod files;
 mod index;
 mod json;
+mod names;
 mod notes;
 mod rpc;
 mod server;
 mod tokens;
 
-use chain::{parse_block, Block, Hash, Tx};
+use chain::{hash_from_hex, hex_rev, parse_block, Block, Hash, Tx};
 use files::{Files, Reader, Spot};
 use index::{checked_tx, Index, Lookup, FIRST_HEIGHT, UNDO};
 use notes::Notes;
@@ -66,6 +67,21 @@ impl FromCore {
             self.old = std::mem::take(&mut self.new);
         }
         self.new.extend(t.outs.iter().enumerate().map(|(v, o)| (coin(&t.txid, v as u32), o.value)));
+    }
+}
+
+/// Where a commit is. Only asked for names and what their holders say, so seldom that asking Core is fine.
+impl names::Find for FromCore {
+    fn find(&mut self, id: &Hash, vout: u32) -> Result<(u32, u32, Vec<u8>), String> {
+        let odd = || format!("Core couldn't say where transaction {} is; trying again", hex_rev(id));
+        let j = self.rpc.call("getrawtransaction", &format!("[\"{}\",1]", hex_rev(id))).map_err(|e| e.to_string())?;
+        let hash = j.get("blockhash").str().and_then(|s| hash_from_hex(s).ok()).ok_or_else(odd)?;
+        let h = self.rpc.call("getblockheader", &format!("[\"{}\",true]", hex_rev(&hash))).map_err(|e| e.to_string())?;
+        let height = h.get("height").int().filter(|_| h.get("confirmations").int().is_some_and(|c| c > 0)).ok_or_else(odd)? as u32;
+        let b = parse_block(self.rpc.raw_block(&hash).map_err(|e| e.to_string())?, &hash)?;
+        let i = b.txs.iter().position(|t| t.txid == *id).ok_or_else(odd)?;
+        let o = b.txs[i].outs.get(vout as usize).ok_or("spends a missing output")?;
+        Ok((height, i as u32, b.raw[o.script.0..o.script.1].to_vec()))
     }
 }
 

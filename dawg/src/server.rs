@@ -7,6 +7,7 @@ use crate::chain::{address, hash_from_hex, hex_rev, Hash, Tx};
 use crate::db::{Db, V};
 use crate::envelope::{assemble, first_kind, Content};
 use crate::index::{checked_tx, on_coin, rec_by_id, Rec};
+use crate::names::{name_key, normal, Name, WINDOW};
 use crate::rpc::{q, Conf, Rpc, E, J};
 use crate::tokens::{balance_from, coin_from, coin_key, count, dune_number, holder_key, key, owner_name, read, scan, shown, tick_key, waiting_from, Dune, Owner, Token};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -107,7 +108,8 @@ fn answer(sh: &Shared, path: &str, query: &str) -> R {
             let n = db.int("SELECT v FROM meta WHERE k='next'", &[])?.unwrap_or(0);
             let dunes = count(&db, b"D")?;
             let coins = count(&db, b"T")?;
-            Ok(json(200, format!("{{\"service\":\"dawg\",\"version\":\"{}\",\"height\":{h},\"hash\":\"{}\",\"core_height\":{core},\"behind\":{},\"doginals\":{n},\"drc20_tokens\":{coins},\"dunes\":{dunes}}}",
+            let names = if has_names(&db)? { count(&db, b"n")?.to_string() } else { "null".into() };
+            Ok(json(200, format!("{{\"service\":\"dawg\",\"version\":\"{}\",\"height\":{h},\"hash\":\"{}\",\"core_height\":{core},\"behind\":{},\"doginals\":{n},\"drc20_tokens\":{coins},\"dunes\":{dunes},\"names\":{names}}}",
                 env!("CARGO_PKG_VERSION"), hex_rev(&x), core - h)))
         }
         "output" => output(&db, &mut rpc, arg),
@@ -283,6 +285,19 @@ fn content(db: &Db, rpc: &mut Rpc, arg: &str) -> R {
     Ok(Reply(200, kind.unwrap_or("application/octet-stream".into()), c.body))
 }
 
+// ---------- names ----------
+fn has_names(db: &Db) -> Result<bool, String> {
+    Ok(db.int("SELECT v FROM meta WHERE k='names'", &[])? == Some(1))
+}
+
+fn show_name(db: &Db, name: &str, n: &Name, h: u32) -> Result<String, String> {
+    let r = crate::index::rec_by_num(db, n.num)?.ok_or("damaged database: missing Doginal")?;
+    let text = |s: &str| if s.is_empty() { "null".into() } else { q(s) };
+    let holder = if n.nobody() { "null".into() } else { q(&owner_name(&n.holder)) };
+    Ok(format!("{{\"name\":{},\"holder\":{holder},\"inscription\":\"{}i0\",\"number\":{},\"output\":\"{}:{}\",\"registered_height\":{},\"held_since\":{},\"final\":{},\"site\":{},\"url\":{},\"address\":{}}}",
+        q(name), hex_rev(&r.first), n.num, hex_rev(&r.at), r.vout, n.rank.0, n.since, h > n.rank.0 + WINDOW, text(&n.rec.site), text(&n.rec.url), text(&n.rec.pay)))
+}
+
 // ---------- tokens ----------
 fn token(db: &Db, tick: &[u8]) -> Result<Option<Token>, String> {
     read(db, &key(b'T', &[tick]))?.map(|b| Token::from(&b)).transpose()
@@ -353,6 +368,23 @@ fn token_page(db: &Db, rpc: &mut Rpc, sh: &Shared, arg: &str, query: &str) -> R 
     // A name can hold any character but was split on "/" first, so one containing "/" is found by what surrounds it.
     let arg = arg.strip_prefix("v1/").unwrap_or("");
     let amounts = |total: u128, moving: u128| format!("\"overall_atomic\":\"{total}\",\"transferable_atomic\":\"{moving}\",\"available_atomic\":\"{}\"", total - moving);
+    if let Some(name) = arg.strip_prefix("names/") {
+        if !has_names(db)? {
+            return Ok(unsure("this ÐAWG began before it kept names. It needs a new data folder for them"));
+        }
+        if let Some(a) = name.strip_prefix("addresses/") {
+            let Some(o) = find_owner(a) else { return Ok(missing("not a Dogecoin address")) };
+            return list("names", format!(",\"address\":\"{}\"", owner_name(&o)), &key(b'h', &[&o]), &mut |k, _| {
+                let name = std::str::from_utf8(&k[22..]).map_err(|_| "damaged name record")?;
+                show_name(db, name, &Name::from(&read(db, &name_key(name))?.ok_or("damaged database: missing name")?)?, h)
+            });
+        }
+        let Some(name) = normal(name) else { return Ok(json(400, "{\"error\":\"not a name that can be used: a-z, 0-9 and - (not first or last), then .doge or .dogecoin\"}".into())) };
+        return Ok(json(200, match read(db, &name_key(&name))? {
+            Some(b) => format!("{{{head},\"free\":false,\"name\":{}}}", show_name(db, &name, &Name::from(&b)?, h)?),
+            None => format!("{{{head},\"free\":true,\"name\":{{\"name\":{}}}}}", q(&name)),
+        }));
+    }
     if arg == "drc20/tokens" {
         return list("tokens", String::new(), b"T", &mut |_, v| coin(&Token::from(v)?));
     }

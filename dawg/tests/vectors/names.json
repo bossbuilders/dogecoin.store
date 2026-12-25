@@ -1,0 +1,983 @@
+{
+  "protocol": "dns",
+  "version": "1.6",
+  "vectors": [
+    {
+      "id": "plain-jon",
+      "ok": true,
+      "op": "register",
+      "body": "jon.doge",
+      "name": "jon.doge",
+      "namespace": "doge"
+    },
+    {
+      "id": "json-register",
+      "ok": true,
+      "op": "register",
+      "body": "{\"p\":\"dns\",\"op\":\"register\",\"name\":\"jon.doge\",\"url\":\"https://dogecoin.dog\"}",
+      "name": "jon.doge",
+      "url": "https://dogecoin.dog"
+    },
+    {
+      "id": "uppercase-normalized",
+      "ok": true,
+      "op": "register",
+      "body": "Jon.Doge",
+      "name": "jon.doge"
+    },
+    {
+      "id": "open-namespace-eth",
+      "ok": true,
+      "op": "register",
+      "body": "jon.eth",
+      "name": "jon.eth",
+      "namespace": "eth"
+    },
+    {
+      "id": "www-allowed",
+      "ok": true,
+      "op": "register",
+      "body": "{\"p\":\"dns\",\"op\":\"register\",\"name\":\"www.doge\"}",
+      "name": "www.doge"
+    },
+    {
+      "id": "api-allowed",
+      "ok": true,
+      "op": "register",
+      "body": "api.doge",
+      "name": "api.doge"
+    },
+    {
+      "id": "emoji-label",
+      "ok": true,
+      "op": "register",
+      "body": "🐕.doge",
+      "name": "🐕.doge"
+    },
+    {
+      "id": "space-rejected",
+      "ok": false,
+      "body": "has space.doge"
+    },
+    {
+      "id": "slash-path-rejected",
+      "ok": false,
+      "body": "d.gg/rjg9wk3uu3"
+    },
+    {
+      "id": "leading-hyphen-rejected",
+      "ok": false,
+      "body": "-jon.doge"
+    },
+    {
+      "id": "fullwidth-letters-fold",
+      "ok": true,
+      "op": "register",
+      "body": "Ｊｏｎ.doge",
+      "name": "jon.doge"
+    },
+    {
+      "id": "dogemap-carveout",
+      "ok": false,
+      "body": "6412814.dogemap"
+    },
+    {
+      "id": "dogimap-open",
+      "ok": true,
+      "op": "register",
+      "body": "1.dogimap",
+      "name": "1.dogimap"
+    },
+    {
+      "id": "speak-digit-ns",
+      "ok": true,
+      "op": "register",
+      "body": "such.123",
+      "name": "such.123"
+    },
+    {
+      "id": "underscore-rejected",
+      "ok": false,
+      "body": "self.total_supply"
+    },
+    {
+      "id": "hyphen-ok",
+      "ok": true,
+      "op": "register",
+      "body": "doge-labs.doge",
+      "name": "doge-labs.doge"
+    },
+    {
+      "id": "config",
+      "ok": true,
+      "op": "config",
+      "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"url\":\"https://dogex.dog\"}",
+      "name": "jon.doge"
+    },
+    {
+      "id": "dns1-pipe-body-rejected",
+      "ok": false,
+      "carrier": "inscription-body",
+      "body": "DNS1|reg|example.doge|D8mZsgKwmSQWYRPEMCcm8KzNFj1JVF5UpA",
+      "reason": "Pipe codec is not label.namespace and not p:dns JSON."
+    },
+    {
+      "id": "dns1-pipe-opreturn-rejected",
+      "ok": false,
+      "carrier": "op_return",
+      "body": "DNS1|reg|example.doge|D8mZsgKwmSQWYRPEMCcm8KzNFj1JVF5UpA",
+      "reason": "Nulldata is not an ord inscription. Explorers call this unknown embedded data."
+    },
+    {
+      "id": "mixed-script-rejected",
+      "ok": false,
+      "body": "jоn.doge",
+      "reason": "Latin plus Cyrillic in one label is a homoglyph. Reject. Do not fold onto ASCII."
+    },
+    {
+      "id": "cyrillic-lookalike-distinct",
+      "ok": true,
+      "op": "register",
+      "body": "сорех.doge",
+      "name": "сорех.doge",
+      "confusable": true
+    },
+    {
+      "id": "config-records-v12",
+      "ok": true,
+      "op": "config",
+      "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"nostr\":\"abababababababababababababababababababababababababababababababab\",\"lightning\":\"satoshi@pay.doge\",\"subdomains\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\",\"txt\":{\"note\":\"gm\"}}",
+      "name": "jon.doge"
+    },
+    {
+      "id": "json-in-opreturn-rejected",
+      "ok": false,
+      "carrier": "op_return",
+      "body": "{\"p\":\"dns\",\"op\":\"register\",\"name\":\"jon.doge\"}",
+      "reason": "JSON registers only as inscription content."
+    },
+    {
+      "id": "han-hiragana-one-label",
+      "ok": true,
+      "op": "register",
+      "body": "犬かぼす.doge",
+      "name": "犬かぼす.doge"
+    },
+    {
+      "id": "latin-han-label",
+      "ok": true,
+      "op": "register",
+      "body": "東京tower.doge",
+      "name": "東京tower.doge"
+    },
+    {
+      "id": "katakana-prolonged-sound",
+      "ok": true,
+      "op": "register",
+      "body": "ラーメン.doge",
+      "name": "ラーメン.doge"
+    },
+    {
+      "id": "hangul-label",
+      "ok": true,
+      "op": "register",
+      "body": "김치.doge",
+      "name": "김치.doge"
+    },
+    {
+      "id": "latin-hangul-label",
+      "ok": true,
+      "op": "register",
+      "body": "김jon.doge",
+      "name": "김jon.doge"
+    },
+    {
+      "id": "latin-cyrillic-doge-label",
+      "ok": false,
+      "op": "register",
+      "body": "dоge.doge"
+    },
+    {
+      "id": "han-cyrillic-label",
+      "ok": false,
+      "op": "register",
+      "body": "犬дима.doge"
+    },
+    {
+      "id": "hangul-filler-label",
+      "ok": false,
+      "op": "register",
+      "body": "jonㅤ.doge"
+    },
+    {
+      "id": "site-map-config",
+      "ok": true,
+      "op": "config",
+      "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"map\":{\"/\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\",\"/about\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\"}}",
+      "name": "jon.doge",
+      "site_is_self": true
+    },
+    {
+      "id": "site-map-inside-config-object",
+      "ok": true,
+      "op": "config",
+      "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"config\":{\"map\":{\"/\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}}}",
+      "name": "jon.doge",
+      "site_is_self": true
+    },
+    {
+      "id": "site-map-without-op-is-a-config",
+      "ok": true,
+      "op": "config",
+      "body": "{\"p\":\"dns\",\"name\":\"jon.doge\",\"map\":{\"/\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}}",
+      "name": "jon.doge",
+      "site_is_self": true
+    },
+    {
+      "id": "site-beats-map",
+      "ok": true,
+      "op": "config",
+      "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"site\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\",\"map\":{\"/\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}}",
+      "name": "jon.doge",
+      "site_is_self": false
+    },
+    {
+      "id": "one-bad-path-voids-the-map",
+      "ok": true,
+      "op": "config",
+      "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"map\":{\"/\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\",\"about\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\"}}",
+      "name": "jon.doge",
+      "site_is_self": false
+    },
+    {
+      "id": "site-manifest-as-a-config",
+      "ok": true,
+      "op": "config",
+      "body": "{\"p\":\"dns\",\"op\":\"config\",\"v\":2,\"name\":\"jon.doge\",\"entry\":\"/index.html\",\"map\":{\"/index.html\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"},\"sha256\":{\"/index.html\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}}",
+      "name": "jon.doge",
+      "site_is_self": true,
+      "reason": "Unknown keys are ignored (spec §5.2, §7.2)."
+    },
+    {
+      "id": "deploy-marker-is-not-dns",
+      "ok": false,
+      "carrier": "inscription-body",
+      "body": "{\"p\":\"deploy\",\"v\":2,\"name\":\"jon.doge\",\"map\":{\"/\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}}",
+      "reason": "p names the protocol. This body is not p:dns, so it writes no record. A name's site record may still point at it."
+    }
+  ],
+  "sequences_notes": "Each sequence is applied in order. A, B are distinct owner addresses. 'h' is the block height, 'tx' the transaction index. A register ranks by its reveal (h, tx, 0) unless 'committed' is true: then it ranks by 'commit', the P2SH output its reveal spends, when that output confirmed at most W = 30 blocks earlier (spec 5.7). 'move' spends the register output to 'to' (null = an output no address can spend). A config listed with 'sameTxAsMove' rides in the transaction of the move before it. 'expect' is the name's state after the last step; 'records' {} means no records. A replay and a live indexer MUST reach the same 'expect'.",
+  "sequences": [
+    {
+      "id": "transfer-resets-records",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 1,
+          "owner": "A",
+          "body": "{\"p\":\"dns\",\"op\":\"reg\",\"name\":\"jon.doge\",\"address\":\"D8mZsgKwmSQWYRPEMCcm8KzNFj1JVF5UpA\",\"content\":\"gm\"}"
+        },
+        {
+          "op": "move",
+          "h": 120,
+          "to": "B"
+        }
+      ],
+      "expect": {
+        "name": "jon.doge",
+        "owner": "B",
+        "records": {},
+        "configured": false
+      },
+      "reason": "Records belong to a holding (§5.3). The buyer never inherits the seller's pay-to."
+    },
+    {
+      "id": "transfer-resets-config-records",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 1,
+          "owner": "A",
+          "body": "jon.doge"
+        },
+        {
+          "op": "config",
+          "h": 110,
+          "tx": 3,
+          "owner": "A",
+          "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"address\":\"D8mZsgKwmSQWYRPEMCcm8KzNFj1JVF5UpA\"}"
+        },
+        {
+          "op": "move",
+          "h": 120,
+          "to": "B"
+        }
+      ],
+      "expect": {
+        "name": "jon.doge",
+        "owner": "B",
+        "records": {},
+        "configured": false
+      }
+    },
+    {
+      "id": "move-to-same-address-keeps-records",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 1,
+          "owner": "A",
+          "body": "{\"p\":\"dns\",\"op\":\"reg\",\"name\":\"jon.doge\",\"content\":\"gm\"}"
+        },
+        {
+          "op": "move",
+          "h": 120,
+          "to": "A"
+        }
+      ],
+      "expect": {
+        "name": "jon.doge",
+        "owner": "A",
+        "records": {
+          "content": "gm"
+        }
+      }
+    },
+    {
+      "id": "burn-resets-records",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 1,
+          "owner": "A",
+          "body": "{\"p\":\"dns\",\"op\":\"reg\",\"name\":\"jon.doge\",\"address\":\"D8mZsgKwmSQWYRPEMCcm8KzNFj1JVF5UpA\"}"
+        },
+        {
+          "op": "move",
+          "h": 120,
+          "to": null
+        }
+      ],
+      "expect": {
+        "name": "jon.doge",
+        "owner": null,
+        "records": {},
+        "taken": true
+      }
+    },
+    {
+      "id": "seller-config-in-the-transfer-ignored",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 1,
+          "owner": "A",
+          "body": "jon.doge"
+        },
+        {
+          "op": "move",
+          "h": 120,
+          "to": "B"
+        },
+        {
+          "op": "config",
+          "h": 120,
+          "owner": "B",
+          "signer": "A",
+          "sameTxAsMove": true,
+          "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"address\":\"D8mZsgKwmSQWYRPEMCcm8KzNFj1JVF5UpA\"}"
+        }
+      ],
+      "expect": {
+        "name": "jon.doge",
+        "owner": "B",
+        "records": {},
+        "configured": false
+      }
+    },
+    {
+      "id": "buyer-config-after-the-transfer-sticks",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 1,
+          "owner": "A",
+          "body": "jon.doge"
+        },
+        {
+          "op": "move",
+          "h": 120,
+          "to": "B"
+        },
+        {
+          "op": "config",
+          "h": 121,
+          "tx": 2,
+          "owner": "B",
+          "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"url\":\"https://dogecoin.dog\"}"
+        }
+      ],
+      "expect": {
+        "name": "jon.doge",
+        "owner": "B",
+        "records": {
+          "url": "https://dogecoin.dog"
+        },
+        "configured": true
+      }
+    },
+    {
+      "id": "gifted-config-ignored",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 1,
+          "owner": "A",
+          "body": "jon.doge"
+        },
+        {
+          "op": "config",
+          "h": 110,
+          "tx": 3,
+          "owner": "A",
+          "signer": "B",
+          "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"address\":\"D8mZsgKwmSQWYRPEMCcm8KzNFj1JVF5UpA\"}"
+        }
+      ],
+      "expect": {
+        "name": "jon.doge",
+        "owner": "A",
+        "records": {},
+        "configured": false
+      }
+    },
+    {
+      "id": "gifted-register-keeps-the-name-drops-the-records",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 1,
+          "owner": "A",
+          "signer": "B",
+          "body": "{\"p\":\"dns\",\"op\":\"reg\",\"name\":\"jon.doge\",\"address\":\"D8mZsgKwmSQWYRPEMCcm8KzNFj1JVF5UpA\"}"
+        }
+      ],
+      "expect": {
+        "name": "jon.doge",
+        "owner": "A",
+        "records": {}
+      }
+    },
+    {
+      "id": "seller-config-after-sale-ignored",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 1,
+          "owner": "A",
+          "body": "jon.doge"
+        },
+        {
+          "op": "move",
+          "h": 120,
+          "to": "B"
+        },
+        {
+          "op": "config",
+          "h": 121,
+          "tx": 2,
+          "owner": "A",
+          "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"address\":\"D8mZsgKwmSQWYRPEMCcm8KzNFj1JVF5UpA\"}"
+        }
+      ],
+      "expect": {
+        "name": "jon.doge",
+        "owner": "B",
+        "records": {}
+      }
+    },
+    {
+      "id": "link-without-a-scheme-is-ignored",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 1,
+          "owner": "A",
+          "body": "jon.doge"
+        },
+        {
+          "op": "config",
+          "h": 101,
+          "tx": 1,
+          "owner": "A",
+          "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"url\":\"https://dogecoin.dog\"}"
+        },
+        {
+          "op": "config",
+          "h": 102,
+          "tx": 1,
+          "owner": "A",
+          "body": "{\"p\":\"dns\",\"op\":\"config\",\"name\":\"jon.doge\",\"url\":\"example.com\",\"content\":\"hi\"}"
+        }
+      ],
+      "expect": {
+        "name": "jon.doge",
+        "owner": "A",
+        "records": {
+          "content": "hi",
+          "url": "https://dogecoin.dog"
+        },
+        "configured": true
+      },
+      "reason": "A url needs http:// or https:// (spec 7). An invalid value is ignored: it is not repaired and it does not clear the old one. The other fields of that config still count."
+    },
+    {
+      "id": "replay-committed-reveal-wins",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 5,
+          "owner": "B",
+          "body": "carol.doge"
+        },
+        {
+          "op": "register",
+          "h": 110,
+          "tx": 1,
+          "owner": "A",
+          "body": "carol.doge",
+          "commit": {
+            "h": 99,
+            "tx": 2,
+            "vout": 0
+          },
+          "committed": true
+        }
+      ],
+      "expect": {
+        "name": "carol.doge",
+        "owner": "A",
+        "missedClaims": 1
+      },
+      "reason": "A's commit (99) out-ranks B's reveal (100) inside W = 30. A replay keeps the last 30 blocks of P2SH outputs and agrees with a live indexer (§5.7)."
+    },
+    {
+      "id": "replay-classic-reveal-ranks-by-reveal",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 5,
+          "owner": "B",
+          "body": "carol.doge"
+        },
+        {
+          "op": "register",
+          "h": 110,
+          "tx": 1,
+          "owner": "A",
+          "body": "carol.doge",
+          "commit": {
+            "h": 99,
+            "tx": 2,
+            "vout": 0
+          },
+          "committed": false
+        }
+      ],
+      "expect": {
+        "name": "carol.doge",
+        "owner": "B",
+        "missedClaims": 1
+      },
+      "reason": "Without the committed redeem a reveal ranks by its reveal."
+    },
+    {
+      "id": "slow-committed-reveal-ranks-by-reveal",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 5,
+          "owner": "B",
+          "body": "carol.doge"
+        },
+        {
+          "op": "register",
+          "h": 131,
+          "tx": 1,
+          "owner": "A",
+          "body": "carol.doge",
+          "commit": {
+            "h": 99,
+            "tx": 2,
+            "vout": 0
+          },
+          "committed": true
+        }
+      ],
+      "expect": {
+        "name": "carol.doge",
+        "owner": "B",
+        "missedClaims": 1
+      },
+      "reason": "131 - 99 = 32 > W, so A ranks by its reveal. By then B is final anyway."
+    },
+    {
+      "id": "replay-bitwork-void",
+      "steps": [
+        {
+          "op": "register",
+          "h": 100,
+          "tx": 1,
+          "owner": "A",
+          "revealTxid": "1111111111111111111111111111111111111111111111111111111111111111",
+          "body": "{\"p\":\"dns\",\"op\":\"reg\",\"name\":\"erin.doge\",\"bitworkr\":\"0000000000\"}"
+        }
+      ],
+      "expect": {
+        "name": "erin.doge",
+        "taken": false,
+        "missedClaims": 0
+      },
+      "reason": "A failed bitwork claim is void in a replay as at the tip. It is not a missed claim."
+    }
+  ],
+  "site_lookups_notes": "Which inscription answers a path (spec §7.1). null = not found.",
+  "site_lookups": [
+    {
+      "map": {
+        "/": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/index.html": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+      },
+      "path": "/",
+      "expect": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0"
+    },
+    {
+      "map": {
+        "/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/about.html": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "/blog/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/art": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+      },
+      "path": "/",
+      "expect": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0"
+    },
+    {
+      "entry": "home.html",
+      "map": {
+        "/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/about.html": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "/blog/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/art": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "/home.html": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+      },
+      "path": "/",
+      "expect": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+    },
+    {
+      "map": {
+        "/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/about.html": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "/blog/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/art": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+      },
+      "path": "/about",
+      "expect": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+    },
+    {
+      "map": {
+        "/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/about.html": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "/blog/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/art": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+      },
+      "path": "/about/",
+      "expect": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+    },
+    {
+      "map": {
+        "/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/about.html": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "/blog/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/art": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+      },
+      "path": "/about.html",
+      "expect": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+    },
+    {
+      "map": {
+        "/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/about.html": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "/blog/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/art": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+      },
+      "path": "/blog",
+      "expect": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0"
+    },
+    {
+      "map": {
+        "/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/about.html": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "/blog/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/art": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+      },
+      "path": "/blog/",
+      "expect": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0"
+    },
+    {
+      "map": {
+        "/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/about.html": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "/blog/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/art": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+      },
+      "path": "/art/",
+      "expect": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+    },
+    {
+      "map": {
+        "/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/about.html": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "/blog/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "/art": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+      },
+      "path": "/nope",
+      "expect": null
+    },
+    {
+      "map": {
+        "/about": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0"
+      },
+      "path": "/",
+      "expect": null
+    }
+  ],
+  "opens_notes": "What a name opens at the path / (spec §7.3). 'names' is every registered name with its records. kind: link = show the url and let the visitor continue, page = the site inscription, profile = the name's own records, unregistered. 'from' is the name the site belongs to. 'pay' is where a payment to the opened name goes: an address, or 'holder' for the address holding that name.",
+  "opens": [
+    {
+      "id": "own-url-before-own-site",
+      "names": {
+        "jon.doge": {
+          "url": "https://example.com/",
+          "site": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0"
+        }
+      },
+      "open": "jon.doge",
+      "expect": {
+        "kind": "link",
+        "from": "jon.doge",
+        "value": "https://example.com/",
+        "pay": "holder"
+      }
+    },
+    {
+      "id": "own-site-before-alias",
+      "names": {
+        "jon.doge": {
+          "site": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+          "cname": "jonsite.doge"
+        },
+        "jonsite.doge": {
+          "site": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+        }
+      },
+      "open": "jon.doge",
+      "expect": {
+        "kind": "page",
+        "from": "jon.doge",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+        "pay": "holder"
+      }
+    },
+    {
+      "id": "alias-lends-its-site",
+      "names": {
+        "jon.doge": {
+          "cname": "jonsite.doge"
+        },
+        "jonsite.doge": {
+          "site": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+        }
+      },
+      "open": "jon.doge",
+      "expect": {
+        "kind": "page",
+        "from": "jonsite.doge",
+        "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "pay": "holder"
+      }
+    },
+    {
+      "id": "alias-lends-its-url",
+      "names": {
+        "jon.doge": {
+          "cname": "jonsite.doge"
+        },
+        "jonsite.doge": {
+          "url": "https://example.com/",
+          "site": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+        }
+      },
+      "open": "jon.doge",
+      "expect": {
+        "kind": "link",
+        "from": "jonsite.doge",
+        "value": "https://example.com/",
+        "pay": "holder"
+      }
+    },
+    {
+      "id": "alias-never-changes-the-pay-to",
+      "names": {
+        "jon.doge": {
+          "cname": "jonsite.doge"
+        },
+        "jonsite.doge": {
+          "site": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+          "address": "D8mZsgKwmSQWYRPEMCcm8KzNFj1JVF5UpA"
+        }
+      },
+      "open": "jon.doge",
+      "expect": {
+        "kind": "page",
+        "from": "jonsite.doge",
+        "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "pay": "holder"
+      }
+    },
+    {
+      "id": "own-pay-to-stays-with-an-alias",
+      "names": {
+        "jon.doge": {
+          "cname": "jonsite.doge",
+          "address": "D8mZsgKwmSQWYRPEMCcm8KzNFj1JVF5UpA"
+        },
+        "jonsite.doge": {
+          "site": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+        }
+      },
+      "open": "jon.doge",
+      "expect": {
+        "kind": "page",
+        "from": "jonsite.doge",
+        "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "pay": "D8mZsgKwmSQWYRPEMCcm8KzNFj1JVF5UpA"
+      }
+    },
+    {
+      "id": "alias-is-one-step",
+      "names": {
+        "jon.doge": {
+          "cname": "jonsite.doge"
+        },
+        "jonsite.doge": {
+          "cname": "third.doge"
+        },
+        "third.doge": {
+          "site": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+        }
+      },
+      "open": "jon.doge",
+      "expect": {
+        "kind": "profile",
+        "pay": "holder"
+      }
+    },
+    {
+      "id": "two-names-cannot-loop",
+      "names": {
+        "jon.doge": {
+          "cname": "jonsite.doge"
+        },
+        "jonsite.doge": {
+          "cname": "jon.doge"
+        }
+      },
+      "open": "jon.doge",
+      "expect": {
+        "kind": "profile",
+        "pay": "holder"
+      }
+    },
+    {
+      "id": "alias-of-itself-is-no-alias",
+      "names": {
+        "jon.doge": {
+          "cname": "jon.doge"
+        }
+      },
+      "open": "jon.doge",
+      "expect": {
+        "kind": "profile",
+        "pay": "holder"
+      }
+    },
+    {
+      "id": "alias-nobody-holds-is-no-alias",
+      "names": {
+        "jon.doge": {
+          "cname": "jonsite.doge"
+        }
+      },
+      "open": "jon.doge",
+      "expect": {
+        "kind": "profile",
+        "pay": "holder"
+      }
+    },
+    {
+      "id": "alias-of-the-other-kind-is-no-alias",
+      "names": {
+        "jon.doge": {
+          "cname": "@jon"
+        },
+        "@jon": {
+          "site": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+        }
+      },
+      "open": "jon.doge",
+      "expect": {
+        "kind": "profile",
+        "pay": "holder"
+      }
+    },
+    {
+      "id": "a-handle-can-alias-a-handle",
+      "names": {
+        "@jon": {
+          "cname": "@jonsite"
+        },
+        "@jonsite": {
+          "site": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0"
+        }
+      },
+      "open": "@jon",
+      "expect": {
+        "kind": "page",
+        "from": "@jonsite",
+        "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+        "pay": "holder"
+      }
+    },
+    {
+      "id": "nobody-holds-it",
+      "names": {},
+      "open": "jon.doge",
+      "expect": {
+        "kind": "unregistered"
+      }
+    }
+  ]
+}

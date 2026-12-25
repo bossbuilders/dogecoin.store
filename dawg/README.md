@@ -42,6 +42,20 @@ Long lists come in pages: pass `limit` (up to 1000) and the `next_cursor` you we
 `dawg compare` checks tokens only if the other indexer was set up with `--index-drc20 --index-dunes`. Ðnode's installer
 doesn't set those.
 
+## Names
+
+ÐAWG keeps every name ending in `.doge` and `.dogecoin`, whoever made it and with whatever tool, by the public rules those names
+already follow (github.com/jonheaven/dns): the first one wins, whoever holds the Doginal holds the name, and only words signed by
+the holder's own key can point it somewhere. When a name goes to another address, what the last holder said is forgotten.
+
+- `/api/v1/names/maria.doge`: is it free, or who holds it, since when, and its `site`, `url` and pay-to `address`.
+  `final` is false for the first 30 blocks, while someone who locked the same name in earlier could still come before it.
+- `/api/v1/names/addresses/ADDRESS`: the names an address holds.
+- Only names in a-z, 0-9 and `-` are kept. One in another alphabet is a different name, not this one.
+- The list has to be read from the first Doginal on. A data folder begun with ÐAWG 0.4 or older goes on working, but answers
+  "not known" about names; they need a new folder.
+- Like token answers, names are refused while ÐAWG is behind: a name it calls free might have been taken since.
+
 ## Needs
 
 Dogecoin Core on the same computer with `server=1` and `txindex=1`, and Rust. Not pruned.

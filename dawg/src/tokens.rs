@@ -96,9 +96,9 @@ impl Kv {
     }
 }
 
-struct W(Vec<u8>);
+pub struct W(pub Vec<u8>);
 impl W {
-    fn n(&mut self, mut n: u128) -> &mut W {
+    pub fn n(&mut self, mut n: u128) -> &mut W {
         while n > 127 {
             self.0.push(n as u8 | 128);
             n >>= 7;
@@ -109,15 +109,15 @@ impl W {
     fn o(&mut self, n: Option<u128>) -> &mut W {
         match n { Some(n) => self.n(1).n(n), None => self.n(0) }
     }
-    fn b(&mut self, b: &[u8]) -> &mut W {
+    pub fn b(&mut self, b: &[u8]) -> &mut W {
         self.n(b.len() as u128);
         self.0.extend(b);
         self
     }
 }
-struct Rd<'a>(&'a [u8]);
+pub struct Rd<'a>(pub &'a [u8]);
 impl Rd<'_> {
-    fn n(&mut self) -> Result<u128, String> {
+    pub fn n(&mut self) -> Result<u128, String> {
         let mut n = 0u128;
         for i in 0..19 {
             let (b, rest) = self.0.split_first().ok_or("damaged token record")?;
@@ -132,7 +132,7 @@ impl Rd<'_> {
     fn o(&mut self) -> Result<Option<u128>, String> {
         Ok(if self.n()? == 1 { Some(self.n()?) } else { None })
     }
-    fn b(&mut self) -> Result<Vec<u8>, String> {
+    pub fn b(&mut self) -> Result<Vec<u8>, String> {
         let n = self.n()? as usize;
         let s = self.0.get(..n).ok_or("damaged token record")?.to_vec();
         self.0 = &self.0[n..];
@@ -173,6 +173,7 @@ pub fn key(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
 // T name                  a DRC-20 token            B owner name       a DRC-20 balance
 // H len name owner        someone holding it        X doginal          a DRC-20 transfer waiting to be sent
 // Y owner doginal         the same, by owner        D id               a Dune
+// n, m, h                 names: see names.rs
 // N dune-number           its id                    C txid vout        Dunes on a coin
 // A owner txid vout       the same, by owner        S                  counters
 pub fn holder_key(tick: &[u8]) -> Vec<u8> {
