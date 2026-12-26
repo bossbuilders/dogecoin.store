@@ -309,3 +309,63 @@ test('a trade can never sign away coins that aren’t in my own offer', async ()
   const signed = W.parseTx(await W.signTrade(await W.buildTrade(theirs, mine), [me], mine));
   assert.deepEqual(signed.vin.map((v) => v.script.length > 0), [false, false, true]);      // only my own offer's coin
 });
+
+// ---------- tokens ----------
+const D1 = '6582830:1', D2 = '6582830:2';
+const dcoin = (dunes, over = {}) => ({ txid: rnd(), vout: 0, koinu: '100000', inscriptions: false, dunes, ...over });
+
+test('coins holding Dunes, or that nobody can vouch for, are kept aside', () => {
+  const c = (o) => W.spendable({ koinu: '40000000000', inscriptions: false, dunes: false, ...o });
+  assert.ok(c({}));
+  assert.ok(!c({ dunes: true }) && !c({ inscriptions: true }) && !c({ disputed: true }) && !c({ inscriptions: null, dunes: true }));
+  assert.ok(c({ dunes: null }) && !c({ dunes: null, koinu: '99999999' }) && !c({ inscriptions: null, dunes: null, koinu: '100000' }));
+});
+
+test('typed amounts are never misread', () => {
+  assert.equal(W.toUnits('1,234,567.5', 2), 123456750n);
+  assert.equal(W.toUnits(' 0.00000001 ', 8), 1n);
+  for (const bad of ['1,5', '1,50', '1.2.3', '-1', '1e5', '', '.5', '5.', '1 000', '0x10', '1,2345', '1.234']) assert.throws(() => W.toUnits(bad, 2), undefined, bad);
+  assert.throws(() => W.toUnits('1.5', 0), /whole/);
+  assert.equal(W.fromUnits(123456750n, 2), '1234567.5');
+  assert.equal(W.fromUnits(0n, 8), '0');
+  for (let i = 0; i < 200; i++) { const n = BigInt(Math.floor(Math.random() * 1e15)), d = i % 19; assert.equal(W.toUnits(W.fromUnits(n, d), d), n); }
+});
+
+test('DRC-20 transfer text', () => {
+  assert.equal(new TextDecoder().decode(W.drc20Transfer('dogi', '250.5')), '{"p":"drc-20","op":"transfer","tick":"dogi","amt":"250.5"}');
+  assert.equal(JSON.parse(new TextDecoder().decode(W.drc20Transfer('"\\a!', '1'))).tick, '"\\a!');
+  for (const [t, a] of [['dog', '1'], ['doges', '1'], ['dogi', '0'], ['dogi', '0.0'], ['dogi', '1,000'], ['dogi', '-1']]) assert.throws(() => W.drc20Transfer(t, a));
+});
+
+test('sending Dunes: exact amount out, everything else back, whatever else is on the coins', async () => {
+  const me = await W.generateKey(), pay = await W.generateKey(), to = (await W.generateKey()).address;
+  const utxos = [{ txid: rnd(), vout: 1, koinu: '500000000', inscriptions: false, dunes: false }];
+  for (let i = 0; i < 25; i++) {
+    const coins = Array.from({ length: 1 + (i % 4) }, () => dcoin([{ id: D1, amount: String(1 + Math.floor(Math.random() * 1e6)) }, ...(Math.random() < 0.6 ? [{ id: D2, amount: '7' }] : [])]));
+    const all = coins.reduce((a, c) => a + BigInt(c.dunes[0].amount), 0n), amount = i % 3 ? 1n + BigInt(Math.floor(Math.random() * Number(all))) : all;
+    const p = await W.buildDuneSend({ holdKey: me, coins, id: D1, amount: amount > all ? all : amount, to, payKey: pay, payUtxos: utxos });
+    const t = W.parseTx(p.hex), went = W.whereDunesGo(p.hex, new Map(coins.map((c) => [`${c.txid}:${c.vout}`, c.dunes])));
+    assert.deepEqual(went[1], { [D1]: amount > all ? all : amount });
+    assert.equal(W.hex(t.vout[0].script), W.hex(await W.scriptFor(me.address)));
+    assert.equal(W.hex(t.vout[1].script), W.hex(await W.scriptFor(to)));
+    assert.equal(W.hex(t.vout[3].script), W.hex(await W.scriptFor(pay.address)));
+    assert.ok(p.fee > 0n && p.fee < 10_000_000n);
+  }
+  const big = 2n ** 128n - 1n, one = [dcoin([{ id: D1, amount: String(big) }])];
+  await W.buildDuneSend({ holdKey: me, coins: one, id: D1, amount: big, to, payKey: pay, payUtxos: utxos });
+  const go = (o) => W.buildDuneSend({ holdKey: me, coins: [dcoin([{ id: D1, amount: '5' }])], id: D1, amount: 5n, to, payKey: pay, payUtxos: utxos, ...o });
+  await go({});
+  await assert.rejects(go({ amount: 6n }), /don’t have/);
+  await assert.rejects(go({ amount: 0n }), /above zero/);                        // 0 would mean "all of it" on the chain
+  await assert.rejects(go({ to: me.address }), /own address/);
+  await assert.rejects(go({ coins: [dcoin([{ id: D1, amount: '5' }], { inscriptions: true })] }), /share a coin/);
+  await assert.rejects(go({ coins: [dcoin([{ id: D1, amount: '5' }], { inscriptions: null })] }), /share a coin/);
+  await assert.rejects(go({ payUtxos: [{ ...utxos[0], dunes: true }] }), /spendable/);
+});
+
+test('moving to a new key puts loose Dunes on their own coin', async () => {
+  const a = await W.generateKey(), s = await W.generateKey(), v = await W.generateKey();
+  const dog = { txid: rnd(), vout: 0, koinu: '100000', inscriptions: true, dunes: false, address: a.address }, dune = { ...dcoin([]), dunes: true, address: a.address };
+  const p = await W.buildSweep({ coins: [dog, { txid: rnd(), vout: 0, koinu: '900000000', inscriptions: false, dunes: false, address: a.address }, dune], keyOf: () => a, toSpend: s.address, toVault: v.address });
+  assert.equal(W.parseTx(p.hex).vin[0].txid, dune.txid);
+});

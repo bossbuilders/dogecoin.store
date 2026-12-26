@@ -9,7 +9,7 @@
 #   indexer-allow       internal IP of the Dogecoin.Store VM (required for nginx to answer anyone)
 #   dogecoin-version    default 1.14.9
 #   indexer-repo        default https://github.com/bitcoinuniverseio/ord-dogecoin
-#   indexer-ref         default develop
+#   indexer-ref         default a fixed commit (see REF below)
 #   indexer-ord-args    the indexer's command line (see the setup log: it prints `ord --help` after building)
 set -uo pipefail
 exec > >(tee -a /var/log/doge-indexer-setup.log) 2>&1
@@ -17,7 +17,7 @@ echo "=== $(date -Is) indexer setup"
 md() { curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/instance/$1" 2>/dev/null || true; }
 VER="$(md attributes/dogecoin-version)"; VER="${VER:-1.14.9}"
 REPO="$(md attributes/indexer-repo)"; REPO="${REPO:-https://github.com/bitcoinuniverseio/ord-dogecoin}"
-REF="$(md attributes/indexer-ref)"; REF="${REF:-develop}"
+REF="$(md attributes/indexer-ref)"; REF="${REF:-94d0cc8d9af58c2fc63087893f936add6c6fdae4}"
 ALLOW="$(md attributes/indexer-allow)"
 ORD_ARGS="$(md attributes/indexer-ord-args)"
 ETC=/etc/doge-indexer; DATA=/srv/doge; mkdir -p "$ETC" "$DATA"
@@ -91,7 +91,7 @@ if [ -d "$SRC/.git" ]; then
   HEAD=$(sudo -u dogecoin -H git rev-parse HEAD)
   if [ "$(cat "$ETC/ord-built" 2>/dev/null)" != "$HEAD" ]; then
     echo "building indexer $REPO @ $HEAD (takes 10-30 minutes)"
-    if sudo -u dogecoin -H bash -c "cd $SRC && $DATA/.cargo/bin/cargo build --release -q"; then
+    if sudo -u dogecoin -H bash -c "cd $SRC && $DATA/.cargo/bin/cargo build --release --locked -q"; then
       BIN=$(find "$SRC/target/release" -maxdepth 1 -type f -perm -u+x -name 'ord*' | head -n1)
       install -m 755 "$BIN" /usr/local/bin/doge-ord && echo "$HEAD" > "$ETC/ord-built"
       echo "---- doge-ord --help (use this to set indexer-ord-args) ----"; /usr/local/bin/doge-ord --help 2>&1 | head -80

@@ -458,3 +458,10 @@ pre.msg{white-space:pre-wrap;word-break:break-all;background:var(--surface);bord
 .st-tools input[type=color]{width:44px;height:36px;padding:2px;flex:0 0 auto}.st-tools label{display:flex;gap:.3rem;align-items:center}.st-tools label input{width:auto}
 .st-artist{margin:1rem 0}.st-ai{display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap;margin:.6rem 0}
 .st-ai label{display:flex;flex-direction:column;gap:.25rem;flex:1;min-width:220px}.st-ai select{max-width:180px}
+
+/* Ðnode pages on phones: keep the page margin (.section's padding overrode .wrap's) and break long ids */
+.wrap.section { padding-left: 20px; padding-right: 20px; }
+.net-table code, #lite-out dd { overflow-wrap: anywhere; }
+#lite-out { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; }
+#lite-out dt { opacity: .7; }
+#lite-out dd { margin: 0; }

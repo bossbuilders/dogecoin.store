@@ -1,13 +1,16 @@
-# Ðnode (phase 1)
+# Ðnode
+
+Services built on it (assets, jobs, AI, business accounts): see [DNODE_SERVICES.md](DNODE_SERVICES.md).
 
 People connect their own Dogecoin node, and optionally a Doginals indexer, to the ecosystem. Nodes back up the
-store's Doginals lookups, and owners earn points paid in DOGE.
+store's Doginals lookups. **Payouts are paused** until rewards are based on verified work (see Rewards).
 
 ## For node owners
 ```
-curl -fsSL https://dogecoin.store/network/install.sh | bash                              # node + indexer
+curl -fsSL https://dogecoin.store/network/install.sh | bash                              # just the node
 curl -fsSL https://dogecoin.store/network/install.sh | bash -s -- --data /Volumes/MySSD/dnode
-curl -fsSL https://dogecoin.store/network/install.sh | bash -s -- --node-only
+curl -fsSL https://dogecoin.store/network/install.sh | bash -s -- --indexer dawg         # and ÐAWG, our indexer, on trial
+curl -fsSL https://dogecoin.store/network/install.sh | bash -s -- --indexer both         # ord-dogecoin, with ÐAWG beside it
 ```
 The installer (macOS and Linux) needs Dogecoin Core already installed. It:
 1. checks `dogecoin.conf`. An existing one is never changed unless you pass `--yes`, which backs it up first and
@@ -15,10 +18,27 @@ The installer (macOS and Linux) needs Dogecoin Core already installed. It:
    one: no wallet, RPC on 127.0.0.1 only, uploads capped at 5 GB/day.
 2. starts the node in the background if it isn't running (launchd on macOS, `systemctl --user` on Linux), waiting
    for an external drive to mount first.
-3. builds the Doginals indexer (ord-dogecoin) on 127.0.0.1 and runs it in the background.
+3. with `--indexer`, builds that indexer (a fixed commit with locked dependencies) and runs it in the background on 127.0.0.1. It
+   waits until Dogecoin Core has read the whole chain (`dnode.py core-ready`); `--now` skips the wait.
 4. installs the agent (checksum-pinned), shows a link and a code, and waits while you approve with ÐWallet
    (or any wallet that signs messages). That address is the node's owner and receives rewards.
-Existing services and files are left as they are; re-running is safe.
+Existing services and files are left as they are; re-running is safe. Run again without options, it keeps the same
+`dogecoin.conf`, indexer choice, data folders and ports.
+
+## ÐAWG in the installer (on trial)
+`--indexer` takes `none` (default the first time), `dawg`, `ord` or `both`. A computer that already had an indexer keeps it. ÐAWG is one fixed commit of this repo (`DAWG_REF`), built on the computer,
+and runs as its own background service (`dnode-dawg`, port 8090), so it starts again after a restart.
+- **both:** ord answers the network, ÐAWG runs beside it. `dnode.py status` shows both. This is the way to compare them.
+- **dawg:** the node connects, but nothing asks it about Doginals, even if it's trusted, until **Ðnode: use answers from ÐAWG
+  indexers** (`network_dawg_ok`, off) is switched on. Keep it off until `dawg compare` agrees over the whole chain, places included.
+- `--dawg-data DIR` uses data ÐAWG already has, e.g. a trial started by hand. Stop that one first: `pkill -f 'target/release/dawg run'`.
+- The node says which program it runs, so this protects against our mistakes, not against someone lying about it. Agents older
+  than 1.3.0 don't say: don't point one at ÐAWG.
+- 0.5.0 also keeps .doge and .dogecoin names, but only in a data folder it began itself. With older data everything else works.
+- `DAWG_REF` is on branch `dawg-names`. Keep that branch, or the installer can't fetch it.
+- Linux also needs `libsqlite3-dev`. If this repo becomes private, the installer can't fetch ÐAWG any more.
+
+When ÐAWG becomes the default, keep ord-dogecoin on a node or two. Two different programs agreeing says more than two copies of one.
 
 ## How it works
 - **Agent** (`deploy/node/dnode.py`, standard library only): long-polls the hub over HTTPS (outgoing only, no
@@ -31,9 +51,25 @@ Existing services and files are left as they are; re-running is safe.
   - a **trusted** node (Admin → Ðnode → Trust; e.g. the owner's Mac) is believed on its own;
   - otherwise `network_quorum` (default 2) community indexers must give the same answer, and the majority must agree;
   - nodes failing spot checks against a trusted node are left out;
+  - an indexer more than `network_max_index_lag` blocks (default 6) behind the chain tip isn't asked, trusted or not;
   - if none of that works the answer is "unknown", and ÐWallet stays in safe mode.
-- **Rewards:** points = seconds online, ×2 with a working indexer, none while failing checks. Admin → Ðnode
-  splits a DOGE pool over unpaid points; pay from your wallet and record each payout.
+- **Chain tip:** read every 5 minutes from our own node (`DOGE_RPC_URL`) or the explorer, never from the nodes being
+  judged. Reported heights more than 30 blocks above it are dropped. If it's older than 30 minutes it counts as unknown:
+  nobody earns points, and only trusted indexers are asked (checked against their own node's height).
+- **Coins an indexer hasn't reached:** ord-dogecoin answers `inscriptions: [], spent: true` for them. The store treats
+  that as "don't know", so ÐWallet stays in safe mode for that coin instead of spending a possible Doginal.
+- **Rewards:** points = seconds online at the chain tip, ×2 with an up-to-date indexer, none while failing checks.
+  A node can still copy the public tip and look honest, so points are not proof of work. Payouts stay off
+  (`network_payouts_enabled`) until rewards are based on work the store can verify.
+
+## Upgrading from agent 1.0.0
+Run the installer again on each node; it replaces and restarts the agent, and asks you to approve the node's new key. This is needed: 1.0.0 asks the indexer for
+`/blockcount`, which current ord-dogecoin calls `/block-count`, so its indexer is never counted. Until then an old node stays
+connected, but its indexer isn't used.
+
+## Rollback
+Set the VM's `release` metadata to the previous tag, then Stop and Start. Migration 0024 only adds the `network_state`
+table, which older versions ignore. See DNODE_SERVICES.md for agents with their own key.
 
 ## Owner setup
 1. Release with this code. The VM setup creates `NETWORK_HUB_SECRET`, starts `dnode-hub` and adds the nginx location.

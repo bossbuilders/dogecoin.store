@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Ðnode services — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap section">
+  <h1>Ðnode services</h1>
+  {% if not t %}
+  <p class="lede">Send work to the network from your own software, and pay in DOGE for finished jobs.</p>
+  <form method="post" class="panel">{{ m.csrf() }}<input type="hidden" name="action" value="open">
+    <div class="field"><label for="bn">Business name</label><input id="bn" name="name" required maxlength="80"></div>
+    <button class="btn">Ask for an account</button></form>
+  {% else %}
+  <p>{{ t.name }} · <span class="pill">{{ t.status }}</span> · Unpaid use: Ð {{ sums.owed|doge }} of Ð {{ t.credit_koinu|doge }}</p>
+  {% if t.status == 'pending' %}<p class="note">We're reviewing your account. You can add keys once it's active.</p>{% endif %}
+  {% if key %}<div class="note"><p><b>Your new key. Copy it now: we can't show it again.</b></p><p><code>{{ key }}</code></p></div>{% endif %}
+  <h2>Keys</h2>
+  <div class="scroll"><table class="tbl"><tr><th>Label</th><th>Starts with</th><th>May do</th><th>Last used</th><th></th></tr>
+    {% for k in keys %}<tr><td>{{ k.label or '—' }}</td><td><code>dk_{{ k.prefix }}</code></td><td class="small">{{ k.scopes|replace('"','')|replace('[','')|replace(']','') }}</td><td>{{ k.last_used_at|when if k.last_used_at else 'Never' }}</td>
+      <td>{% if k.revoked_at %}Revoked{% else %}<form method="post">{{ m.csrf() }}<input type="hidden" name="action" value="revoke"><input type="hidden" name="key" value="{{ k.id }}"><button class="link">Revoke</button></form>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">No keys yet.</td></tr>{% endfor %}</table></div>
+  {% if t.status == 'active' %}<form method="post" class="panel">{{ m.csrf() }}<input type="hidden" name="action" value="key">
+    <div class="field"><label for="kl">Label</label><input id="kl" name="label" maxlength="60" placeholder="Website server"></div>
+    <p>{% for s in scopes %}<label class="small"><input type="checkbox" name="scopes" value="{{ s }}" {% if s.startswith('jobs') %}checked{% endif %}> {{ s }}</label> {% endfor %}</p>
+    <button class="btn sm">Make a key</button></form>{% endif %}
+  <h2>Jobs</h2>
+  <div class="scroll"><table class="tbl"><tr><th>Job</th><th>Runner</th><th>Status</th><th class="num">Price</th><th></th></tr>
+    {% for j in jobs %}<tr><td><code class="small">{{ j.public_id }}</code></td><td>{{ j.runner }}</td><td>{{ j.status }}{% if j.dispute %} · dispute {{ j.dispute }}{% endif %}{% if j.detail %}<br><span class="small muted">{{ j.detail }}</span>{% endif %}</td>
+      <td class="num">{% if j.status == 'done' %}Ð {{ j.price_koinu|doge }}{% else %}—{% endif %}</td>
+      <td>{% if j.status == 'done' and not j.dispute %}<details><summary class="small">Wrong result?</summary><form method="post">{{ m.csrf() }}<input type="hidden" name="action" value="dispute"><input type="hidden" name="job" value="{{ j.public_id }}">
+        <input name="reason" placeholder="What was wrong" required minlength="5"> <button class="btn sm ghost">Dispute</button></form></details>{% endif %}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">No jobs yet.</td></tr>{% endfor %}</table></div>
+  <p class="small muted">Inputs and results are deleted 7 days after a job ends. Jobs not marked private can run on anyone's computer in the network, and whoever runs a job can read its input.</p>
+  <h2>Invoices</h2>
+  <div class="scroll"><table class="tbl"><tr><th>Invoice</th><th>Pay exactly</th><th>To</th><th>Status</th></tr>
+    {% for i in invoices %}<tr><td>{{ i.number }}</td><td>Ð {{ i.koinu|doge }}</td><td><code class="small">{{ i.address }}</code></td><td>{{ 'Paid' if i.status == 'paid' else 'Open' }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted">No invoices yet.</td></tr>{% endfor %}</table></div>
+  <form method="post">{{ m.csrf() }}<input type="hidden" name="action" value="invoice"><button class="btn sm ghost">Make an invoice for finished jobs</button></form>
+  {% endif %}
+</div>
+{% endblock %}

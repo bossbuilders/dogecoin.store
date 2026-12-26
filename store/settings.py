@@ -46,6 +46,10 @@ DEFAULTS = {
     "wallet_max_send_doge": ("int", 1000, "Wallet: most one payment can send (DOGE)",
                              "Counted on DOGE going to other addresses. 0 = no limit. Start small and raise it."),
     "wallet_daily_send_doge": ("int", 5000, "Wallet: most an address can send per day (DOGE)", "0 = no limit."),
+    "tokens_enabled": ("bool", False, "Tokens in ÐWallet",
+                       "Shows and sends DRC-20 and Dunes. Needs ÐAWG, caught up and checked. Coins holding Dunes are protected either way."),
+    "indexer_two_must_agree": ("bool", False, "Two indexers must agree",
+                               "ÐWallet only believes what two different indexers both say. Until a second one is running, everything counts as unknown."),
     "market_enabled": ("bool", False, "Doginals marketplace open", "Listings and purchases in ÐWallet. Needs the Doginals indexer."),
     "market_fee_bps": ("int", 250, "Marketplace fee (basis points)", "250 = 2.5% of the price, paid by the buyer on top. Minimum 0.01 DOGE."),
     "market_fee_address": ("str", "", "Marketplace fee address", "Your Dogecoin address that receives marketplace fees. Blank = no fee."),
@@ -62,6 +66,22 @@ DEFAULTS = {
                         "People can connect their Dogecoin node (and Doginals indexer) to the ecosystem from /network/."),
     "network_quorum": ("int", 2, "Community indexers that must agree",
                        "When no trusted indexer answers, this many community indexers must give the same answer. Otherwise the wallet stays in safe mode."),
+    "network_max_index_lag": ("int", 6, "Ðnode: blocks an indexer may be behind",
+                              "An indexer further behind than this isn't asked about Doginals until it catches up."),
+    "network_dawg_ok": ("bool", False, "Ðnode: use answers from ÐAWG indexers",
+                        "Keep off until ÐAWG matches the current indexer over the whole chain, places included. While off, "
+                        "nodes running only ÐAWG are connected but never asked about Doginals."),
+    "dnode_asset_max_mb": ("int", 5, "Largest multi-part asset (MB)",
+                           "Files over 500 KB are inscribed in parts with a manifest. About 13 DOGE in network fees per MB."),
+    "dnode_asset_confirmations": ("int", 6, "Confirmations before an asset counts as published",
+                                  "Every part and the manifest must be in a block at least this deep."),
+    "dnode_compute_enabled": ("bool", False, "Ðnode compute open",
+                              "Business accounts can send jobs, and nodes that opted in run them in a sandbox. Add runners in Admin → Ðnode services first."),
+    "dnode_billing_address": ("str", "", "Ðnode billing address",
+                              "Your Dogecoin address where businesses pay Ðnode invoices. Use one only for this. Blank = no invoices."),
+    "network_payouts_enabled": ("bool", False, "Ðnode payouts on",
+                                "Keep off: points only measure time online, which a dishonest node can fake. "
+                                "Payouts come back when rewards are based on verified work."),
 }
 
 

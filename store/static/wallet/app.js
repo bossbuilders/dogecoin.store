@@ -1,10 +1,12 @@
 // ÐWallet app (wallet.dogecoin.store/wallet/). Keys stay in memory only while unlocked.
 import * as W from './core.js';
 import * as V from './vault.js';
+import * as A from './asset.js';
+import * as T from './tokens.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'treasury'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'treasury', 'token'];
 let keys = null, idle = 0, pending = null, adding = false;
 
 function show(v) { for (const x of views) $('#v-' + x).classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
@@ -116,21 +118,21 @@ async function home() {
   listDrops().catch(() => {});
   $('#h-ins-pending').classList.toggle('hidden', !V.notes().inscribing);
   $('#v-addr').textContent = keys.vault?.address || '—';
-  $('#h-bal').textContent = $('#v-bal').textContent = '…'; $('#h-prot').textContent = $('#v-ins').textContent = '';
+  $('#h-bal').textContent = $('#v-bal').textContent = '…'; $('#h-status').textContent = ''; $('#h-prot').textContent = $('#v-ins').textContent = '';
   const max = BigInt(main.dataset.max || 0), daily = BigInt(main.dataset.daily || 0);
-  $('#h-limits').textContent = [max ? `Up to ${doge(max)} per payment` : '', daily ? `${doge(daily)} per day` : ''].filter(Boolean).join(' · ')
-    + (main.dataset.indexer === '1' ? '' : ' · Doginal check is in safe mode: coins under Ð 1 are kept aside.');
+  $('#h-limits').textContent = [max ? `Up to ${doge(max)} per payment` : '', daily ? `${doge(daily)} per day` : ''].filter(Boolean).join(' · ');
   try {
     const s = V.summarize((await V.coins(keys.spend.address)).coins);
     $('#h-bal').textContent = doge(s.free);
     showFiat('#h-fiat', s.total);
-    $('#h-prot').textContent = s.prot ? `${doge(s.prot)} kept aside because ${s.ins ? 'it holds Doginals' : 'it may hold Doginals'}` : '';
+    $('#h-prot').textContent = s.prot ? `${doge(s.prot)} kept aside because it ${s.ins && s.dunes ? 'holds Doginals and Dunes' : s.ins ? 'holds Doginals' : s.dunes ? 'holds Dunes' : 'may hold Doginals or tokens'}` : '';
     if (keys.vault) {
       const sv = V.summarize((await V.coins(keys.vault.address)).coins);
       $('#v-bal').textContent = doge(sv.total);
       $('#v-ins').textContent = sv.ins ? `${sv.ins} Doginal${sv.ins > 1 ? 's' : ''} in your vault` : 'No Doginals found yet.';
     }
   } catch (e) { msg(e.message, true); }
+  T.refresh().catch(() => {});                                                // after the coins: that's when a disagreement would show
   loadDoginals();
 }
 $('#h-refresh').addEventListener('click', home);
@@ -143,6 +145,12 @@ for (const b of document.querySelectorAll('[data-copy]')) b.addEventListener('cl
 });
 
 // ---------- send ----------
+async function checkAddress(to) {
+  if (!(await W.isAddress(to))) throw new Error('That isn’t a Dogecoin address.');
+  const look = V.lookalike(to);
+  return { bad: !!look, text: look ? `Careful: this address looks like your contact “${look.name}” but it is NOT the same. Scammers send tiny amounts from look-alike addresses hoping you copy the wrong one.`
+    : !V.contacts().some((c) => c.address === to) && !V.sentBefore(to) ? 'You haven’t sent to this address before. Check every character.' : '' };
+}
 $('#h-send').addEventListener('click', () => { show('send'); $('#s-to').focus(); });
 $('#s-cancel').addEventListener('click', () => { show('home'); });
 $('#s-review').addEventListener('click', (e) => busy(e.target, async () => {
@@ -157,11 +165,8 @@ $('#s-review').addEventListener('click', (e) => busy(e.target, async () => {
   if (daily && BigInt(p.sentToday) + koinu > daily) throw new Error(`Daily limit: ${doge(daily)}.`);
   pending = p;
   $('#cf-sum').innerHTML = '';
-  const who = V.contacts().find((c) => c.address === to);
-  const look = V.lookalike(to);
-  const warn = look ? `Careful: this address looks like your contact “${look.name}” but it is NOT the same. Scammers send tiny amounts from look-alike addresses hoping you copy the wrong one.`
-    : !who && !V.sentBefore(to) ? 'You haven’t sent to this address before. Check every character.' : '';
-  $('#cf-warn').textContent = warn; $('#cf-warn').classList.toggle('hidden', !warn); $('#cf-warn').classList.toggle('bad', !!look);
+  const who = V.contacts().find((c) => c.address === to), warn = await checkAddress(to);
+  $('#cf-warn').textContent = warn.text; $('#cf-warn').classList.toggle('hidden', !warn.text); $('#cf-warn').classList.toggle('bad', warn.bad);
   for (const [k, v] of [['To', who ? `${who.name} (${to})` : to], ['Amount', doge(koinu) + fiatText(koinu, ' ≈ ')], ['Network fee', doge(p.built.fee) + fiatText(p.built.fee, ' ≈ ')], ['Total', doge(koinu + p.built.fee) + fiatText(koinu + p.built.fee, ' ≈ ')]]) {
     const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#cf-sum').append(dt, dd);
   }
@@ -207,25 +212,29 @@ async function loadDoginals() {
       if (!k) continue;
       const r = await V.doginals(k.address);
       for (const d of r.doginals) dgItems.push({ ...d, where, key: k });
-      if (!r.indexer) { $('#dg-status').textContent = 'Shown once the Doginals indexer is running'; return; }
+      if (!r.indexer) { $('#dg-status').textContent = 'Shown once the indexer is back online'; return; }
     }
   } catch (e) { $('#dg-status').textContent = e.message; return; }
   $('#dg-status').textContent = dgItems.length ? `${dgItems.length}` : 'None yet: send Doginals to your vault address';
   for (const it of dgItems) {
     const b = document.createElement('button'); b.type = 'button';
     b.innerHTML = art(it) + (it.listing ? '<span class="tag">Listed</span>' : it.where === 'Spending' ? '<span class="tag">Spending</span>' : '');
-    b.setAttribute('aria-label', `Doginal ${it.number ?? it.id.slice(0, 8)}`);
+    b.setAttribute('aria-label', `Doginal ${it.number ?? it.id.slice(0, 8)}${it.transfer ? `, moves ${amountOf(it)}` : ''}`);
+    if (it.transfer) { const t = document.createElement('span'); t.className = 'tag top'; t.textContent = amountOf(it); b.append(t); }
     b.addEventListener('click', () => openDoginal(it));
     grid.appendChild(b);
   }
 }
 
+const amountOf = (it) => `${it.transfer.amount} ${it.transfer.ticker}`;
+const carries = (it) => [it.transfer ? `Sending this moves ${amountOf(it)}.` : '', it.dunes?.length ? `This coin also holds Dunes (${it.dunes.join(', ')}). They go with it.` : ''].filter(Boolean).join(' ');
 function openDoginal(it) {
   current = it; show('doginal');
   $('#dd-art').innerHTML = art(it);
   $('#dd-where').textContent = `${it.where}${it.number != null ? ` · #${it.number}` : ''}`;
   $('#dd-id').textContent = it.id.slice(0, 16) + '…';
   $('#dd-shared').classList.toggle('hidden', !it.shared);
+  $('#dd-carries').textContent = carries(it) + (it.transfer ? ' That includes selling it.' : ''); $('#dd-carries').classList.toggle('hidden', !carries(it));
   $('#dd-move-box').classList.toggle('hidden', it.where !== 'Spending' || !keys.vault);
   $('#dd-sell-box').classList.toggle('hidden', !marketOpen);
   $('#dd-listed').textContent = it.listing ? 'Listed for sale.' : '';
@@ -249,8 +258,8 @@ $('#dd-back').addEventListener('click', () => { show('home'); home(); });
 async function sendDoginal(to, btn) {
   const c = await V.coins(keys.spend.address);
   const p = await W.buildDoginalSend({ insKey: current.key, ins: current, payKey: keys.spend, payUtxos: c.coins, to });
-  if (!confirm(`Send this Doginal to ${to}? Network fee ${doge(p.fee)}. This can't be undone.`)) return;
-  const r = await V.send(p.hex, [keys.spend.address, keys.vault?.address].filter(Boolean), to === keys.vault?.address ? 'Moved a Doginal to the vault' : 'Sent a Doginal');
+  if (!confirm(`${carries(current) ? `${carries(current)}\n\n` : ''}Send this Doginal to ${to}? Network fee ${doge(p.fee)}. This can't be undone.`)) return;
+  const r = await V.send(p.hex, [keys.spend.address, keys.vault?.address].filter(Boolean), to === keys.vault?.address ? 'Moved a Doginal to the vault' : current.transfer ? `Sent ${amountOf(current)}` : 'Sent a Doginal', { dunes: !!current.dunes?.length });
   $('#d-txid').textContent = r.txid; $('#d-link').href = V.explorer(r.txid); show('done');
 }
 $('#dd-move').addEventListener('click', (e) => busy(e.target, () => sendDoginal(keys.vault.address)));
@@ -575,7 +584,7 @@ $('#tr-back').addEventListener('click', () => { clearInterval(roomTimer); $('#tr
 const INS_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml', 'text/plain', 'application/json', 'model/gltf-binary'];
 let insJobs = [];
 const insFee = () => { const k = BigInt(main.dataset.insFee || '0'); return k > 0n && main.dataset.insFeeTo ? { address: main.dataset.insFeeTo, koinu: k } : null; };
-$('#h-inscribe').addEventListener('click', () => { insJobs = []; $('#in-files').value = ''; $('#in-text').value = ''; $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = ''; $('#in-done').innerHTML = ''; show('inscribe'); });
+$('#h-inscribe').addEventListener('click', () => { insJobs = []; asset = null; $('#in-private').checked = false; $('#in-code-box').classList.add('hidden'); $('#in-files').value = ''; $('#in-text').value = ''; $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = ''; $('#in-done').innerHTML = ''; show('inscribe'); });
 $('#in-back').addEventListener('click', () => { show('home'); home(); });
 function insSummary() {
   $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = '';
@@ -597,8 +606,76 @@ function insSummary() {
     $('#in-preview').appendChild(b);
   }
 }
+// ---------- one big or private file: inscribed in parts, then a manifest that lists them ----------
+let asset = null;                                     // { file, blob (what's inscribed), plan, encrypted }
+const assetNote = () => V.notes().asset || null;      // what's already inscribed, so it can carry on after a pause
+async function pickAsset(f) {
+  if (f.size > A.ASSET.maxBytes) throw new Error(`${f.name} is over ${A.ASSET.maxBytes / 1e6} MB, the most we inscribe in full for now.`);
+  const data = new Uint8Array(await f.arrayBuffer()), priv = $('#in-private').checked;
+  const src = await A.sha256(data), old = assetNote();
+  if (old && old.src === src && !!old.encrypted === priv && !priv) { asset = { file: f, src, plan: await A.plan(data), encrypted: false, ids: old.ids }; }
+  else {
+    let blob = data;
+    if (priv) { const code = A.newCode(); $('#in-code').textContent = code; blob = await A.encrypt(data, { name: f.name, mime: f.type, code }); }
+    asset = { file: f, src, plan: await A.plan(blob), encrypted: priv, ids: [] };
+  }
+  $('#in-code-box').classList.toggle('hidden', !priv); $('#in-code-ok').checked = false;
+  const n = asset.plan.parts.length, est = asset.plan.parts.reduce((a, p) => a + W.feeFor(Math.ceil(p.size * 1.31)), 0n) + W.feeFor(700 + n * 260) + (W.INSCRIBE.coin + (insFee()?.koinu || 0n)) * BigInt(n + 1);
+  $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = '';
+  const mins = asset.plan.parts.reduce((a, p) => a + Math.ceil(p.size / 34000) + 2, 2);
+  for (const [k, v] of [['File', f.name], ['Size', `${(asset.plan.size / 1000).toFixed(0)} KB in ${n} part${n === 1 ? '' : 's'} and a manifest`], ['Already sent', `${asset.ids.length} of ${n} parts`],
+    ['Total cost (about)', doge(est)], ['Time', `About ${mins} minutes. Keep this page open; public files can also carry on later`]]) {
+    const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#in-sum').append(dt, dd);
+  }
+}
+async function buildWhenFunded(data, contentType) {      // each part is paid from the last one's change, once that has confirmed
+  for (let tries = 0; ; tries++) {
+    try {
+      const c = await V.coins(keys.spend.address);
+      const r = await W.buildInscription({ key: keys.spend, utxos: c.coins.filter((u) => !asset.used?.has(`${u.txid}:${u.vout}`)), to: keys.vault?.address || keys.spend.address, contentType, data, storeFee: insFee() });
+      if (W.hex(W.readInscription(r.hexes).data) !== W.hex(data)) throw new Error('Self-check failed. This part wasn’t sent.');
+      // the explorer can still list coins the last part spent: never pick them twice
+      asset.used = new Set([...(asset.used || []), ...r.hexes.flatMap((h) => W.parseTx(h).vin.map((v) => `${v.txid}:${v.vout}`))]);
+      return r;
+    } catch (e) {
+      if (!/enough/i.test(e.message) || tries >= 15 || !asset.ids.length) throw e;
+      msg('Waiting for your change to confirm (about a minute)… keep this page open.');
+      await new Promise((ok) => setTimeout(ok, 60_000));
+    }
+  }
+}
+async function sendAsset() {
+  if (asset.encrypted && !$('#in-code-ok').checked) throw new Error('Save the recovery code first, then tick the box.');
+  const { plan: p, file, encrypted } = asset, n = p.parts.length;
+  if (!confirm(`Inscribe ${file.name} in ${n} part${n === 1 ? '' : 's'}${encrypted ? ', encrypted' : ''}? This is permanent and public, and can’t be undone or refunded once it starts.`)) return;
+  V.note((x) => { x.asset = { src: asset.src, encrypted, name: encrypted ? '' : file.name, ids: asset.ids }; });
+  for (let i = asset.ids.length; i < n; i++) {
+    msg(`Part ${i + 1} of ${n}…`);
+    const r = await buildWhenFunded(p.parts[i].data, 'application/octet-stream');
+    const job = { hexes: r.hexes, sent: 0, id: r.id, name: `${encrypted ? 'Private file' : file.name} part ${i + 1}`, part: i };
+    V.note((x) => { x.inscribing = job; });
+    asset.ids.push(await sendChain(job));
+  }
+  msg('Every part is sent. Writing the manifest…');
+  const data = await A.manifest({ name: file.name, mime: file.type, plan: p, ids: asset.ids, encrypted });
+  const r = await buildWhenFunded(data, 'application/json');
+  const job = { hexes: r.hexes, sent: 0, id: r.id, name: `${encrypted ? 'Private file' : file.name} manifest` };
+  V.note((x) => { x.inscribing = job; });
+  const id = await sendChain(job);
+  V.note((x) => { delete x.asset; });
+  asset = null;
+  const li = document.createElement('li'); li.textContent = `Asset id: ${id}`; $('#in-done').appendChild(li);
+  msg('Sent. It counts as published once every part is confirmed on Dogecoin and the file has been rebuilt and checked. Keep the asset id.');
+}
+$('#in-private').addEventListener('change', () => { $('#in-files').value = ''; $('#in-sum').innerHTML = ''; $('#in-code-box').classList.add('hidden'); asset = null; insJobs = []; });
 $('#in-files').addEventListener('change', async (e) => {
-  insJobs = [];
+  insJobs = []; asset = null;
+  const one = e.target.files.length === 1 ? e.target.files[0] : null;
+  if ($('#in-private').checked && !one) { if (e.target.files.length) msg('Pick one private file at a time.', true); return; }
+  if (one && ($('#in-private').checked || one.size > W.INSCRIBE.maxBytes || (assetNote() && !INS_TYPES.includes(one.type)))) {
+    try { await pickAsset(one); } catch (err) { asset = null; msg(err.message, true); }
+    return;
+  }
   for (const f of [...e.target.files].slice(0, 20)) {
     const type = f.type || (f.name.endsWith('.glb') ? 'model/gltf-binary' : '');
     if (!INS_TYPES.includes(type)) { msg(`${f.name}: that file type can't be inscribed here.`, true); continue; }
@@ -609,6 +686,7 @@ $('#in-files').addEventListener('change', async (e) => {
 });
 $('#in-text').addEventListener('input', () => {
   const t = $('#in-text').value;
+  asset = null;
   insJobs = t.trim() ? [{ name: 'text', type: $('#in-type').value, data: new TextEncoder().encode(t) }] : [];
   insSummary();
 });
@@ -617,7 +695,7 @@ async function sendChain(job) {
     try {
       const r = await V.inscribe(job.hexes, myAddrs(), job.sent || 0);
       (r.txids || []).forEach((t, i) => V.labelTx(t, i === r.txids.length - 1 ? `Inscribed ${job.name || 'a Dogecoin asset'}` : 'Inscription (part)'));
-      V.note((n) => { delete n.inscribing; });
+      V.note((n) => { delete n.inscribing; if (job.part != null && n.asset && n.asset.ids.length === job.part) n.asset.ids.push(r.id); });
       return r.id;
     } catch (e) {
       job.sent = e.sent ?? job.sent; V.note((n) => { n.inscribing = job; });   // "Finish the last inscription" resumes here
@@ -629,6 +707,7 @@ async function sendChain(job) {
   }
 }
 $('#in-go').addEventListener('click', (e) => busy(e.target, async () => {
+  if (asset) return sendAsset();
   if (!insJobs.length) throw new Error('Pick a file or write some text first.');
   if (insJobs.some((j) => j.type === 'application/json')) for (const j of insJobs.filter((x) => x.type === 'application/json')) JSON.parse(new TextDecoder().decode(j.data));
   const c = await V.coins(keys.spend.address);
@@ -1035,10 +1114,13 @@ $('#mv-dl').addEventListener('click', () => {
 $('#mv-ok').addEventListener('change', (e) => { $('#mv-review').disabled = !(e.target.checked && moving?.saved); });
 $('#mv-review').addEventListener('click', (e) => busy(e.target, async () => {
   const from = [keys.spend, keys.vault].filter(Boolean), coins = [];
+  const stay = await T.staysBehind();
+  if (stay?.length && !confirm(`These DRC-20 balances can’t move this way and stay on the old address: ${stay.join(', ')}. To move them, go back and send them first. Move everything else now?`)) return;
   for (const k of from) for (const c of (await V.coins(k.address)).coins) coins.push({ ...c, address: k.address });
+  moving.dunes = coins.some((c) => c.dunes === true);
   moving.built = await W.buildSweep({ coins, keyOf: (a) => from.find((k) => k.address === a), toSpend: moving.keys.spend.address, toVault: moving.keys.vault.address });
   const s = $('#mv-sum'); s.textContent = '';
-  for (const [k, v] of [['Coins moved', String(coins.length)], ['Doginal coins → new vault', String(moving.built.doginalCoins)],
+  for (const [k, v] of [['Coins moved', String(coins.length)], ['Doginal and Dunes coins → new vault', String(moving.built.doginalCoins)],
     ['DOGE → new spending address', doge(moving.built.doge) + fiatText(moving.built.doge, ' ≈ ')], ['Network fee', doge(moving.built.fee)]]) {
     const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; s.append(dt, dd);
   }
@@ -1047,7 +1129,7 @@ $('#mv-review').addEventListener('click', (e) => busy(e.target, async () => {
 $('#mv-go').addEventListener('click', (e) => busy(e.target, async () => {
   if (!moving?.built) return;
   const own = [keys.spend.address, keys.vault?.address, moving.keys.spend.address, moving.keys.vault.address].filter(Boolean);
-  const r = await V.send(moving.built.hex, own, 'Moved everything to new keys');
+  const r = await V.send(moving.built.hex, own, 'Moved everything to new keys', { dunes: moving.dunes });
   const old = V.account();
   V.updateAccount((a) => { a.name = `${old.name} (old, moved)`.slice(0, 30); });
   V.save(moving.v, { asNew: true, name: old.name });
@@ -1186,4 +1268,6 @@ $('#tr2-propose').addEventListener('click', (e) => busy(e.target, async () => {
   await openTreasury(t.id); msg(t.m > 1 ? `Proposed and signed. It needs ${t.m - 1} more signature${t.m > 2 ? 's' : ''}.` : 'Proposed and signed. Send it when ready.');
 }));
 
+T.setup({ keys: () => keys, show, home, msg, doge, busy, insFee, sendChain, checkAddress, own: myAddrs,
+  sent: (id) => { $('#d-txid').textContent = id; $('#d-link').href = V.explorer(id); show('done'); } });
 start();

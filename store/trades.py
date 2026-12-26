@@ -115,6 +115,12 @@ def _check_coins(o, address):
             raise TradeError("Couldn't check that Doginal with the indexer right now, so it can't be traded yet. Try again later.")
         if it.get("id") not in ids:
             raise TradeError("One of those Doginals isn't on that coin.")
+        if walletchain.known_dunes(it["txid"], it["vout"]):
+            raise TradeError("One of those Doginals shares its coin with Dunes tokens. Send the Dunes away first.")
+    for f in o["funding"]:
+        on = walletchain.output_info(f["txid"], f["vout"])
+        if on and on["dunes"]:
+            raise TradeError("One of the DOGE coins in the offer holds Dunes tokens. Refresh and set the offer again.")
 
 
 def set_offer(pid, address, offer, ts, sig):
