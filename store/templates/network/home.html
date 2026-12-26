@@ -20,9 +20,13 @@
     <li>It shows a link and a code. Open the link and approve with ÐWallet. That address owns the node{% if payouts %} and receives the rewards{% endif %}.</li>
     <li>That's it. Your node connects outward to the network, so you don't open any ports on your router.</li>
   </ol>
+  <details class="net-more"><summary>Add a Doginals indexer (on trial)</summary>
+    <p class="small">ÐAWG, our own indexer, reads every Doginal, DRC-20 token and Dune from your node. It's on trial: the network doesn't use its answers yet, and an update may mean reading the chain again. It needs an SSD, and starts when Dogecoin Core has finished syncing.</p>
+    <div class="net-cmd"><code>{{ install_dawg }}</code><button class="btn sm ghost" type="button" data-copy="{{ install_dawg }}">Copy</button></div>
+  </details>
   <details class="net-more"><summary>What it runs and what it never does</summary>
     <ul class="small">
-      <li>Your Dogecoin node with its wallet turned off, the Doginals indexer (unless you choose node only), and a small agent.</li>
+      <li>Your Dogecoin node with its wallet turned off, a small agent, and a Doginals indexer only if you add one.</li>
       <li>The agent only answers read-only questions about the blockchain and Doginals. It can't reach your files or move any coins.</li>
       <li>Nothing else is shared unless you turn it on: <code>python3 ~/.dnode/dnode.py share --help</code>. Jobs run in a sealed sandbox with no network and no access to your files. <code>pause</code>, <code>resume</code> and <code>withdraw</code> work at any time.</li>
       <li>Points: one per second online at the chain tip, two with an up-to-date indexer. Nodes that give wrong answers stop earning.</li>

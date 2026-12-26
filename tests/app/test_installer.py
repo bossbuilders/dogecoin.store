@@ -9,7 +9,9 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -36,8 +38,22 @@ http.server.HTTPServer(("127.0.0.1", int(a[a.index("--port") + 1])), H).serve_fo
 '''
 
 
+class Core(BaseHTTPRequestHandler):
+    """Dogecoin Core's answer about how far it is."""
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        b = json.dumps({"result": {"blocks": self.server.at[0], "headers": self.server.at[1]}}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+
 @pytest.fixture
 def box(tmp_path):
+    core = HTTPServer(("127.0.0.1", 0), Core)
+    core.at = (6_515_000, 6_515_001)
+    threading.Thread(target=core.serve_forever, daemon=True).start()
     home, bin_ = tmp_path / "home", tmp_path / "bin"
     data = tmp_path / "drive"
     for d in (home / ".dnode", bin_, data):
@@ -46,18 +62,19 @@ def box(tmp_path):
         (bin_ / n).write_text(f"#!/bin/bash\n{body}\n"); (bin_ / n).chmod(0o755)
     (home / "fake-dawg").write_text(FAKE % sys.executable); (home / "fake-dawg").chmod(0o755)
     conf = data / "dogecoin.conf"
-    conf.write_text("server=1\ntxindex=1\nrpcuser=u\nrpcpassword=hunter2\n")
+    conf.write_text("server=1\ntxindex=1\nrpcuser=u\nrpcpassword=hunter2\nrpcport=%d\n" % core.server_port)
     (home / ".dnode/config.json").write_text(json.dumps({"signed": True, "node": "n1", "owner": "D", "hub": "h"}))
     agent = NODE / "dnode.py"
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
-    text = (NODE / "install.sh").read_text().replace("__STORE__", "http://store").replace("__AGENT_SHA256__", hashlib.sha256(agent.read_bytes()).hexdigest()).replace("DPORT=8090", f"DPORT={port}")
+    text = (NODE / "install.sh").read_text().replace("__STORE__", "http://store").replace("__AGENT_SHA256__", hashlib.sha256(agent.read_bytes()).hexdigest()).replace("DPORT=8090", f"DPORT={port}").replace("sleep 300", "sleep .2")
     (tmp_path / "install.sh").write_text(text)
     env = {"HOME": str(home), "PATH": f"{bin_}:/usr/bin:/bin:{os.path.dirname(sys.executable)}", "AGENT": str(agent), "REAL_CURL": shutil.which("curl") or "false", "USER": "x"}
 
     class Box:
         dn, drive, conf_file, dport = home / ".dnode", data, conf, port
         started = []
+        env = None
 
         def run(self, *a, ok=True):
             (home / "calls").write_text("")
@@ -84,15 +101,42 @@ def box(tmp_path):
 
         def status(self):
             return subprocess.run([sys.executable, str(home / ".dnode/dnode.py"), "status"], env=env, capture_output=True, text=True).stdout
-    b = Box(); b.started = []
+    b = Box(); b.started = []; b.core = core; b.env = env
     yield b
+    core.shutdown()
     for p in b.started:
         os.killpg(p.pid, signal.SIGKILL)
 
 
-def test_the_usual_install_is_unchanged(box):
+def test_nothing_chosen_means_just_the_node(box):
     out = box.run("--conf", box.conf_file)
-    assert (box.dn / "run-indexer.sh").is_file() and not (box.dn / "run-dawg.sh").exists() and "ÐAWG" not in out
+    assert not (box.dn / "run-indexer.sh").exists() and not (box.dn / "run-dawg.sh").exists() and "git" not in box.calls()
+    assert box.cfg()["no_indexer"] is True and "--indexer dawg" in out and "none (node only)" in box.status()
+    out = box.run("--indexer", "dawg")                                            # and one can be added later
+    assert (box.dn / "run-dawg.sh").is_file() and box.cfg()["no_indexer"] is False
+
+
+def test_the_indexer_waits_for_the_node(box):
+    out = box.run("--conf", box.conf_file, "--indexer", "dawg")
+    assert "starts by itself" in out
+    listening = lambda: socket.socket().connect_ex(("127.0.0.1", box.dport)) == 0  # noqa: E731
+    for at in ((5_446_708, 6_515_001), (0, 0), (2_000, 2_000), (6_514_900, 6_515_001)):       # behind, just begun, doesn't know better, nearly
+        box.core.at = at
+        p = subprocess.Popen(["bash", str(box.dn / "run-dawg.sh")], env=box.env, start_new_session=True, stdout=subprocess.PIPE, text=True)
+        box.started.append(p); time.sleep(.9)
+        assert not listening(), at
+        os.killpg(p.pid, signal.SIGKILL); assert "Waiting for Dogecoin Core: block" in p.stdout.read(); box.started.remove(p)
+    assert "when Dogecoin Core has finished" in box.status()
+    box.core.at = (6_515_001, 6_515_001)
+    box.start()
+    box.run("--now")
+    assert "core-ready" not in (box.dn / "run-dawg.sh").read_text()
+
+
+def test_a_computer_that_had_ord_keeps_it(box):
+    box.run("--conf", box.conf_file, "--indexer", "ord")
+    out = box.run()
+    assert "core-ready" in (box.dn / "run-indexer.sh").read_text() and not (box.dn / "run-dawg.sh").exists() and "ÐAWG" not in out
     c = box.cfg()
     assert c["indexer"] == "http://127.0.0.1:8080" and "dawg" not in c and c["no_indexer"] is False
 
@@ -133,7 +177,7 @@ def test_both_side_by_side(box):
 
 
 def test_adding_dawg_to_a_node_leaves_the_indexer_alone(box):
-    box.run("--conf", box.conf_file, "--data", box.drive / "dnode")
+    box.run("--conf", box.conf_file, "--data", box.drive / "dnode", "--indexer", "ord")
     ord_ = (box.dn / "run-indexer.sh").read_text()
     # ÐAWG already runs by hand, as on the first node
     (box.drive / "mine").mkdir()
@@ -152,4 +196,4 @@ def test_bad_choices(box):
 
 def test_the_dawg_version_is_pinned():
     s = (NODE / "install.sh").read_text()
-    assert re.search(r'^DAWG_REF="[0-9a-f]{40}"$', s, re.M) and "--locked --offline" in s
+    assert re.search(r'^DAWG_REF="[0-9a-f]{40}"', s, re.M) and "--locked --offline" in s

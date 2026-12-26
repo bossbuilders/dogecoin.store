@@ -30,7 +30,8 @@ def home():
         abort(404)
     return render_template("network/home.html", stats=network.stats(), payouts=settings.get("network_payouts_enabled"),
                            nodes=[network.public_node(r) for r in network.nodes()][:100],
-                           install=f"curl -fsSL {_base()}/network/install.sh | bash")
+                           install=f"curl -fsSL {_base()}/network/install.sh | bash",
+                           install_dawg=f"curl -fsSL {_base()}/network/install.sh | bash -s -- --indexer dawg")
 
 
 @bp.route("/join", methods=["GET", "POST"])

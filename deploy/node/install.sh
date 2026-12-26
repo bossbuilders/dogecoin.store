@@ -7,9 +7,11 @@
 # Options:
 #   --data DIR     Where to keep NEW node and indexer data (an external SSD is ideal). Default: Dogecoin's usual folder.
 #   --conf FILE    Your existing dogecoin.conf (default: the usual place, or DIR/dogecoin/dogecoin.conf with --data).
-#   --node-only    Connect just the node, without the Doginals indexer.
-#   --indexer KIND Which Doginals indexer: ord (default the first time, the one the network uses), dawg (ÐAWG, our own faster one, ON TRIAL:
-#                  the network doesn't use its answers yet), or both (ord answers, ÐAWG runs beside it so you can compare).
+#   --node-only    Connect just the node, without a Doginals indexer. This is what happens the first time if you choose nothing.
+#   --indexer KIND Also run a Doginals indexer: dawg (ÐAWG, our own fast one, ON TRIAL: the network doesn't use its answers yet),
+#                  ord (ord-dogecoin, the one the network uses; very slow on older computers), both (ord answers, ÐAWG runs
+#                  beside it so you can compare), or none. It starts reading once Dogecoin Core has finished syncing.
+#   --now          Let the indexer start right away instead, while Dogecoin Core is still syncing. Both get slower.
 #   --dawg-data DIR  Where ÐAWG keeps its data, or already has it. Default: next to the other indexer data.
 #   --name NAME    A name for this node on the network page.
 #   --yes          Let the installer ADD missing lines to an existing dogecoin.conf (it backs the file up first).
@@ -23,18 +25,19 @@ AGENT_SHA="__AGENT_SHA256__"
 ORD_REPO="https://github.com/bitcoinuniverseio/ord-dogecoin"
 ORD_REF="94d0cc8d9af58c2fc63087893f936add6c6fdae4"   # a fixed version, so every node builds the same code; change it only after testing a newer one
 DAWG_REPO="https://github.com/bossbuilders/dogecoin.store"
-DAWG_REF="361a9a6f5799205b81cdd6e0541b5d29a616d76f"
-DATA=""; CONF=""; NODE_ONLY=0; KIND=""; DAWG_DATA=""; NAME=""; YES=0
+DAWG_REF="05d8a11475641faf0e219f7a4aee3bf9c2b9ffb0"   # 0.5.0
+DATA=""; CONF=""; NODE_ONLY=0; KIND=""; DAWG_DATA=""; NAME=""; YES=0; NOW=0
 while [ $# -gt 0 ]; do case "$1" in
   --data) DATA="$2"; shift 2;; --conf) CONF="$2"; shift 2;; --node-only) NODE_ONLY=1; shift;;
-  --name) NAME="$2"; shift 2;; --yes) YES=1; shift;;
+  --name) NAME="$2"; shift 2;; --yes) YES=1; shift;; --now) NOW=1; shift;;
   --indexer) KIND="${2:-}"; shift 2;; --dawg-data) DAWG_DATA="${2:-}"; shift 2;; *) echo "Unknown option: $1"; exit 1;; esac; done
 
 if [ -z "$KIND" ]; then     # running it again keeps the choice made before
-  KIND=ord
-  if [ -f "$HOME/.dnode/run-dawg.sh" ]; then if [ -f "$HOME/.dnode/run-indexer.sh" ]; then KIND=both; else KIND=dawg; fi; fi
+  KIND=none
+  if [ -f "$HOME/.dnode/run-dawg.sh" ]; then if [ -f "$HOME/.dnode/run-indexer.sh" ]; then KIND=both; else KIND=dawg; fi
+  elif [ -f "$HOME/.dnode/run-indexer.sh" ]; then KIND=ord; fi
 fi
-case "$KIND" in ord|dawg|both) ;; *) echo "--indexer takes ord, dawg or both."; exit 1;; esac
+case "$KIND" in ord|dawg|both) ;; none) NODE_ONLY=1;; *) echo "--indexer takes dawg, ord, both or none."; exit 1;; esac
 case "$DAWG_DATA" in ""|/*) ;; *) echo "--dawg-data needs a full path, starting with /."; exit 1;; esac
 
 say() { printf '\n== %s\n' "$*"; }
@@ -151,6 +154,10 @@ PL
 saved() {  # saved SCRIPT SED: a setting from a script made by an earlier run, or nothing
   if [ -f "$BN/$1" ]; then sed -n "$2" "$BN/$1" | tail -n1; fi
 }
+core_wait() {  # the line that makes an indexer wait for Dogecoin Core: reading the chain twice at once slows both down a lot
+  if [ $NOW = 1 ]; then echo "# Started with --now: it doesn't wait for Dogecoin Core to finish syncing."
+  else echo "until python3 \"$BN/dnode.py\" core-ready --conf \"$CONF\"; do sleep 300; done"; fi
+}
 newfile() {  # newfile PATH: fail instead of overwriting something that isn't ours
   if [ -f "$1" ] && ! grep -q 'Ðnode' "$1"; then stop "$1 already exists and isn't ours; not touching it."; fi
 }
@@ -212,6 +219,7 @@ if [ $NODE_ONLY = 0 ] && [ $KIND != dawg ]; then
 until [ -d "$DATADIR" ] && [ -d "$IDX_HOME" ]; do sleep 30; done
 U=\$(grep -E '^[[:space:]]*rpcuser[[:space:]]*=' "$CONF" | tail -n1 | cut -d= -f2- | tr -d ' \r')
 P=\$(grep -E '^[[:space:]]*rpcpassword[[:space:]]*=' "$CONF" | tail -n1 | cut -d= -f2- | tr -d ' \r')
+$(core_wait)
 export RUST_LOG=warn SUBSIDIES_PATH="$SUBS" STARTING_SATS_PATH="$SATS"
 exec nice -n 10 "$ORD" --rpc-url="http://\$U:\$P@127.0.0.1:$RPCPORT" --data-dir="$IDX_HOME/data" \\
   --first-inscription-height=4609723 --index-transactions server --http --address=127.0.0.1 --http-port=$PORT
@@ -250,6 +258,7 @@ if [ $NODE_ONLY = 0 ] && [ $KIND != ord ]; then
 #!/bin/bash
 # Ðnode: ÐAWG, our own Doginals indexer (on trial), on this computer only (127.0.0.1:$DPORT).
 until [ -d "$DATADIR" ] && [ -d "$DAWG_DATA" ]; do sleep 30; done
+$(core_wait)
 exec nice -n 10 "$DAWG_HOME/dawg" run --conf "$CONF" --data "$DAWG_DATA" --port $DPORT
 RUN
   chmod 700 "$BN/run-dawg.sh"
@@ -263,7 +272,7 @@ RUN
   if [ $KIND = dawg ]; then
     IDX_URL="$DAWG_URL"
     echo "Your node is connected, but the network won't use ÐAWG's answers until its trial is over."
-    if [ -f "$BN/run-indexer.sh" ]; then echo "The other indexer is still installed and running; nothing was removed."; fi
+    if [ -f "$BN/run-indexer.sh" ]; then echo "The other indexer (ord) is still installed; nothing about it was changed."; fi
   else
     echo "Compare the two at any time:  \"$DAWG_HOME/dawg\" compare --data \"$DAWG_DATA\" --ord $IDX_URL"
   fi
@@ -296,7 +305,8 @@ cat <<MSG
 Your node is part of Ðnode: $STORE/network/
   Status:    python3 ~/.dnode/dnode.py status
   Logs:      ~/.dnode/logs/
-The first sync of the Dogecoin chain takes a day or more; the indexer then catches up (can take much longer on
-older computers). The network starts using your indexer once it has caught up.
+The first sync of the Dogecoin chain takes from a day to a few weeks, depending on the computer.
 Keep this computer awake and plugged in.
 MSG
+if [ $NODE_ONLY = 1 ]; then echo "You can add our Doginals indexer (on trial) later: run this again with --indexer dawg"
+elif [ $NOW = 0 ]; then echo "The indexer starts by itself when that's finished."; fi

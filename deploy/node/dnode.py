@@ -34,7 +34,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
 PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
@@ -876,6 +876,30 @@ def cmd_run(a):
         wait = min(wait * 2, 120)
 
 
+CHAIN_AT_LEAST = 6_500_000            # Dogecoin passed this block in December 2026: anything lower is a node that has only begun
+
+
+def core_progress(cfg):
+    """(blocks, headers) of the local node, or None when it doesn't answer."""
+    r = rpc(cfg, "getblockchaininfo")
+    if not isinstance(r, dict) or type(r.get("blocks")) is not int or type(r.get("headers")) is not int:
+        return None
+    return r["blocks"], r["headers"]
+
+
+def core_done(p):
+    return p is not None and p[1] >= CHAIN_AT_LEAST and p[0] >= p[1] - 50
+
+
+def cmd_core_ready(a):
+    """For the indexers' start scripts: succeeds once Dogecoin Core has read the whole chain."""
+    p = core_progress({"conf": a.conf, "datadir": os.path.dirname(a.conf)})
+    if core_done(p):
+        return
+    print(f"Waiting for Dogecoin Core: block {p[0]} of {max(p[1], CHAIN_AT_LEAST)}" if p else "Waiting for Dogecoin Core to answer", flush=True)
+    sys.exit(1)
+
+
 def cmd_status(a):
     cfg = load()
     if not cfg.get("token") and not cfg.get("signed"):
@@ -890,7 +914,8 @@ def cmd_status(a):
     if cfg.get("no_indexer"):
         print("Indexer: none (node only)")
     elif idx is None:
-        print("Indexer: not answering")
+        p = core_progress(cfg)
+        print("Indexer: not answering" + ("" if p is None or core_done(p) else " (it starts when Dogecoin Core has finished syncing)"))
     else:
         print(f"Indexer height: {idx}" + (f" ({max(0, node - idx)} blocks behind your node)" if node is not None else "")
               + (" · ÐAWG, on trial: the network doesn't use its answers yet" if _indexer.get("kind") == "dawg" else ""))
@@ -1006,12 +1031,13 @@ def main():
     c.add_argument("--on-battery", choices=("yes", "no")); c.add_argument("--min-battery", type=int)
     c.add_argument("--jobs", help="job types to accept, separated by commas, or all, or none")
     c.add_argument("--off", action="store_true", help="share nothing")
+    s = sub.add_parser("core-ready"); s.add_argument("--conf", required=True)
     s = sub.add_parser("set")
     for k in ("conf", "datadir", "indexer", "dawg"):
         s.add_argument("--" + k)
     s.add_argument("--no-indexer", choices=("yes", "no"))
     a = ap.parse_args()
-    {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "share": cmd_share, "rebuild": cmd_rebuild,
+    {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "core-ready": cmd_core_ready, "share": cmd_share, "rebuild": cmd_rebuild,
      "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw}[a.cmd](a)
 
 
