@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Installs an approved release on the production server. Runs as root.
+#   dogestore-deploy release <tag> <commit>   install it (started by GitHub Actions through dogestore-deploy-gate)
+#   dogestore-deploy rollback                 go back to the release before the last deploy
+#   dogestore-deploy status                   what is running
+#   dogestore-deploy boot                     at every start of the VM: set the server up with the installed release
+# Output is short because the repository's Actions logs are public. Details: /var/log/dogestore-deploy.log
+set -euo pipefail
+APP="${APP:-/opt/dogecoin-store}" ETC="${ETC:-/etc/dogecoin-store}" STATE="${STATE:-/var/lib/dogestore-deploy}"
+LOG="${LOG:-/var/log/dogestore-deploy.log}" URL="${URL:-http://127.0.0.1:5080}" HOST="${HOST:-dogecoin.store}" WAIT="${WAIT:-3}"
+SELF="$(readlink -f "$0")"
+say() { echo "$*"; echo "$(date -Is) $*" >> "$LOG"; }
+die() { say "STOP: $*"; exit 1; }
+git_() { sudo -u dogestore git -C "$APP" "$@"; }
+flask_in() { # flask_in FOLDER PYTHON [NAME=VALUE...] -- args
+  local dir="$1" py="$2"; shift 2; local extra=(); while [ "$1" != "--" ]; do extra+=("$1"); shift; done; shift
+  # shellcheck disable=SC2046
+  (cd "$dir" && sudo -u dogestore env $(grep -v '^#' "$ETC/store.env" | xargs) "${extra[@]}" "$py" -m flask --app store.app "$@")
+}
+current() { git_ describe --tags --exact-match HEAD 2>/dev/null || git_ rev-parse --short HEAD; }
+healthy() { # five good answers in a row, within about a minute and a half
+  local ok=0 path
+  for _ in $(seq 1 30); do
+    ok=$((ok + 1))
+    for path in /healthz / /dogecoin-payments; do
+      curl -fsS -m 10 -o /dev/null -H "Host: $HOST" -H 'X-Forwarded-Proto: https' "$URL$path" 2>> "$LOG" || ok=0
+    done
+    [ "$ok" -ge 5 ] && return 0
+    sleep "$WAIT"
+  done
+  return 1
+}
+restart_all() {
+  systemctl daemon-reload; systemctl restart dogecoin-store || true
+  for s in dogeworld-realtime dnode-hub; do if systemctl is-enabled -q "$s" 2>/dev/null; then systemctl restart "$s" || say "warning: $s did not restart"; fi; done
+}
+put_back() { # code and packages only. The database keeps its new columns and tables, so no order is ever lost.
+  git_ checkout -q --force "refs/tags/$1" && sudo -u dogestore "$APP/.venv/bin/pip" install -q -r "$APP/requirements.txt" >> "$LOG" 2>&1 || return 1
+  cp "$APP"/deploy/systemd/* /etc/systemd/system/ 2>> "$LOG" || true
+  restart_all; healthy || return 1
+  echo "$1" > "$STATE/release"
+}
+
+release() {
+  local tag="${1:-}" commit="${2:-}" old new dir py
+  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "not a release name"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "not a commit"
+  grep -q '^STORE_ENV=production' "$ETC/store.env" || die "this isn't the production server"
+  old="$(current)"
+  [[ "$old" =~ ^v[0-9.]+$ ]] || die "the server isn't on a release ($old)"
+  [ -z "$(git_ status --porcelain --untracked-files=no)" ] || die "files were changed by hand on the server"
+  git_ fetch -q --tags origin >> "$LOG" 2>&1 || die "could not reach GitHub"
+  new="$(git_ rev-parse -q --verify "refs/tags/$tag^{commit}")" || die "there is no release $tag"
+  [ "$new" = "$commit" ] || die "$tag isn't the commit that was approved"
+  git_ merge-base --is-ancestor "$new" origin/main || die "$tag isn't part of main"
+  if [ "$old" = "$tag" ]; then healthy || die "$tag is installed but not healthy"; echo "$tag" > "$STATE/release"; say "$tag is already running"; return 0; fi
+  say "1/5 $old -> $tag"
+
+  # Try the new release on a copy of the database, away from the live store.
+  dir="$(sudo -u dogestore mktemp -d /var/tmp/dogestore-try-XXXXXX)"; trap 'rm -rf "'"$dir"'"' EXIT
+  sudo -u dogestore mkdir "$dir/app" "$dir/data"
+  git_ archive "$new" | sudo -u dogestore tar -x -C "$dir/app"
+  py="$APP/.venv/bin/python"
+  if ! cmp -s "$APP/requirements.txt" "$dir/app/requirements.txt"; then
+    sudo -u dogestore python3 -m venv "$dir/venv"; sudo -u dogestore "$dir/venv/bin/pip" install -q -r "$dir/app/requirements.txt" >> "$LOG" 2>&1 || die "new packages don't install"
+    py="$dir/venv/bin/python"
+  fi
+  local data; data="$(sed -n 's/^STORE_DATA_DIR=//p' "$ETC/store.env")"
+  sudo -u dogestore "$py" - "$data/store.sqlite" "$dir/data/store.sqlite" >> "$LOG" 2>&1 <<'PY' || die "could not copy the database"
+import sqlite3, sys
+a, b = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True), sqlite3.connect(sys.argv[2])
+a.backup(b); assert b.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+PY
+  flask_in "$dir/app" "$py" "STORE_DATA_DIR=$dir/data" -- init-db >> "$LOG" 2>&1 || die "the new release can't upgrade a copy of the database. Nothing changed."
+  # shellcheck disable=SC2046
+  (cd "$dir/app" && sudo -u dogestore env $(grep -v '^#' "$ETC/store.env" | xargs) "STORE_DATA_DIR=$dir/data" "$py" - "$HOST") >> "$LOG" 2>&1 <<'PY' || die "the new release doesn't start on a copy of the database. Nothing changed."
+import sys
+from store.app import create_app
+c = create_app().test_client()
+for path in ("/healthz", "/", "/dogecoin-payments"):
+    r = c.get(path, base_url=f"https://{sys.argv[1]}")
+    assert r.status_code == 200, (path, r.status_code)
+PY
+  say "2/5 tried on a copy of the database: ok"
+
+  flask_in "$APP" "$APP/.venv/bin/python" -- backup >> "$LOG" 2>&1 || die "the backup failed. Nothing changed."
+  say "3/5 database backed up"
+
+  git_ show "$new:deploy/gce/vm-setup.sh" > "$STATE/vm-setup.sh"
+  if STORE_RELEASE="$tag" bash "$STATE/vm-setup.sh" >> "$LOG" 2>&1 && [ "$(git_ rev-parse HEAD)" = "$new" ]; then
+    say "4/5 installed"
+    if healthy; then echo "$old" > "$STATE/previous"; echo "$tag" > "$STATE/release"; say "5/5 healthy: $tag is live"; return 0; fi
+  fi
+  say "the new release isn't healthy; going back to $old"
+  if put_back "$old"; then die "$old is running again. See $LOG on the server."; fi
+  die "$old did not come back healthy either. Check the server now."
+}
+
+rollback() {
+  local to; to="$(cat "$STATE/previous" 2>/dev/null)" || die "no earlier release is known"
+  say "going back to $to"; put_back "$to" || die "$to isn't healthy"; say "$to is live"
+}
+
+boot() { # replaces the VM's own startup script, which only knows the release named in the VM's metadata
+  local tag; tag="$(cat "$STATE/release" 2>/dev/null)" || tag="$(current)"
+  say "boot: $tag"
+  git_ show "refs/tags/$tag:deploy/gce/vm-setup.sh" > "$STATE/vm-setup.sh"
+  STORE_RELEASE="$tag" bash "$STATE/vm-setup.sh" >> "$LOG" 2>&1
+}
+
+[ "$(id -u)" = 0 ] || { echo "run it with sudo"; exit 1; }
+mkdir -p "$STATE"; touch "$LOG"; chmod 640 "$LOG"
+case "${1:-}" in
+  status) echo "running: $(current)"; echo "before it: $(cat "$STATE/previous" 2>/dev/null || echo unknown)"; systemctl is-active dogecoin-store || true ;;
+  release|rollback)
+    # In a unit of its own, so a dropped connection can't stop it halfway.
+    if [ -z "${DOGESTORE_UNIT:-}" ]; then exec systemd-run --quiet --collect --wait --pipe --unit=dogestore-deploy --setenv=DOGESTORE_UNIT=1 "$SELF" "$@"; fi
+    exec 9> "$STATE/lock"; flock -n 9 || die "another deploy is running"
+    cmd="$1"; shift; "$cmd" "$@" ;;
+  boot) exec 9> "$STATE/lock"; flock -w 900 9 || die "a deploy is still running"; boot ;;
+  *) echo "usage: dogestore-deploy release <tag> <commit> | rollback | status | boot"; exit 2 ;;
+esac

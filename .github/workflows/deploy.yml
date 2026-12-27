@@ -1,0 +1,57 @@
+name: Deploy the store
+
+# Publishing a release (v1.2.3) starts this. It waits for approval in the "production" environment, then the server
+# installs that release: see docs/DEPLOY.md. Merging to main never deploys the store.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: store-production
+  cancel-in-progress: false
+
+jobs:
+  approval-is-set-up:
+    runs-on: ubuntu-latest
+    steps:
+      - name: The production environment must ask a person first
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N="$(gh api "repos/$GITHUB_REPOSITORY/environments/production" --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length')" || N=0
+          [ "${N:-0}" -ge 1 ] 2>/dev/null || { echo "::error::Setup isn't finished: add Required reviewers to the production environment (docs/DEPLOY.md), then re-run."; exit 1; }
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: python3 -m pytest tests/app -q
+
+  deploy:
+    needs: [approval-is-set-up, test]
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - name: Install the release on the server
+        env:
+          ACCESS: ${{ secrets.STORE_DEPLOY_ACCESS }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          [ -n "$ACCESS" ] || { echo "The secret STORE_DEPLOY_ACCESS is missing from the production environment"; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a release name"; exit 1; }
+          umask 077; D="$(mktemp -d)"; trap 'rm -rf "$D"' EXIT
+          printf '%s' "$ACCESS" | tr -d ' \r\n\t' | base64 -d > "$D/all" || { echo "STORE_DEPLOY_ACCESS was not copied whole"; exit 1; }
+          IP="$(sed -n 1p "$D/all")"; sed -n 2p "$D/all" > "$D/known"; sed -n '3,$p' "$D/all" > "$D/key"
+          ssh-keygen -y -f "$D/key" > /dev/null 2>&1 || { echo "STORE_DEPLOY_ACCESS was not copied whole"; exit 1; }
+          ssh -i "$D/key" -o UserKnownHostsFile="$D/known" -o StrictHostKeyChecking=yes -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o ConnectTimeout=20 -o ServerAliveInterval=15 "storedeploy@$IP" "release $TAG $GITHUB_SHA"

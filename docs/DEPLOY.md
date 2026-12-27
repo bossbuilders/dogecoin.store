@@ -50,7 +50,27 @@ sudo certbot --nginx -d dogecoin.store -d www.dogecoin.store && sudo systemctl r
 * **Own Dogecoin node (optional):** set `STORE_CHAIN_ADAPTERS=rpc` or `blockcypher,rpc`, and import the receiving address watch-only:
   `dogecoin-cli importaddress <address> "dogecoin.store" true` (rescans).
 
-### Updating (approved releases only)
+### Updating production from GitHub
+
+Merging to `main` never changes the store. Publishing a GitHub release named like `v0.11.13` starts the **Deploy the store**
+workflow. It runs the tests, waits for approval in the `production` environment, then the server (`deploy/server/dogestore-deploy`):
+
+1. checks that the release is the approved commit, is part of `main`, and that nobody changed files on the server by hand;
+2. tries it on a copy of the database. If that fails, nothing changes;
+3. backs up the database, installs the release with its own `vm-setup.sh`, and restarts the store;
+4. needs five healthy checks in a row. Otherwise it puts the last release back by itself.
+
+Going back changes code, not data: the database keeps its new tables, so no order is lost. A migration must therefore only add.
+
+On the server: `sudo dogestore-deploy status`, `sudo dogestore-deploy rollback`, and details in `/var/log/dogestore-deploy.log`.
+After setup, the installed release is what starts after a reboot, whatever the VM's `release` metadata says. Don't run
+`google_metadata_script_runner startup` by hand: it still uses the metadata.
+
+**One-time setup.** Run `deploy/server/setup-github-deploy.sh` on the server. It prints one line. In GitHub, open Settings >
+Environments, make `production`, turn on Required reviewers and add yourself, then add the line as the environment secret
+`STORE_DEPLOY_ACCESS`. The key can only start a deploy or show its status. Without a reviewer, the workflow stops before it deploys.
+
+### Updating by hand (approved releases only)
 
 ```bash
 cd /opt/dogecoin-store && sudo -u dogestore .venv/bin/flask --app store.app backup   # always back up first

@@ -12,7 +12,7 @@ md() { curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/c
 ENVN="$(md attributes/store-env)"; ENVN="${ENVN:-staging}"
 HOST="$(md attributes/store-host)"; HOST="${HOST:-staging.dogecoin.store}"
 BRANCH="$(md attributes/setup-branch)"; BRANCH="${BRANCH:-main}"
-RELEASE="$(md attributes/release)"
+RELEASE="${STORE_RELEASE:-$(md attributes/release)}"   # dogestore-deploy (deploys from GitHub) names the release itself
 APP=/opt/dogecoin-store DATA=/var/lib/dogecoin-store ETC=/etc/dogecoin-store
 if [ "$ENVN" = "production" ] && [ -z "$RELEASE" ]; then
   echo "production needs an approved release tag in metadata 'release'; refusing to deploy"; exit 1
