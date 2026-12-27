@@ -68,7 +68,7 @@ After setup, the installed release is what starts after a reboot, whatever the V
 
 **One-time setup.** Run `deploy/server/setup-github-deploy.sh` on the server. It prints one line. In GitHub, open Settings >
 Environments, make `production`, turn on Required reviewers and add yourself, then add the line as the environment secret
-`STORE_DEPLOY_ACCESS`. The key can only start a deploy or show its status. Without the reviewer, a release deploys unasked.
+`STORE_DEPLOY_ACCESS`. The key can only start a deploy or show its status. Without a reviewer, the workflow stops before it deploys.
 
 ### Updating by hand (approved releases only)
 

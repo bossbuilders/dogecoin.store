@@ -8,12 +8,23 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: store-production
   cancel-in-progress: false
 
 jobs:
+  approval-is-set-up:
+    runs-on: ubuntu-latest
+    steps:
+      - name: The production environment must ask a person first
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N="$(gh api "repos/$GITHUB_REPOSITORY/environments/production" --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length')" || N=0
+          [ "${N:-0}" -ge 1 ] 2>/dev/null || { echo "::error::Setup isn't finished: add Required reviewers to the production environment (docs/DEPLOY.md), then re-run."; exit 1; }
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -25,7 +36,7 @@ jobs:
       - run: python3 -m pytest tests/app -q
 
   deploy:
-    needs: test
+    needs: [approval-is-set-up, test]
     if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     environment: production

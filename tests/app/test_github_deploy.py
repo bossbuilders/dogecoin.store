@@ -31,7 +31,7 @@ def test_key_can_do_nothing_else(tmp_path, command):
 
 def test_only_a_published_release_deploys_and_it_waits_for_approval():
     w = (ROOT / ".github/workflows/deploy.yml").read_text()
-    assert "types: [published]" in w and "environment: production" in w and "needs: test" in w
+    assert "types: [published]" in w and "environment: production" in w and "needs: [approval-is-set-up, test]" in w
     assert "\n  push:" not in w and "pull_request" not in w
 
 
