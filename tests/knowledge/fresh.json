@@ -1,0 +1,242 @@
+[
+ {
+  "article": "pay",
+  "question": "I'm on the payment page, what now?"
+ },
+ {
+  "article": "pay-window",
+  "question": "My order expired before I could send the DOGE"
+ },
+ {
+  "article": "confirmations",
+  "question": "When will my order show as paid?"
+ },
+ {
+  "article": "wrong-amount",
+  "question": "I accidentally sent less than the total"
+ },
+ {
+  "article": "checkout-costs",
+  "question": "What is the ecosystem fee?"
+ },
+ {
+  "article": "only-doge",
+  "question": "Can I use PayPal or Visa?"
+ },
+ {
+  "article": "guest",
+  "question": "Can I shop without signing up?"
+ },
+ {
+  "article": "track",
+  "question": "How do I check my parcel's status?"
+ },
+ {
+  "article": "shipping",
+  "question": "Which countries can you deliver to?"
+ },
+ {
+  "article": "refunds",
+  "question": "The mug arrived smashed"
+ },
+ {
+  "article": "never-share-keys",
+  "question": "An admin messaged me asking for my WIF"
+ },
+ {
+  "article": "sell",
+  "question": "I'd like to become a merchant"
+ },
+ {
+  "article": "ads",
+  "question": "How do I get a banner on your homepage?"
+ },
+ {
+  "article": "tips",
+  "question": "Where do tips go?"
+ },
+ {
+  "article": "dtag",
+  "question": "How do stakeholders get their share from a QR code?"
+ },
+ {
+  "article": "wallet-what",
+  "question": "Who holds my private keys?"
+ },
+ {
+  "article": "wallet-recover",
+  "question": "I can't remember my wallet password"
+ },
+ {
+  "article": "wallet-backup",
+  "question": "Where should I store my key file?"
+ },
+ {
+  "article": "wallet-import",
+  "question": "How do I import a DogeKey file?"
+ },
+ {
+  "article": "wallet-send",
+  "question": "Can a transaction be reversed?"
+ },
+ {
+  "article": "wallet-fees",
+  "question": "How much is the network fee?"
+ },
+ {
+  "article": "wallet-limits",
+  "question": "Why was my 2000 DOGE payment refused?"
+ },
+ {
+  "article": "wallet-vault",
+  "question": "What is the vault for?"
+ },
+ {
+  "article": "wallet-passkey",
+  "question": "Does it work with my fingerprint?"
+ },
+ {
+  "article": "wallet-lock",
+  "question": "I keep getting logged out of the wallet"
+ },
+ {
+  "article": "wallet-compromised",
+  "question": "Someone saw my passphrase"
+ },
+ {
+  "article": "wallet-shared",
+  "question": "How does a 2 of 3 wallet work?"
+ },
+ {
+  "article": "wallet-sign",
+  "question": "A site wants me to sign something, is that dangerous?"
+ },
+ {
+  "article": "wallet-install",
+  "question": "How do I put the wallet on my home screen?"
+ },
+ {
+  "article": "doginal-what",
+  "question": "What does inscribing mean?"
+ },
+ {
+  "article": "inscribe",
+  "question": "How do I mint an image on Dogecoin?"
+ },
+ {
+  "article": "doginal-protect",
+  "question": "Why are some of my coins kept aside?"
+ },
+ {
+  "article": "market-buy",
+  "question": "How do I buy an NFT?"
+ },
+ {
+  "article": "market-sell",
+  "question": "Can I sell with a price that drops over time?"
+ },
+ {
+  "article": "auction",
+  "question": "Someone outbid me in the last minute"
+ },
+ {
+  "article": "trade",
+  "question": "How do trade rooms work?"
+ },
+ {
+  "article": "tokens",
+  "question": "Does the wallet support Dunes?"
+ },
+ {
+  "article": "studio",
+  "question": "Can I set how rare each trait is?"
+ },
+ {
+  "article": "world-enter",
+  "question": "How do I start playing?"
+ },
+ {
+  "article": "world-move",
+  "question": "What are the keyboard controls for walking?"
+ },
+ {
+  "article": "world-doginal",
+  "question": "Which NFTs can my character wear?"
+ },
+ {
+  "article": "games",
+  "question": "Where is the arcade?"
+ },
+ {
+  "article": "game-pass",
+  "question": "Do ranked matches cost anything?"
+ },
+ {
+  "article": "no-winnings",
+  "question": "Are there cash prizes?"
+ },
+ {
+  "article": "fight-club",
+  "question": "How long is a fight?"
+ },
+ {
+  "article": "land",
+  "question": "Can I build a house on my plot?"
+ },
+ {
+  "article": "city",
+  "question": "How many players fit in a city?"
+ },
+ {
+  "article": "world-report",
+  "question": "How do I mute a player?"
+ },
+ {
+  "article": "dnode-install",
+  "question": "Does it work on Windows?"
+ },
+ {
+  "article": "dnode-rewards",
+  "question": "When will node payouts start?"
+ },
+ {
+  "article": null,
+  "question": "Who is Satoshi Nakamoto?"
+ },
+ {
+  "article": null,
+  "question": "Can I get a job at your company?"
+ },
+ {
+  "article": null,
+  "question": "Do you sell gift cards?"
+ },
+ {
+  "article": null,
+  "question": "What's the best crypto to buy right now?"
+ },
+ {
+  "article": null,
+  "question": "Can I play Fortnite here?"
+ },
+ {
+  "article": null,
+  "question": "What's your opinion on the election?"
+ },
+ {
+  "article": null,
+  "question": "Is there a mobile game for Nintendo Switch?"
+ },
+ {
+  "article": null,
+  "question": "Can I borrow DOGE from the store?"
+ },
+ {
+  "article": null,
+  "question": "Do you have a store in Montreal I can visit?"
+ },
+ {
+  "article": null,
+  "question": "What time does customer support open?"
+ }
+]
