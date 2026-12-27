@@ -80,6 +80,21 @@ sudo systemctl restart dogecoin-store           # migrations run on start
 curl -fsS https://dogecoin.store/healthz
 ```
 
+### Google Cloud server: where the setup script comes from
+
+The server runs `deploy/gce/vm-setup.sh` as root at every start. On production it must come from the approved release, so
+nothing merged to a branch can reach the server before it's released. `create-staging.sh` sets new servers up this way.
+To check a server, run this on it:
+
+```bash
+curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/attributes/startup-script
+```
+
+It should build the address from the `release` setting (`refs/tags/...`), not name a branch. If it names one, replace the
+VM's startup script (VM instances > the server > Edit) with the `BOOT` text in `deploy/gce/create-staging.sh`. Saving
+restarts nothing. A change to `vm-setup.sh` therefore needs a release, and going back to an older release also brings back
+its setup script.
+
 ## Mac fallback host
 
 For keeping the store up if both cloud hosts are unavailable.

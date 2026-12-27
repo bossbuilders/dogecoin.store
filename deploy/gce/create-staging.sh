@@ -8,7 +8,22 @@ REGION="${2:-us-east1}"
 ZONE="${REGION}-b"
 NAME=dogecoin-store-staging
 BRANCH="${DSTORE_SETUP_BRANCH:-main}"
-SETUP_URL="https://raw.githubusercontent.com/bossbuilders/dogecoin.store/${BRANCH}/deploy/gce/vm-setup.sh"
+
+# What the server runs at every start. With `release` set in its metadata (production), the setup script comes from
+# that approved release, never from a branch. Without it (staging), it comes from the branch staging follows.
+STARTUP="$(mktemp)"
+trap 'rm -f "$STARTUP"' EXIT
+cat > "$STARTUP" <<'BOOT'
+#!/bin/bash
+set -euo pipefail
+md() { curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1" 2>/dev/null || true; }
+RELEASE="$(md release)"; BRANCH="$(md setup-branch)"
+if [ -n "$RELEASE" ]; then REF="refs/tags/$RELEASE"
+elif [ "$(md store-env)" = "production" ]; then echo "production needs an approved release in metadata 'release'; not running setup" >&2; exit 1
+else REF="refs/heads/${BRANCH:-main}"; fi
+curl -fsSL "https://raw.githubusercontent.com/bossbuilders/dogecoin.store/$REF/deploy/gce/vm-setup.sh" -o /root/vm-setup.sh
+bash /root/vm-setup.sh
+BOOT
 
 gcloud config set project "$PROJECT" >/dev/null
 echo "Enabling Compute Engine (can take a minute)..."
@@ -30,8 +45,8 @@ if ! gcloud compute instances describe "$NAME" --zone "$ZONE" >/dev/null 2>&1; t
     --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud \
     --boot-disk-size 30GB --boot-disk-type pd-standard \
     --address "$IP" --tags dogecoin-store \
-    --metadata "store-host=staging.dogecoin.store,setup-branch=${BRANCH},startup-script=#!/bin/bash
-curl -fsSL ${SETUP_URL} -o /root/vm-setup.sh && bash /root/vm-setup.sh"
+    --metadata "store-host=staging.dogecoin.store,setup-branch=${BRANCH}" \
+    --metadata-from-file "startup-script=${STARTUP}"
 fi
 
 cat <<MSG
