@@ -11,26 +11,18 @@ Guardrails: kill switch (settings.dogeai_enabled), monthly token budget, per-use
 tool results passed as data, every call logged in dogeai_usage, decisions in audit_log.
 """
 import json
-import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 
 from flask import current_app
 
-from . import delivery, settings
+from . import ai_gateway, delivery, settings
+from .ai_gateway import DogeAIError, _anth_first, _oai_first, models, provider  # noqa: F401  (also used from here by other modules)
 from .db import execute, now, query
 
 MAX_TOOL_ROUNDS = 6
 HISTORY_TURNS = 16
 PAID = ("paid", "processing", "shipped", "delivered")
 KOINU = 100_000_000
-
-
-class DogeAIError(Exception):
-    def __init__(self, message, code="error"):
-        super().__init__(message)
-        self.code = code
 
 
 # ---------------- identity ----------------
@@ -306,148 +298,28 @@ def _check_allowed(mode):
         raise DogeAIError("DogeAI has used this month's AI budget. Raise it in Admin → Settings.", "budget")
     if mode == "guide" and b["guide_used"] >= b["guide_cap"]:
         raise DogeAIError("DogeAI is out of breath for this month. Try again next month!", "budget")
-    if not _has_key() and not current_app.config.get("DOGEAI_TRANSPORT"):
+    if not ai_gateway.ready():
         raise DogeAIError("DogeAI isn't connected to its AI brain yet (no AI key on the server).", "not_configured")
 
 
-def _log_usage(user_id, mode, model, usage, tool_calls, ok=True, error=""):
-    execute("INSERT INTO dogeai_usage(at, user_id, mode, model, input_tokens, output_tokens, tool_calls, ok, error) VALUES (?,?,?,?,?,?,?,?,?)",
+def _log_usage(user_id, mode, model, usage, tool_calls, ok=True, error="", via=None):
+    execute("INSERT INTO dogeai_usage(at, user_id, mode, model, input_tokens, output_tokens, tool_calls, ok, error, provider, cost_microusd) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (now(), user_id, mode, model, int(usage.get("input_tokens", 0)), int(usage.get("output_tokens", 0)),
-             tool_calls, 1 if ok else 0, error[:300]))
+             tool_calls, 1 if ok else 0, error[:300], via or provider(), ai_gateway.cost_microusd(model, usage)))
 
 
-# ---------------- providers ----------------
-# Two providers behind one loop: Anthropic (Messages API) and OpenAI (Responses API).
-# DOGEAI_PROVIDER picks one; if unset, whichever key is configured wins (Anthropic first).
-def provider():
-    cfg = current_app.config
-    p = (cfg.get("DOGEAI_PROVIDER") or "").lower()
-    if p in ("anthropic", "openai"):
-        return p
-    if cfg.get("DOGEAI_API_KEY"):
-        return "anthropic"
-    if cfg.get("DOGEAI_OPENAI_API_KEY"):
-        return "openai"
-    return "anthropic"
+def spending_this_month():
+    """Per provider and model: calls, tokens and estimated cost in US dollars (None if a price isn't known)."""
+    rows = query("SELECT provider, model, COUNT(*) calls, SUM(1-ok) failed, SUM(input_tokens+output_tokens) tokens, SUM(cost_microusd) cost, "
+                 "SUM(cost_microusd IS NULL AND input_tokens+output_tokens>0) unpriced FROM dogeai_usage WHERE at>=? "
+                 "GROUP BY provider, model ORDER BY tokens DESC", (month_start(),))
+    return [{"provider": ai_gateway.PROVIDERS[r["provider"]].label if r["provider"] in ai_gateway.PROVIDERS else "Before cost tracking",
+             "model": r["model"], "calls": r["calls"], "failed": r["failed"], "tokens": r["tokens"],
+             "usd": None if r["unpriced"] else (r["cost"] or 0) / 1_000_000} for r in rows]
 
 
-def models(mode):
-    cfg = current_app.config
-    if provider() == "openai":
-        return cfg["DOGEAI_OPENAI_MODEL"] if mode == "executive" else cfg["DOGEAI_OPENAI_FAST_MODEL"]
-    return cfg["DOGEAI_MODEL"] if mode == "executive" else cfg["DOGEAI_FAST_MODEL"]
-
-
-def _has_key():
-    cfg = current_app.config
-    return bool(cfg.get("DOGEAI_OPENAI_API_KEY") if provider() == "openai" else cfg.get("DOGEAI_API_KEY"))
-
-
-def _post(payload):
-    """One API call to the active provider. Tests swap this via app.config['DOGEAI_TRANSPORT']."""
-    fake = current_app.config.get("DOGEAI_TRANSPORT")
-    if fake:
-        return fake(payload)
-    cfg = current_app.config
-    if provider() == "openai":
-        url, headers = cfg["DOGEAI_OPENAI_API_URL"], {"content-type": "application/json",
-                                                      "authorization": f"Bearer {cfg['DOGEAI_OPENAI_API_KEY']}"}
-    else:
-        url, headers = cfg["DOGEAI_API_URL"], {"content-type": "application/json", "anthropic-version": "2023-06-01",
-                                               "x-api-key": cfg["DOGEAI_API_KEY"]}
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST", headers=headers)
-    last = None
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(req, timeout=90) as r:
-                return json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            last = e
-            if e.code in (429, 500, 502, 503, 529) and attempt < 2:
-                time.sleep(1.5 * (attempt + 1)); continue
-            detail = e.read()[:400].decode("utf-8", "replace")
-            current_app.logger.warning("DogeAI provider error %s: %s", e.code, detail)
-            hint = ""
-            if e.code in (401, 403):
-                hint = " Check the API key."
-            elif e.code in (400, 404) and "model" in detail.lower():
-                hint = " The model name may be wrong; set DOGEAI_OPENAI_MODEL / DOGEAI_MODEL."
-            elif e.code == 429:
-                hint = " Rate or spending limit reached at the AI provider."
-            raise DogeAIError(f"The AI service answered {e.code}.{hint}", "provider") from e
-        except (urllib.error.URLError, TimeoutError) as e:
-            last = e
-            if attempt < 2:
-                time.sleep(1.5 * (attempt + 1)); continue
-    raise DogeAIError("Couldn't reach the AI service.", "provider") from last
-
-
-def _text(content):
-    return "".join(b.get("text", "") for b in content if b.get("type") == "text").strip()
-
-
-# --- provider adapters: each returns (text, tool_calls[{id,name,args}], usage, state) ---
-def _anth_first(model, system, msgs, tools, max_tokens):
-    payload = {"model": model, "max_tokens": max_tokens, "system": system, "messages": msgs}
-    if tools:
-        payload["tools"] = tools
-    return _anth_step(payload)
-
-
-def _anth_step(payload):
-    resp = _post(payload)
-    content = resp.get("content", [])
-    calls = [{"id": b.get("id"), "name": b.get("name"), "args": b.get("input") or {}} for b in content if b.get("type") == "tool_use"]
-    if resp.get("stop_reason") != "tool_use":
-        calls = []
-    return _text(content), calls, resp.get("usage", {}), {"payload": payload, "content": content}
-
-
-def _anth_next(state, results):
-    payload = dict(state["payload"])
-    payload["messages"] = payload["messages"] + [
-        {"role": "assistant", "content": state["content"]},
-        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": cid, "content": out} for cid, out in results]}]
-    return _anth_step(payload)
-
-
-def _oai_tools(tools):
-    return [{"type": "function", "name": t["name"], "description": t["description"], "parameters": t["input_schema"]} for t in tools]
-
-
-def _oai_parse(resp):
-    text, calls = [], []
-    for item in resp.get("output", []):
-        if item.get("type") == "message":
-            text += [c.get("text", "") for c in item.get("content", []) if c.get("type") in ("output_text", "text")]
-        elif item.get("type") == "function_call":
-            try:
-                args = json.loads(item.get("arguments") or "{}")
-            except ValueError:
-                args = {}
-            calls.append({"id": item.get("call_id"), "name": item.get("name"), "args": args})
-    u = resp.get("usage", {})
-    return "".join(text).strip(), calls, {"input_tokens": u.get("input_tokens", 0), "output_tokens": u.get("output_tokens", 0)}
-
-
-def _oai_first(model, system, msgs, tools, max_tokens):
-    payload = {"model": model, "instructions": system, "max_output_tokens": max_tokens,
-               "input": [{"role": m["role"], "content": m["content"]} for m in msgs]}
-    if tools:
-        payload["tools"] = _oai_tools(tools)
-    resp = _post(payload)
-    text, calls, usage = _oai_parse(resp)
-    return text, calls, usage, {"payload": payload, "id": resp.get("id")}
-
-
-def _oai_next(state, results):
-    # Continue the same response chain; OpenAI keeps the earlier turns (including any reasoning).
-    payload = {k: v for k, v in state["payload"].items() if k != "input"}
-    payload["previous_response_id"] = state["id"]
-    payload["input"] = [{"type": "function_call_output", "call_id": cid, "output": out} for cid, out in results]
-    resp = _post(payload)
-    text, calls, usage = _oai_parse(resp)
-    return text, calls, usage, {"payload": state["payload"], "id": resp.get("id")}
+_has_key = ai_gateway.has_key
 
 
 def converse(user, message, channel="console"):
@@ -457,16 +329,13 @@ def converse(user, message, channel="console"):
         raise DogeAIError("Say something first.", "empty")
     mode = "executive" if user["role"] == "admin" else "guide"
     _check_allowed(mode)
-    oai = provider() == "openai"
-    first, nxt = (_oai_first, _oai_next) if oai else (_anth_first, _anth_next)
-    model = models(mode)
+
+    def failed(via, model, e):
+        _log_usage(user["id"], mode, model, {}, 0, ok=False, error=str(e), via=via)
+
     if mode == "guide":
-        try:
-            # OpenAI's newer models spend part of the output budget on reasoning, so they get more room.
-            reply, _, usage, _ = first(model, GUIDE_PROMPT, [{"role": "user", "content": message[:500]}], None, 1200 if oai else 300)
-        except DogeAIError as e:
-            _log_usage(user["id"], mode, model, {}, 0, ok=False, error=str(e)); raise
-        _log_usage(user["id"], mode, model, usage, 0)
+        via, model, (reply, _, usage, _) = ai_gateway.start(mode, GUIDE_PROMPT, [{"role": "user", "content": message[:500]}], on_failure=failed)
+        _log_usage(user["id"], mode, model, usage, 0, via=via)
         return {"mode": mode, "reply": reply or "Much wow! Ask me anything about DogeWorld.", "tasks_proposed": [], "memory_saved": []}
 
     system = EXECUTIVE_PROMPT.format(today=datetime.now(timezone.utc).strftime("%A %Y-%m-%d"),
@@ -490,9 +359,9 @@ def converse(user, message, channel="console"):
         for k in usage:
             usage[k] += int((u or {}).get(k, 0) or 0)
 
+    via, model, (reply, calls, u, state) = ai_gateway.start(mode, system, msgs, TOOLS, on_failure=failed)
+    add(u)
     try:
-        reply, calls, u, state = first(model, system, msgs, TOOLS, 4000 if oai else 1500)
-        add(u)
         rounds = 1
         while calls:
             if rounds >= MAX_TOOL_ROUNDS:
@@ -507,18 +376,18 @@ def converse(user, message, channel="console"):
                 if c["name"] == "remember" and out.get("ok") and out.get("id"):
                     saved.append(out["id"])
                 results.append((c["id"], json.dumps(out, ensure_ascii=False, default=str)[:20000]))
-            reply, calls, u, state = nxt(state, results)
+            reply, calls, u, state = ai_gateway.proceed(via, state, results)
             add(u)
             rounds += 1
     except DogeAIError as e:
-        _log_usage(user["id"], mode, model, usage, tool_calls, ok=False, error=str(e))
+        _log_usage(user["id"], mode, model, usage, tool_calls, ok=False, error=str(e), via=via)
         raise
-    _log_usage(user["id"], mode, model, usage, tool_calls)
+    _log_usage(user["id"], mode, model, usage, tool_calls, via=via)
     reply = reply or "Done."
     execute("INSERT INTO dogeai_messages(user_id, channel, role, content, created_at) VALUES (?,?,?,?,?)",
             (user["id"], channel, "assistant", reply[:12000], now()))
     return {"mode": mode, "reply": reply, "tasks_proposed": proposed, "memory_saved": saved, "tool_calls": tool_calls,
-            "provider": provider(), "model": model}
+            "provider": via, "model": model}
 
 
 # ---------------- CEO actions (called from Admin, never by the model) ----------------

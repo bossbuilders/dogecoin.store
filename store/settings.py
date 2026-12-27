@@ -40,6 +40,9 @@ DEFAULTS = {
                                     "Hard cap on AI tokens per calendar month (input + output, all modes). Calls stop when reached."),
     "dogeai_guide_share_pct": ("int", 30, "Share of the budget players may use (%)",
                                "Keeps player chats from using up the CEO's budget."),
+    "dogeai_fallback_providers": ("str", "", "DogeAI stand-in AI providers",
+                                  "Used only when the main AI provider is down, in this order: anthropic, openai, gemini. Each needs its key on the "
+                                  "server and will receive what DogeAI is told, including sales figures. Blank = no stand-in."),
     "tip_goal_doge": ("int", 0, "Tip jar goal (DOGE)", "Optional milestone shown under the jar. 0 picks the next round number."),
     "wallet_enabled": ("bool", False, "ÐWallet open to everyone",
                        "Non-custodial: keys stay in each person's browser. Off = only admins can open the wallet (to test it)."),
