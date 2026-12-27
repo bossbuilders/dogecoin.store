@@ -1,0 +1,69 @@
+# Ðnode services: assets, jobs, AI and business accounts
+
+Everything here is **off until you open it** (Admin → Payments and settings). Format of signed node messages:
+`store/dnode_auth.py`. The tests named below are the proof for each claim.
+
+| Part | Code | Tests |
+|---|---|---|
+| Node keys, signed messages, sharing, hubs | `store/dnode_auth.py`, `store/network.py`, `deploy/network/hub.mjs`, `deploy/node/dnode.py` | `test_dnode_identity.py`, `network_hub.test.mjs` |
+| Blocks, manifests, rebuild | `store/onchain.py`, `store/assets.py`, `store/static/wallet/asset.js` | `test_dnode_assets.py`, `dnode_asset.test.mjs`, `dnode_lite.test.mjs` |
+| Jobs | `store/compute.py`, sandbox in `dnode.py` | `test_dnode_compute.py`, `test_dnode_sandbox.py` (needs Docker) |
+| AI | `store/aimodels.py` | `test_dnode_compute.py` |
+| Accounts and money | `store/cloud.py` | `test_dnode_compute.py` |
+
+## Node owners
+```
+python3 ~/.dnode/dnode.py share --cpu 2 --ram 4 --hours 22-7 --jobs all    # nothing is shared by default
+python3 ~/.dnode/dnode.py pause | resume | withdraw | status
+python3 ~/.dnode/dnode.py rebuild <asset id> --out file                    # uses only your own Dogecoin node
+```
+- The node's key (`~/.dnode/node.key`) is made on the computer and never leaves it. It isn't a wallet key.
+- Nodes paired before 1.2.0 pair once more to get a key. Trust the new entry in Admin → Ðnode and remove the old one.
+- Jobs need Docker. They run without network, files, privileges or root, with limits on time, memory, processes and output.
+
+## More hubs
+On another server run `deploy/network/hub.mjs` behind HTTPS with `NETWORK_HUB_ID=hub2`, `NETWORK_HUB_REMOTE=1`,
+`NETWORK_STORE_URL=https://dogecoin.store` and its own `NETWORK_HUB_SECRET` (16+ characters). On the store VM add metadata
+`network-extra-hubs` = `https://that-server/network/hub|its-secret`. Ids follow the list's order: hub2, hub3, …
+Nodes learn about it from the signed directory and switch by themselves. The store itself is still one server.
+
+## Multi-part assets
+- A manifest (JSON inscription) lists each part's inscription id, size and SHA-256, their Merkle root, and the whole file's
+  size and SHA-256. Parts are inscribed first, the manifest last.
+- **Published** means: rebuilt from raw transactions, every hash right, and every part plus the manifest in a real block with
+  `dnode_asset_confirmations` confirmations. Block hashes come from our node or the explorer, never from the node that answered.
+- Private files: AES-256-GCM on the device. The file's key is locked by a random recovery code (not a chosen password) and,
+  optionally, other people's P-256 keys. Lost code = lost file. Someone who already opened a file keeps their copy.
+
+## Jobs
+Runner = container image named by digest + command + limits + price. Customers send input, never code.
+A node must solve a test job before real work, gets surprise tests later, and is taken off a runner for a wrong one.
+A job is done when `agree` nodes with different owner addresses return the same bytes (or a trusted node answers).
+
+**Limits you should know**
+- Programs must give the same output every time. AI runners need fixed settings (temperature 0, one thread or a fixed seed).
+- One person can use two wallets. Owner addresses are not proof of different people, so keep prices small, raise `agree`, and
+  use your own trusted nodes for anything that matters.
+- Whoever runs a job can read its input. Private jobs go only to nodes you trust.
+- Input and output are up to 2 MB each. Training is therefore for small models and datasets.
+- Containers share the computer's kernel. For strangers' code, or high-value nodes, add gVisor or a microVM first.
+
+## Money
+Use first, pay after: no balances are held. Each account has a credit limit. Invoices are paid to `dnode_billing_address` with
+an exact amount and matched on Dogecoin. Node owners are paid from your own wallet 7 days after the work, and a payout is
+recorded only when its transaction is found on Dogecoin. Admin → Ðnode services → Books rechecks every total.
+
+## For developers
+`sdk/dnode_client.py` and `sdk/dnode-client.mjs`: one file each, no dependencies. Keys come from `/infrastructure`.
+
+| Request (under `/network/api/v1`) | Key scope |
+|---|---|
+| `POST /services/jobs` {runner, input or input_base64, private, request_key} · `GET /services/jobs/{id}` | jobs:write · jobs:read |
+| `POST /services/jobs/{id}/cancel` · `/dispute` {reason} | jobs:write |
+| `GET /services/models` · `POST /services/ai` {model, prompt, private, request_key} | ai |
+| `POST /services/datasets` · `/datasets/{id}/consent` {training, public_models} · `/train` · `/models` | datasets |
+| `POST /assets` {id} · `GET /assets/{id}` · `/assets/{id}/content` · `/txchain/{txid}` · `/directory` | none |
+
+## Rollback
+Migrations 0024 to 0027 only add tables. Set the VM's `release` back to the previous tag, then Stop and Start. Agents 1.2.0
+that have their own key can't talk to an older hub: they wait and reconnect when the new version returns.

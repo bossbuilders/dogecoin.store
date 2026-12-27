@@ -17,7 +17,7 @@
 .dsw-recv img{width:220px;height:220px;image-rendering:pixelated;background:#fff;padding:8px;border-radius:12px}
 .dsw-sum{display:grid;grid-template-columns:auto 1fr;gap:.4rem 1rem;margin:1rem 0}
 .dsw-sum dt{color:var(--muted)}
-.dsw-sum dd{margin:0;word-break:break-all}
+.dsw-sum dd{margin:0;overflow-wrap:anywhere}
 .dsw-msg{min-height:1.4em;margin-top:1rem;color:var(--gold)}
 .dsw-msg.err{color:#ff8a7a}
 .dsw input,.dsw textarea{width:100%;font-size:16px}
@@ -58,3 +58,15 @@ body.dsw-hidden .amt,body.dsw-hidden #cf-sum dd,body.dsw-hidden .dsw-tx-a{filter
 .dsw-tn input+input{margin-top:.35rem}
 #mv-addrs{white-space:pre-wrap;word-break:break-all}
 #v-home>.dsw-row{margin-bottom:.6rem}
+
+.dsw-state{font-size:.85rem;margin:.2rem 0;color:var(--muted)}
+.dsw-state.ok,.dsw-on{color:#7bd88f}.dsw-state.wait{color:var(--gold)}.dsw-state.off{color:#ffb39a}
+.dsw-list:empty{display:none}
+.dsw-list li:has(>.dsw-tok){padding:0}
+.dsw-tok{display:flex;justify-content:space-between;align-items:center;gap:.8rem;width:100%;min-height:3.2rem;padding:.5rem .7rem;background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.dsw-tok span:first-child{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
+.dsw-tok .amt{flex:0 0 auto;max-width:55%;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:right}
+.dsw-dg .tag.top{bottom:auto;top:4px;max-width:calc(100% - 8px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.dsw-hidden #tk-about dd,body.dsw-hidden #tk-sum dd{filter:blur(.45em);user-select:none}
+#tk-name{overflow-wrap:anywhere;font-size:clamp(1.4rem,7vw,2rem)}
+#tk-back{margin-top:.6rem}

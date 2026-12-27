@@ -4,12 +4,16 @@
   dnode.py pair --store https://dogecoin.store --name "My node"   # shows a code; approve it with ÐWallet
   dnode.py run                                                     # keep connected (the installer makes this a service)
   dnode.py status
+  dnode.py share --cpu 2 --ram 4 --storage 50 --hours 22-7         # choose what this computer contributes (nothing by default)
+  dnode.py rebuild <manifest id> --out file                        # rebuild an asset from your own Dogecoin node alone
+  dnode.py pause | resume | withdraw                               # stop for now, carry on, or leave the network
 
 What it does and doesn't do
   * It only makes OUTGOING HTTPS connections to the store's hub (no open ports, no inbound connections).
   * It answers a short list of read-only questions about the chain from your local Doginals indexer
     (a coin's Doginals, a Doginal's details and picture, the block count). Nothing else is reachable.
-  * It never sees keys or wallets and can't move coins. Your node runs with its wallet turned off.
+  * It has its own key (~/.dnode/node.key), made here and never sent anywhere. It signs every message. It isn't a wallet key.
+  * It never sees wallet keys and can't move coins. Your node runs with its wallet turned off.
 Standard library only (Python 3.8+); uses the system `curl` for HTTPS.
 """
 import argparse
@@ -17,22 +21,115 @@ import base64
 import hashlib
 import json
 import os
+import platform
 import re
 import secrets
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.0.0"
+VERSION = "1.3.1"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
-PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|blockcount)$")
+PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
 MAX_BODY = 4 * 1024 * 1024
+
+
+# --- ed25519 (identical in store/ed25519.py and deploy/node/dnode.py; a test compares them) ---
+import hashlib as _hl
+
+_P = 2 ** 255 - 19
+_L = 2 ** 252 + 27742317777372353535851937790883648493
+_D = -121665 * pow(121666, _P - 2, _P) % _P
+_I = pow(2, (_P - 1) // 4, _P)
+
+
+def _ed_add(a, b):
+    e, f = (a[1] - a[0]) * (b[1] - b[0]) % _P, (a[1] + a[0]) * (b[1] + b[0]) % _P
+    c, d = 2 * a[3] * b[3] * _D % _P, 2 * a[2] * b[2] % _P
+    x, y, z, t = f - e, d - c, d + c, f + e
+    return x * y % _P, z * t % _P, y * z % _P, x * t % _P
+
+
+def _ed_mul(s, p):
+    q = (0, 1, 1, 0)
+    while s:
+        if s & 1:
+            q = _ed_add(q, p)
+        p = _ed_add(p, p)
+        s >>= 1
+    return q
+
+
+def _ed_x(y, sign):
+    if y >= _P:
+        return None
+    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P) % _P
+    if x2 == 0:
+        return None if sign else 0
+    x = pow(x2, (_P + 3) // 8, _P)
+    if (x * x - x2) % _P:
+        x = x * _I % _P
+    if (x * x - x2) % _P:
+        return None
+    return _P - x if (x & 1) != sign else x
+
+
+_GY = 4 * pow(5, _P - 2, _P) % _P
+_GX = _ed_x(_GY, 0)
+_G = (_GX, _GY, 1, _GX * _GY % _P)
+
+
+def _ed_pack(p):
+    zi = pow(p[2], _P - 2, _P)
+    x, y = p[0] * zi % _P, p[1] * zi % _P
+    return (y | ((x & 1) << 255)).to_bytes(32, "little")
+
+
+def _ed_unpack(b):
+    y = int.from_bytes(b, "little")
+    sign, y = y >> 255, y & ((1 << 255) - 1)
+    x = _ed_x(y, sign)
+    return None if x is None else (x, y, 1, x * y % _P)
+
+
+def _ed_secret(seed):
+    h = _hl.sha512(seed).digest()
+    a = int.from_bytes(h[:32], "little")
+    return (a & ((1 << 254) - 8)) | (1 << 254), h[32:]
+
+
+def ed_public(seed):
+    return _ed_pack(_ed_mul(_ed_secret(seed)[0], _G))
+
+
+def ed_sign(seed, msg):
+    a, prefix = _ed_secret(seed)
+    pub = _ed_pack(_ed_mul(a, _G))
+    r = int.from_bytes(_hl.sha512(prefix + msg).digest(), "little") % _L
+    rs = _ed_pack(_ed_mul(r, _G))
+    h = int.from_bytes(_hl.sha512(rs + pub + msg).digest(), "little") % _L
+    return rs + ((r + h * a) % _L).to_bytes(32, "little")
+
+
+def ed_verify(pub, msg, sig):
+    if len(pub) != 32 or len(sig) != 64:
+        return False
+    a, r, s = _ed_unpack(pub), _ed_unpack(sig[:32]), int.from_bytes(sig[32:], "little")
+    if a is None or r is None or s >= _L:
+        return False
+    if _ed_pack(_ed_mul(8, a)) == _ed_pack((0, 1, 1, 0)):
+        return False                                   # a small-order key would accept signatures nobody made
+    h = int.from_bytes(_hl.sha512(sig[:32] + pub + msg).digest(), "little") % _L
+    x, y = _ed_mul(s, _G), _ed_add(r, _ed_mul(h, a))
+    return (x[0] * y[2] - y[0] * x[2]) % _P == 0 and (x[1] * y[2] - y[1] * x[2]) % _P == 0
+# --- end ed25519 ---
 
 
 def log(msg):
@@ -56,18 +153,68 @@ def save(cfg):
     os.replace(tmp, CONFIG)
 
 
-def curl(url, body=None, token=None, timeout=40):
+# ---------- this node's own key ----------
+KEYFILE = os.path.join(HOME, "node.key")
+_clock = {"off": 0}
+
+
+def node_seed(create=False):
+    """The node's private seed. Made once, readable only by this user, and never replaced or printed."""
+    try:
+        st = os.lstat(KEYFILE)
+        if not os.path.isfile(KEYFILE) or os.path.islink(KEYFILE) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            sys.exit(f"{KEYFILE} must be a normal file only you can read (chmod 600).")
+        with open(KEYFILE) as f:
+            seed = bytes.fromhex(f.read().strip())
+        if len(seed) != 32:
+            raise ValueError
+        return seed
+    except FileNotFoundError:
+        if not create:
+            return None
+    except ValueError:
+        sys.exit(f"{KEYFILE} is damaged. Move it away and pair this node again.")
+    os.makedirs(HOME, mode=0o700, exist_ok=True)
+    seed = secrets.token_bytes(32)
+    with os.fdopen(os.open(KEYFILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(seed.hex() + "\n")
+    return seed
+
+
+def signed_headers(cfg, audience, path, body):
+    """See store/dnode_auth.py for the format."""
+    ts, nonce = str(int(time.time() + _clock["off"])), secrets.token_hex(16)
+    msg = "\n".join(["Dnode-Signed-v1", audience, cfg["node"], path, ts, nonce, hashlib.sha256(body).hexdigest()]).encode()
+    return [f"X-Dnode-Node: {cfg['node']}", f"X-Dnode-Ts: {ts}", f"X-Dnode-Nonce: {nonce}",
+            "X-Dnode-Sig: " + base64.b64encode(ed_sign(node_seed(), msg)).decode()]
+
+
+def call(cfg, base, path, body, timeout=40):
+    """POST to a hub or the store: signed with this node's key, or with the older token if it was paired that way."""
+    url, raw = base + path, json.dumps(body).encode()
+    if not cfg.get("signed"):
+        return curl(url, body, token=cfg.get("token"), timeout=timeout)
+    st, j = curl(url, raw=raw, headers=signed_headers(cfg, base, re.sub(r"^https?://[^/]+", "", url), raw), timeout=timeout)
+    if st == 401 and isinstance(j, dict) and isinstance(j.get("time"), int) and abs(j["time"] - time.time() - _clock["off"]) > 20:
+        _clock["off"] = j["time"] - time.time()        # this computer's clock is off: use the server's and try once more
+        st, j = curl(url, raw=raw, headers=signed_headers(cfg, base, re.sub(r"^https?://[^/]+", "", url), raw), timeout=timeout)
+    return st, j
+
+
+def curl(url, body=None, token=None, timeout=40, raw=None, headers=()):
     """POST JSON with the system curl (it uses the system's certificates). Returns (http_status, parsed_json_or_None)."""
     cmd = ["curl", "-sS", "--max-time", str(timeout), "-X", "POST", "-H", "Content-Type: application/json",
            "-w", "\n%{http_code}", "--data-binary", "@-"]
     hdr = None
+    for h in headers:
+        cmd += ["-H", h]
     if token:                                   # header from a private file, so the token never shows in `ps`
         fd, hdr = tempfile.mkstemp(dir=HOME)
         with os.fdopen(fd, "w") as f:
             f.write(f"Authorization: Bearer {token}\n")
         cmd += ["-H", "@" + hdr]
     try:
-        p = subprocess.run(cmd + [url], input=json.dumps(body or {}).encode(), capture_output=True, timeout=timeout + 5)
+        p = subprocess.run(cmd + [url], input=raw if raw is not None else json.dumps(body or {}).encode(), capture_output=True, timeout=timeout + 5)
     except subprocess.TimeoutExpired:
         return 0, None
     finally:
@@ -85,17 +232,238 @@ def curl(url, body=None, token=None, timeout=40):
         return status, None
 
 
+# --- onchain (identical in store/onchain.py and deploy/node/dnode.py; a test compares them) ---
+import hashlib as _h
+
+ASSET_MAX_CHUNKS = 200
+
+
+def dsha(b):
+    return _h.sha256(_h.sha256(b).digest()).digest()
+
+
+def _varint(b, i):
+    if i >= len(b):
+        raise ValueError("cut short")
+    n = b[i]
+    if n < 253:
+        return n, i + 1
+    size = {253: 2, 254: 4, 255: 8}[n]
+    if i + 1 + size > len(b):
+        raise ValueError("cut short")
+    return int.from_bytes(b[i + 1:i + 1 + size], "little"), i + 1 + size
+
+
+def parse_tx(b, i=0, witness=False):
+    """One transaction at offset i. Returns (inputs [(txid, vout, script)], number of outputs, end)."""
+    start = i
+    i += 4
+    n, i = _varint(b, i)
+    wit = False
+    if n == 0 and witness:                       # only a merge-mined parent coinbase can look like this
+        if b[i:i + 1] != b"\x01":
+            raise ValueError("bad transaction")
+        wit, (n, i) = True, _varint(b, i + 1)
+    if not 0 < n <= 20000:
+        raise ValueError("bad transaction")
+    vin = []
+    for _ in range(n):
+        txid, vout = b[i:i + 32][::-1].hex(), int.from_bytes(b[i + 32:i + 36], "little")
+        size, i = _varint(b, i + 36)
+        vin.append((txid, vout, b[i:i + size]))
+        i += size + 4
+    outs, i = _varint(b, i)
+    if not 0 < outs <= 20000:
+        raise ValueError("bad transaction")
+    for _ in range(outs):
+        size, i = _varint(b, i + 8)
+        i += size
+    if wit:
+        for _ in range(n):
+            items, i = _varint(b, i)
+            for _ in range(min(items, 20000)):
+                size, i = _varint(b, i)
+                i += size
+    i += 4
+    if i > len(b) or i - start < 60:
+        raise ValueError("cut short")
+    return vin, outs, i
+
+
+def read_block(raw, want_hash):
+    """The transaction ids of a raw block, after checking the header hashes to `want_hash` and commits to every one of
+    them. Merge-mining data is skipped, not judged: proof of work is the Dogecoin node's job."""
+    if len(raw) < 141 or dsha(raw[:80])[::-1].hex() != want_hash:
+        raise ValueError("not that block")
+    i = 80
+    if int.from_bytes(raw[:4], "little") & 0x100:
+        _, _, i = parse_tx(raw, i, witness=True)
+        i += 32
+        for _ in range(2):
+            n, i = _varint(raw, i)
+            i += 32 * n + 4
+        i += 80
+    n, i = _varint(raw, i)
+    if not 0 < n <= 20000:
+        raise ValueError("bad block")
+    ids = []
+    for _ in range(n):
+        _, _, end = parse_tx(raw, i)
+        ids.append(dsha(raw[i:end]))
+        i = end
+    if i != len(raw) or len(set(ids)) != len(ids):
+        raise ValueError("bad block")
+    level = ids
+    while len(level) > 1:
+        if len(level) % 2:
+            level = level + [level[-1]]
+        level = [dsha(level[k] + level[k + 1]) for k in range(0, len(level), 2)]
+    if level[0] != raw[36:68]:
+        raise ValueError("transactions don't match the header")
+    return [t[::-1].hex() for t in ids]
+
+
+def _pushes(s):
+    out, i = [], 0
+    while i < len(s):
+        op, i = s[i], i + 1
+        if op == 0:
+            size = 0
+        elif 0x51 <= op <= 0x60:
+            out.append(bytes([op - 0x50]))
+            continue
+        elif op < 0x4c:
+            size = op
+        elif op in (0x4c, 0x4d):
+            w = op - 0x4b
+            size, i = int.from_bytes(s[i:i + w], "little"), i + w
+        else:
+            raise ValueError("not an inscription")
+        if i + size > len(s):
+            raise ValueError("not an inscription")
+        out.append(s[i:i + size])
+        i += size
+    return out
+
+
+def read_inscription(iid, get_raw, max_txs=420):
+    """Rebuild one inscription from raw transactions. get_raw(txid) may be anyone: each answer is hashed.
+    Returns (content type, bytes, [txids, first to last])."""
+    m = re.fullmatch(r"([0-9a-f]{64})i0", str(iid))
+    if not m:
+        raise ValueError("not an inscription id")
+    txid, parts, ids = m[1], [], []
+    while True:
+        raw = get_raw(txid)
+        if not raw or dsha(raw)[::-1].hex() != txid:
+            raise ValueError(f"transaction {txid[:12]} is missing or wrong")
+        vin, _, end = parse_tx(raw)
+        if end != len(raw):
+            raise ValueError("bad transaction")
+        items = _pushes(vin[0][2])[:-2]            # the last two are the signature and the lock script
+        parts.insert(0, items)
+        ids.insert(0, txid)
+        if items and items[0] == b"ord":
+            break
+        if not items or len(ids) > max_txs:
+            raise ValueError("not an inscription")
+        txid = vin[0][0]
+    flat = [p for piece in parts for p in piece]
+    if len(flat) < 5 or len(flat) % 2 == 0:
+        raise ValueError("not an inscription")
+    count, body = int.from_bytes(flat[1], "little"), flat[3:]
+    if count != len(body) // 2 or [int.from_bytes(x, "little") for x in body[::2]] != list(range(count - 1, -1, -1)):
+        raise ValueError("parts are missing or out of order")
+    return flat[2].decode("utf-8", "replace"), b"".join(body[1::2]), ids
+
+
+def asset_root(hashes):
+    """Merkle root over the parts' SHA-256 hashes (an odd one moves up unchanged)."""
+    level = [bytes.fromhex(x) for x in hashes]
+    while len(level) > 1:
+        level = [_h.sha256(b"\x01" + level[k] + level[k + 1]).digest() if k + 1 < len(level) else level[k] for k in range(0, len(level), 2)]
+    return level[0].hex()
+
+
+def read_manifest(data):
+    """Check an asset manifest (version 1) and return it. Raises ValueError with the reason."""
+    if len(data) > 100_000:
+        raise ValueError("manifest too big")
+    m = json.loads(data)
+    hx = lambda v: isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)
+    num = lambda v: isinstance(v, int) and not isinstance(v, bool) and v > 0
+    if not isinstance(m, dict) or m.get("p") != "dnode" or m.get("op") != "asset" or m.get("v") != 1 or m.get("network") != "dogecoin":
+        raise ValueError("not a Dnode asset manifest")
+    chunks = m.get("chunks")
+    if not isinstance(chunks, list) or not 0 < len(chunks) <= ASSET_MAX_CHUNKS or not num(m.get("size")) or not hx(m.get("sha256")):
+        raise ValueError("bad manifest")
+    for c in chunks:
+        if not isinstance(c, dict) or not re.fullmatch(r"[0-9a-f]{64}i0", str(c.get("id"))) or not hx(c.get("sha256")) or not num(c.get("size")):
+            raise ValueError("bad manifest")
+    if len({c["id"] for c in chunks}) != len(chunks) or sum(c["size"] for c in chunks) != m["size"] or m.get("root") != asset_root([c["sha256"] for c in chunks]):
+        raise ValueError("the manifest doesn't add up")
+    if not all(isinstance(m.get(k, ""), str) and len(m.get(k, "")) <= 200 for k in ("name", "type", "mime")):
+        raise ValueError("bad manifest")
+    return m
+
+
+def rebuild_asset(manifest_id, get_raw, progress=lambda done, total: None):
+    """The whole file, from transactions alone: manifest, then every part in order, each checked, then the full hash.
+    Returns (manifest, bytes)."""
+    _, data, _ = read_inscription(manifest_id, get_raw)
+    m = read_manifest(data)
+    out = []
+    for k, c in enumerate(m["chunks"]):
+        _, part, _ = read_inscription(c["id"], get_raw)
+        if len(part) != c["size"] or _h.sha256(part).hexdigest() != c["sha256"]:
+            raise ValueError(f"part {k + 1} doesn't match its hash")
+        out.append(part)
+        progress(k + 1, len(m["chunks"]))
+    whole = b"".join(out)
+    if _h.sha256(whole).hexdigest() != m["sha256"]:
+        raise ValueError("the file doesn't match its hash")
+    return m, whole
+
+def tx_chain(txid, rpc, most=420):
+    """An inscription's raw transactions, last to first, read from a Dogecoin node (txindex=1). None if it has none."""
+    out, size, height, t = [], 0, None, txid
+    while len(out) <= most and size < 3_000_000:
+        d = rpc("getrawtransaction", [t, 1])
+        if not isinstance(d, dict) or not isinstance(d.get("hex"), str):
+            return None
+        if not out and d.get("blockhash"):
+            b = rpc("getblockheader", [d["blockhash"]])
+            height = b.get("height") if isinstance(b, dict) else None
+        out.append(d["hex"])
+        size += len(d["hex"])
+        try:
+            vin, _, _ = parse_tx(bytes.fromhex(d["hex"]))
+            items = _pushes(vin[0][2])[:-2]
+        except (ValueError, IndexError):
+            break
+        if not items or items[0] == b"ord":
+            break
+        t = vin[0][0]
+    return {"txs": out, "height": height}
+# --- end onchain ---
+
+
 # ---------- pairing ----------
 def cmd_pair(a):
     store = a.store.rstrip("/")
     secret = secrets.token_urlsafe(32)
+    seed, secret_hash = node_seed(create=True), hashlib.sha256(secret.encode()).hexdigest()
+    pub = ed_public(seed)
     st, j = curl(store + "/network/api/pair", {"name": a.name or socket.gethostname(), "os": sys.platform,
-                                               "version": VERSION, "secret_hash": hashlib.sha256(secret.encode()).hexdigest()})
+                                               "version": VERSION, "secret_hash": secret_hash, "public_key": pub.hex(),
+                                               "proof": base64.b64encode(ed_sign(seed, f"Dnode-Enroll-v1\n{secret_hash}".encode())).decode()})
     if st != 200 or not j or not j.get("ok"):
         sys.exit("Couldn't start pairing: " + ((j or {}).get("error") or f"HTTP {st}"))
     print("\n  Approve this node with your Dogecoin address (ÐWallet):\n")
     print("     " + j["url"])
-    print("\n  Code: " + j["code"] + "   (check it matches on the page)\n")
+    fp = hashlib.sha256(pub).hexdigest()[:16].upper()
+    print("\n  Code: " + j["code"] + "   (check it matches on the page)")
+    print("  Node key: " + "-".join(fp[i:i + 4] for i in range(0, 16, 4)) + "   (it's in the message you sign)\n")
     print("  Waiting for approval… (Ctrl+C to stop; codes last an hour)")
     deadline = time.time() + int(j.get("expires_in") or 3600)
     while time.time() < deadline:
@@ -103,7 +471,9 @@ def cmd_pair(a):
         st, c = curl(store + "/network/api/claim", {"code": j["code"], "secret": secret}, timeout=20)
         if st == 200 and c and c.get("ok") and not c.get("waiting"):
             cfg = load()
-            cfg.update({"store": store, "hub": c["hub"], "node": c["node"], "token": c["token"], "owner": c["owner"]})
+            cfg.update({"store": store, "hub": c["hub"], "node": c["node"], "token": c.get("token"), "owner": c["owner"], "signed": not c.get("token"),
+                        "hubs": [h for h in c.get("hubs") or [c["hub"]] if isinstance(h, str)], "directory_key": c.get("directory_key"),
+                        "withdrawn": False})
             save(cfg)
             print(f"\n  Approved. Node {c['node']}; rewards go to {c['owner']}.\n")
             return
@@ -114,7 +484,7 @@ def cmd_pair(a):
 
 # ---------- local node and indexer ----------
 _height = {"v": None, "t": 0}
-_indexer = {"v": False, "t": 0}
+_indexer = {"v": None, "t": 0}
 
 
 def _conf_values(path):
@@ -176,63 +546,466 @@ def local_get(cfg, path, timeout=20):
         return 503, "", b""
 
 
-def indexer_ok(cfg):
+def _read_index_height(cfg):
+    _indexer["kind"] = ""
+    st, _, body = local_get(cfg, "/status", timeout=5)
+    if st == 200:
+        try:
+            s = json.loads(body)
+        except ValueError:
+            s = None                            # older indexers have a plain-text status page
+        if isinstance(s, dict) and s.get("unrecoverably_reorged") is True:
+            return None                         # its data can't be trusted any more: it has to be rebuilt
+        _indexer["kind"] = "dawg" if isinstance(s, dict) and s.get("service") == "dawg" else "ord"
+    for path in ("/block-count", "/blockcount"):    # the name changed between indexer versions
+        st, _, body = local_get(cfg, path, timeout=5)
+        if st == 200 and body.strip().isdigit() and int(body) > 0:
+            return int(body) - 1                # a count of blocks starting at block 0
+    return None
+
+
+def index_height(cfg):
+    """The last block the local indexer has processed, or None if there's no working indexer."""
     if cfg.get("no_indexer"):
-        return False
-    if time.time() - _indexer["t"] > 60:
-        st, _, body = local_get(cfg, "/blockcount", timeout=5)
-        _indexer["v"] = st == 200 and body.strip().isdigit()
+        return None
+    if time.time() - _indexer["t"] > 30:
+        _indexer["v"] = _read_index_height(cfg)
         _indexer["t"] = time.time()
     return _indexer["v"]
 
 
+def from_node(cfg, path):
+    """A raw block or an inscription's transactions, straight from the local Dogecoin node."""
+    kind, _, arg = path[1:].partition("/")
+    if kind == "block":
+        h = rpc(cfg, "getblockhash", [int(arg)])
+        raw = rpc(cfg, "getblock", [h, False]) if isinstance(h, str) else None
+        return (200, "application/octet-stream", bytes.fromhex(raw)) if isinstance(raw, str) else (404, "", b"")
+    d = tx_chain(arg, lambda m, p: rpc(cfg, m, p))
+    return (200, "application/json", json.dumps(d).encode()) if d else (404, "", b"")
+
+
 def answer(cfg, job):
     path = str(job.get("path") or "")
-    if not PATH_RE.match(path) or cfg.get("no_indexer"):
+    if PATH_RE.match(path) and path.startswith(("/block/", "/txchain/")):
+        try:
+            st, ct, body = from_node(cfg, path)
+        except ValueError:
+            st, ct, body = 500, "", b""
+    elif not PATH_RE.match(path) or cfg.get("no_indexer"):
         st, ct, body = 400, "", b""
     else:
         st, ct, body = local_get(cfg, path)
-    curl(cfg["hub"] + "/reply", {"id": job.get("id"), "status": st, "ctype": ct, "body": base64.b64encode(body).decode()},
-         token=cfg["token"], timeout=60)
+    call(cfg, cfg["hub"], "/reply", {"id": job.get("id"), "status": st, "ctype": ct, "body": base64.b64encode(body).decode()}, timeout=60)
+
+
+# ---------- what this computer has, and what its owner shares ----------
+def _out(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def hardware():
+    mac = sys.platform == "darwin"
+    ram = 0
+    try:
+        ram = int(_out("sysctl", "-n", "hw.memsize") or 0) if mac else os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (ValueError, OSError):
+        pass
+    try:
+        s = os.statvfs(HOME)
+        free = s.f_bavail * s.f_frsize
+    except OSError:
+        free = 0
+    gpus = [g.strip()[:80] for g in _out("nvidia-smi", "--query-gpu=name", "--format=csv,noheader").splitlines() if g.strip()][:16]
+    return {"os": platform.system(), "arch": platform.machine(), "cpu": os.cpu_count() or 0, "ram_mb": ram // 1048576,
+            "disk_free_gb": free // 10**9, "gpus": gpus, "power": power()}
+
+
+def power():
+    """{'on_ac': bool or None, 'battery': percent or None}. None = this computer doesn't say (usually no battery)."""
+    if sys.platform == "darwin":
+        t = _out("pmset", "-g", "batt")
+        m = re.search(r"(\d+)%", t)
+        return {"on_ac": "AC Power" in t if t else None, "battery": int(m[1]) if m else None}
+    base, out = "/sys/class/power_supply", {"on_ac": None, "battery": None}
+    try:
+        for d in os.listdir(base):
+            rd = lambda f: open(os.path.join(base, d, f)).read().strip()
+            kind = rd("type")
+            if kind == "Mains":
+                out["on_ac"] = bool(out["on_ac"]) or rd("online") == "1"
+            elif kind == "Battery":
+                out["battery"] = int(rd("capacity"))
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def may_work(cfg, at=None, pw=None):
+    """Is this computer allowed to do contributed work right now? Its owner's rules decide, here, not on a server."""
+    o = cfg.get("share") or {}
+    if cfg.get("paused") or cfg.get("withdrawn") or not o.get("cpu"):
+        return False
+    if o.get("hours"):
+        a, b = o["hours"]
+        h = (at or time.localtime()).tm_hour
+        if not (a <= h < b if a < b else h >= a or h < b):
+            return False
+    pw = pw or power()
+    if pw["battery"] is not None and pw["on_ac"] is not True:
+        return bool(o.get("on_battery")) and pw["battery"] >= int(o.get("min_battery", 50))
+    return True
+
+
+# ---------- jobs, in a sandbox ----------
+IMAGE_RE = re.compile(r"^(?:[a-z0-9][a-z0-9._/:-]{0,200}@)?sha256:[0-9a-f]{64}$")
+MAX_IO = 2_000_000
+
+
+def docker_ok():
+    return bool(_out("docker", "version", "--format", "{{.Server.Version}}"))
+
+
+def sandbox_command(run, name):
+    """The program gets its input and a small scratch space, and nothing else: no network, none of this computer's
+    files, no privileges, not root, a read-only system, and hard limits on processor, memory and processes."""
+    n = lambda k, lo, hi: min(max(int(run[k]), lo), hi)
+    if not IMAGE_RE.match(str(run["image"])) or not isinstance(run["command"], list) or not all(isinstance(c, str) for c in run["command"]):
+        raise ValueError("refused: the program isn't named by its digest")
+    ram = n("ram_mb", 16, 1_048_576)
+    cmd = ["docker", "run", "--rm", "-i", "--name", name, "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+           "--user", "65534:65534", "--pids-limit", "128", "--memory", f"{ram}m", "--memory-swap", f"{ram}m", "--cpus", str(n("cpu", 1, 64)), "--ulimit", "nofile=256:256",
+           "--ulimit", "core=0", "--ipc", "none", "--log-driver", "none", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m", "--workdir", "/tmp", "--hostname", "dnode", "--pull", "never"]
+    if int(run.get("gpu") or 0):
+        cmd += ["--gpus", str(n("gpu", 1, 8))]
+    return cmd + ["--entrypoint", run["command"][0], run["image"]] + run["command"][1:] if run["command"] else cmd + [run["image"]]
+
+
+def run_job(run, data, keep_going=lambda: True):
+    """Returns (status, output, seconds, detail). Stops when time is up, output is too big, or the owner says so."""
+    name, t0 = "dnode-" + secrets.token_hex(6), time.time()
+    try:
+        cmd = sandbox_command(run, name)
+    except (ValueError, KeyError, TypeError) as e:
+        return "failed", b"", 0, str(e)
+    if not _out("docker", "image", "inspect", "--format", "ok", run["image"]):
+        if "@" not in run["image"] or subprocess.run(["docker", "pull", "-q", run["image"]], capture_output=True, timeout=3600).returncode:
+            return "stopped", b"", 0, "the program couldn't be downloaded"
+    out, why = bytearray(), []
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def feed():
+        try:
+            p.stdin.write(data)
+            p.stdin.close()
+        except OSError:
+            pass
+
+    def read():
+        while True:
+            b = p.stdout.read1(65536)
+            if not b:
+                return
+            if len(out) <= MAX_IO:
+                out.extend(b)
+                if len(out) > MAX_IO:
+                    why.append("too much output")
+            # keep reading (and dropping) the rest: a full pipe would jam Docker, and the program couldn't be stopped
+    threads = [threading.Thread(target=f, daemon=True) for f in (feed, read)]
+    [t.start() for t in threads]
+    limit, asked = min(max(int(run["seconds"]), 1), 86400), time.time()
+    status = None
+    while p.poll() is None:
+        time.sleep(0.2)
+        if why:
+            status = "failed"
+        elif time.time() - t0 > limit:
+            status = "failed"
+            why.append("ran out of time")
+        elif time.time() - asked > 10:
+            asked = time.time()
+            if not keep_going():
+                status = "stopped"
+                why.append("stopped")
+        if status:
+            for cmd in (["docker", "kill", name], ["docker", "rm", "-f", name]):
+                try:
+                    subprocess.run(cmd, capture_output=True, timeout=20)
+                except subprocess.TimeoutExpired:
+                    log(f"job: Docker is slow to stop {name}")
+            p.kill()
+            break
+    p.wait()
+    threads[1].join(10)
+    if not status:
+        status = "done" if p.returncode == 0 and not why else "failed"
+        why.append("" if status == "done" else f"exit code {p.returncode}")
+    return status, bytes(out) if status == "done" else b"", int(time.time() - t0), why[0]
+
+
+def work(cfg):
+    """Ask for one job, run it, send the answer. Returns True if there was one."""
+    st, j = call(cfg, cfg["store"], "/network/api/v1/jobs/lease", {})
+    job = (j or {}).get("job") if st == 200 else None
+    if not job:
+        return False
+    data = base64.b64decode(job["input"])
+    if hashlib.sha256(data).hexdigest() != job["input_sha256"]:
+        return False
+    o, r = cfg.get("share") or {}, job["runner"]          # the owner's limits hold here, whatever the store sent
+    if (r["name"] not in o.get("kinds", []) and "all" not in o.get("kinds", [])) or r["cpu"] > o.get("cpu", 0) or r["ram_mb"] > o.get("ram_mb", 0) or r.get("gpu", 0) > o.get("gpu", 0):
+        call(cfg, cfg["store"], "/network/api/v1/jobs/result", {"lease": job["lease"], "status": "stopped", "detail": "over this computer's limits"})
+        return False
+    log(f"job: {r['name']}")
+
+    def keep_going():
+        if not may_work(load()):
+            return False
+        s, r = call(cfg, cfg["store"], "/network/api/v1/jobs/progress", {"lease": job["lease"], "percent": 0}, timeout=15)
+        return not (s == 200 and r.get("go_on") is False)
+    status, out, secs, why = run_job(job["runner"], data, keep_going)
+    body = {"lease": job["lease"], "status": status, "output": base64.b64encode(out).decode(), "seconds": secs, "detail": why}
+    for wait in (0, 5, 20, 60):                            # a short outage shouldn't waste finished work
+        time.sleep(wait)
+        s, r = call(cfg, cfg["store"], "/network/api/v1/jobs/result", body, timeout=60)
+        if s in (200, 400):
+            break
+    log(f"job: {status}{' (' + why + ')' if why else ''} in {secs}s")
+    return True
+
+
+def job_loop():
+    checked, ok = 0, False
+    while True:
+        time.sleep(15)
+        try:
+            cfg = load()
+            if not cfg.get("signed") or not (cfg.get("share") or {}).get("kinds") or not may_work(cfg):
+                continue
+            if time.time() - checked > 600:
+                checked, ok = time.time(), docker_ok()
+                if not ok:
+                    log("jobs need Docker running on this computer")
+            while ok and may_work(load()) and work(cfg):
+                pass
+        except Exception as e:                             # a job must never take the agent down
+            log(f"job loop: {e.__class__.__name__}: {e}")
+
+
+def send_offer(cfg):
+    if not cfg.get("signed"):
+        return False
+    o = cfg.get("share") or {}
+    st, j = call(cfg, cfg["store"], "/network/api/v1/offer", {"hardware": hardware() if o else {}, "offer": {
+        "cpu": o.get("cpu", 0), "ram_mb": o.get("ram_mb", 0), "storage_gb": o.get("storage_gb", 0), "gpu": o.get("gpu", 0),
+        "bandwidth_gb_day": o.get("bandwidth_gb_day", 0), "kinds": o.get("kinds", [])}})
+    return st == 200
+
+
+def refresh_hubs(cfg):
+    """Learn about new hubs from the signed directory. An unsigned or wrongly signed one is ignored."""
+    try:
+        with urllib.request.urlopen(cfg["store"] + "/network/api/v1/directory", timeout=15) as r:
+            d = json.loads(r.read(4 * 1024 * 1024))
+        key, text = bytes.fromhex(cfg.get("directory_key") or ""), d["directory"]
+        if not ed_verify(key, b"Dnode-Directory-v1\n" + text.encode(), bytes.fromhex(d["signature"] or "")):
+            return False
+        body = json.loads(text)
+        if time.time() + _clock["off"] - body["at"] > 86400:
+            return False
+        hubs = [h for h in body["hubs"] if isinstance(h, str) and h.startswith(("https://", "http://127.0.0.1"))][:10]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if hubs and hubs != cfg.get("hubs"):
+        fresh = load()
+        fresh["hubs"] = cfg["hubs"] = hubs
+        save(fresh)
+    return bool(hubs)
 
 
 def cmd_run(a):
     cfg = load()
-    if not cfg.get("token"):
+    if not cfg.get("token") and not cfg.get("signed"):
         sys.exit("Not paired yet. Run: dnode.py pair --store https://dogecoin.store")
     log(f"Ðnode {cfg['node']} v{VERSION} connecting to {cfg['hub']}")
     pool = ThreadPoolExecutor(max_workers=4)
-    wait = 2
+    threading.Thread(target=job_loop, daemon=True).start()
+    wait, seen, last_dir, last_offer = 2, None, 0, None
     while True:
-        st, j = curl(cfg["hub"] + "/poll", {"height": node_height(cfg), "indexer": indexer_ok(cfg), "version": VERSION},
-                     token=cfg["token"], timeout=40)
+        try:                                             # pause, resume, share and withdraw take effect without a restart
+            if os.stat(CONFIG).st_mtime != seen:
+                seen = os.stat(CONFIG).st_mtime
+                cfg = {**load(), "hub": cfg["hub"]}
+        except OSError:
+            pass
+        if cfg.get("withdrawn"):
+            time.sleep(60)
+            continue
+        if cfg.get("signed") and time.time() - last_dir > 21600:
+            last_dir = time.time()
+            refresh_hubs(cfg)
+        if cfg.get("signed") and last_offer != cfg.get("share") and send_offer(cfg):
+            last_offer = cfg.get("share")
+        paused = bool(cfg.get("paused"))
+        idx = None if paused else index_height(cfg)
+        st, j = call(cfg, cfg["hub"], "/poll", {"height": node_height(cfg), "indexer": idx is not None, "index_height": idx, "software": _indexer.get("kind", ""),
+                                                "paused": paused, "version": VERSION})
         if st == 200 and j is not None:
             wait = 2
             for job in (j.get("jobs") or [])[:20]:
-                pool.submit(answer, cfg, job)
+                if not paused:
+                    pool.submit(answer, cfg, job)
             continue
-        if st in (401, 403):
+        if st == 403 or (st == 401 and not cfg.get("signed")):
             log((j or {}).get("error") or "The network refused this node. Pair again with the installer.")
             time.sleep(600)
             continue
-        log(f"hub not reachable (HTTP {st}); retrying in {wait}s")
+        hubs = cfg.get("hubs") or []                     # try the next hub straight away; wait only after trying them all
+        if len(hubs) > 1:
+            i = hubs.index(cfg["hub"]) if cfg["hub"] in hubs else -1
+            cfg["hub"] = hubs[(i + 1) % len(hubs)]
+            log(f"hub not reachable (HTTP {st}); trying {cfg['hub']}")
+            if (i + 1) % len(hubs):
+                continue
+        else:
+            log(f"hub not reachable (HTTP {st}); retrying in {wait}s")
         time.sleep(wait)
         wait = min(wait * 2, 120)
 
 
+CHAIN_AT_LEAST = 6_500_000            # Dogecoin passed this block in December 2026: anything lower is a node that has only begun
+
+
+def core_progress(cfg):
+    """(blocks, headers) of the local node, or None when it doesn't answer."""
+    r = rpc(cfg, "getblockchaininfo")
+    if not isinstance(r, dict) or type(r.get("blocks")) is not int or type(r.get("headers")) is not int:
+        return None
+    return r["blocks"], r["headers"]
+
+
+def core_done(p):
+    return p is not None and p[1] >= CHAIN_AT_LEAST and p[0] >= p[1] - 50
+
+
+def cmd_core_ready(a):
+    """For the indexers' start scripts: succeeds once Dogecoin Core has read the whole chain."""
+    p = core_progress({"conf": a.conf, "datadir": os.path.dirname(a.conf)})
+    if core_done(p):
+        return
+    print(f"Waiting for Dogecoin Core: block {p[0]} of {max(p[1], CHAIN_AT_LEAST)}" if p else "Waiting for Dogecoin Core to answer", flush=True)
+    sys.exit(1)
+
+
 def cmd_status(a):
     cfg = load()
-    if not cfg.get("token"):
+    if not cfg.get("token") and not cfg.get("signed"):
         print("Not paired.")
         return
+    state = "withdrawn" if cfg.get("withdrawn") else "paused" if cfg.get("paused") else "active"
+    print(f"State: {state} · identity: {'own key' if cfg.get('signed') else 'older token (run the installer again to get a key)'}")
+    print("Sharing: " + (json.dumps(cfg["share"]) if cfg.get("share") else "nothing (see: dnode.py share --help)"))
     print(f"Node {cfg['node']} · owner {cfg['owner']} · hub {cfg['hub']}")
     print(f"Dogecoin node height: {node_height(cfg)}")
-    print(f"Indexer answering: {indexer_ok(cfg)}{' (node only)' if cfg.get('no_indexer') else ''}")
+    node, idx = node_height(cfg), index_height(cfg)
+    if cfg.get("no_indexer"):
+        print("Indexer: none (node only)")
+    elif idx is None:
+        p = core_progress(cfg)
+        print("Indexer: not answering" + ("" if p is None or core_done(p) else " (it starts when Dogecoin Core has finished syncing)"))
+    else:
+        print(f"Indexer height: {idx}" + (f" ({max(0, node - idx)} blocks behind your node)" if node is not None else "")
+              + (" · ÐAWG, on trial: the network doesn't use its answers yet" if _indexer.get("kind") == "dawg" else ""))
+    if cfg.get("dawg") and cfg["dawg"] != cfg.get("indexer"):        # running beside the main one, only to compare
+        h = _read_index_height({"indexer": cfg["dawg"]})
+        print("ÐAWG (on trial): " + ("not answering" if h is None else f"{h}" + (f" ({max(0, node - h)} blocks behind your node)" if node is not None else "")))
+
+
+def cmd_share(a):
+    """Choose what this computer contributes. Everything is off until you turn it on, and --off turns it all off."""
+    cfg, hw = load(), hardware()
+    if a.off:
+        cfg.pop("share", None)
+    else:
+        o = cfg.get("share") or {}
+        for k, v, most in (("cpu", a.cpu, hw["cpu"]), ("ram_mb", None if a.ram is None else int(a.ram * 1024), hw["ram_mb"]),
+                           ("storage_gb", a.storage, hw["disk_free_gb"]), ("gpu", a.gpu, len(hw["gpus"]))):
+            if v is not None:
+                if v < 0 or v > most:
+                    sys.exit(f"This computer has {most} for {k}; choose 0 to {most}.")
+                o[k] = v
+        if a.bandwidth is not None:
+            o["bandwidth_gb_day"] = max(0, a.bandwidth)
+        if a.hours is not None:
+            m = re.fullmatch(r"(\d{1,2})-(\d{1,2})", a.hours)
+            if a.hours != "always" and (not m or int(m[1]) > 23 or int(m[2]) > 23 or m[1] == m[2]):
+                sys.exit("Hours look like 22-7 (from 22:00 to 7:00), or always.")
+            o["hours"] = [int(m[1]), int(m[2])] if m else None
+        if a.jobs is not None:
+            o["kinds"] = [] if a.jobs == "none" else sorted({x.strip().lower() for x in a.jobs.split(",") if x.strip()})
+            if o["kinds"] and not docker_ok():
+                print("Note: jobs run inside Docker, and Docker isn't running here yet.")
+        if a.on_battery is not None:
+            o["on_battery"] = a.on_battery == "yes"
+        if a.min_battery is not None:
+            o["min_battery"] = min(100, max(0, a.min_battery))
+        cfg["share"] = o
+    save(cfg)
+    print("Sharing: " + (json.dumps(cfg["share"]) if cfg.get("share") else "nothing"))
+
+
+def cmd_pause(a):
+    cfg = load()
+    cfg["paused"] = a.cmd == "pause"
+    save(cfg)
+    print("Paused. This computer answers nothing and does no work until you resume." if cfg["paused"] else "Resumed.")
+
+
+def cmd_withdraw(a):
+    cfg = load()
+    if cfg.get("signed") and not cfg.get("withdrawn"):
+        st, j = call(cfg, cfg["store"], "/network/api/v1/withdraw", {})
+        if st != 200:
+            sys.exit("Couldn't reach the network to withdraw: " + ((j or {}).get("error") or f"HTTP {st}") + ". Use 'pause' for now.")
+    elif not cfg.get("signed"):
+        print("This node was paired the older way: also ask the network's admin to remove it.")
+    cfg.update(withdrawn=True, signed=False, token=None)
+    cfg.pop("share", None)
+    save(cfg)
+    if os.path.exists(KEYFILE):
+        os.replace(KEYFILE, KEYFILE + ".old")            # its key no longer works; pairing again makes a new one
+    print("Withdrawn. Your Dogecoin node and its data are untouched. Run the installer again to rejoin.")
+
+
+def cmd_rebuild(a):
+    """Rebuild a multi-part asset from this computer's own Dogecoin node: no store, no indexer, no other server."""
+    cfg = load()
+    cfg.update({k: v for k, v in (("conf", a.conf), ("datadir", a.datadir)) if v})
+    have = {}
+
+    def get_raw(txid):
+        if txid not in have:
+            d = tx_chain(txid, lambda m, p: rpc(cfg, m, p))
+            have.update({dsha(bytes.fromhex(t))[::-1].hex(): bytes.fromhex(t) for t in (d or {}).get("txs", [])})
+        return have.get(txid)
+    if os.path.exists(a.out):
+        sys.exit(f"{a.out} already exists.")
+    try:
+        m, data = rebuild_asset(a.id, get_raw, lambda k, n: print(f"  part {k} of {n} checked", flush=True))
+    except ValueError as e:
+        sys.exit(f"Couldn't rebuild it: {e}. (The node needs txindex=1 and the full chain.)")
+    with open(a.out, "xb") as f:
+        f.write(data)
+    print(f"Rebuilt {m.get('name') or 'the asset'}: {len(data):,} bytes, SHA-256 {m['sha256']} matches."
+          + (" It's encrypted: open it with its recovery code." if m.get("enc") else ""))
 
 
 def cmd_set(a):
     cfg = load()
-    for k in ("conf", "datadir", "indexer"):
+    for k in ("conf", "datadir", "indexer", "dawg"):
         v = getattr(a, k)
         if v is not None:
             cfg[k] = v
@@ -246,12 +1019,26 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("pair"); p.add_argument("--store", default="https://dogecoin.store"); p.add_argument("--name")
     sub.add_parser("run"); sub.add_parser("status")
+    for name in ("pause", "resume", "withdraw"):
+        sub.add_parser(name)
+    r = sub.add_parser("rebuild")
+    r.add_argument("id", help="the manifest's inscription id"); r.add_argument("--out", required=True)
+    r.add_argument("--conf"); r.add_argument("--datadir")
+    c = sub.add_parser("share")
+    c.add_argument("--cpu", type=int, help="processor cores"); c.add_argument("--ram", type=float, help="GB of memory")
+    c.add_argument("--storage", type=int, help="GB of disk"); c.add_argument("--gpu", type=int, help="graphics cards")
+    c.add_argument("--bandwidth", type=int, help="GB a day"); c.add_argument("--hours", help="22-7, or always")
+    c.add_argument("--on-battery", choices=("yes", "no")); c.add_argument("--min-battery", type=int)
+    c.add_argument("--jobs", help="job types to accept, separated by commas, or all, or none")
+    c.add_argument("--off", action="store_true", help="share nothing")
+    s = sub.add_parser("core-ready"); s.add_argument("--conf", required=True)
     s = sub.add_parser("set")
-    for k in ("conf", "datadir", "indexer"):
+    for k in ("conf", "datadir", "indexer", "dawg"):
         s.add_argument("--" + k)
     s.add_argument("--no-indexer", choices=("yes", "no"))
     a = ap.parse_args()
-    {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set}[a.cmd](a)
+    {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "core-ready": cmd_core_ready, "share": cmd_share, "rebuild": cmd_rebuild,
+     "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw}[a.cmd](a)
 
 
 if __name__ == "__main__":

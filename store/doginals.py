@@ -152,6 +152,8 @@ def _check_owner(iid, outpoint, seller):
         raise MarketError("That Doginal isn't on that coin any more.")
     if st["address"] and st["address"] != seller:
         raise MarketError("That Doginal belongs to another address.")
+    if walletchain.known_dunes(txid, vout):
+        raise MarketError("That Doginal's coin also holds Dunes tokens, which would go to the buyer. Send the Dunes away first.")
     return txid, vout, _coin_value(st, iid, outpoint)
 
 

@@ -164,6 +164,21 @@ def test_several_indexers_first_answer_wins_and_key_is_sent(app, monkeypatch):
     assert calls[1] == (f"https://idx.example/output/{'e' * 64}:1", "k3y")
 
 
+def test_indexer_that_has_not_reached_a_coin_is_not_believed(app, monkeypatch):
+    """A lagging ord-dogecoin answers "inscriptions: [], spent: true" for a coin it hasn't indexed yet."""
+    from store import walletchain
+    ans = {"inscriptions": [], "spent": True}
+    monkeypatch.setattr(walletchain, "_answers", lambda path: iter([(ans, 200)]))
+    app.config["CHAIN_ADAPTERS"] = "blockcypher"
+    walletchain._cache.clear()
+    with app.app_context():
+        assert walletchain.inscribed("a" * 64, 0) is None                    # don't know -> safe mode
+        ans = {"inscriptions": ["b" * 64 + "i0"], "spent": False}
+        assert walletchain.inscribed("a" * 64, 0) is True                    # asked again once it has caught up
+        ans = {"inscriptions": [], "spent": False}
+        assert walletchain.inscribed("a" * 64, 1) is False
+
+
 def test_wallet_api_refuses_plain_http_in_production(app, client):
     _open(app)
     app.config["SESSION_COOKIE_SECURE"] = True

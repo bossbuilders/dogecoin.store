@@ -9,7 +9,7 @@
 # It adds: the indexer (localhost:8080), and nginx on --domain with HTTPS, answering GET requests only from the
 # --allow IP(s) and only with the access key it prints at the end (put that key in the store VM's metadata).
 set -euo pipefail
-CONF=""; DOMAIN=""; ALLOW=""; REPO="https://github.com/bitcoinuniverseio/ord-dogecoin"; REF="develop"; ORD_ARGS=""
+CONF=""; DOMAIN=""; ALLOW=""; REPO="https://github.com/bitcoinuniverseio/ord-dogecoin"; REF="94d0cc8d9af58c2fc63087893f936add6c6fdae4"; ORD_ARGS=""
 while [ $# -gt 0 ]; do case "$1" in
   --conf) CONF="$2"; shift 2;; --domain) DOMAIN="$2"; shift 2;; --allow) ALLOW="$2"; shift 2;;
   --repo) REPO="$2"; shift 2;; --ref) REF="$2"; shift 2;; --ord-args) ORD_ARGS="$2"; shift 2;;
@@ -42,7 +42,7 @@ id doge-ord >/dev/null 2>&1 || useradd --system --create-home --home /srv/doge-o
 H=/srv/doge-ord
 [ -x "$H/.cargo/bin/cargo" ] || sudo -u doge-ord -H bash -c "curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal"
 [ -d "$H/src/.git" ] || sudo -u doge-ord -H git clone -q "$REPO" "$H/src"
-sudo -u doge-ord -H bash -c "cd $H/src && git fetch -q origin $REF && git checkout -q --detach FETCH_HEAD && $H/.cargo/bin/cargo build --release -q"
+sudo -u doge-ord -H bash -c "cd $H/src && git fetch -q origin $REF && git checkout -q --detach FETCH_HEAD && $H/.cargo/bin/cargo build --release --locked -q"
 BIN=$(find "$H/src/target/release" -maxdepth 1 -type f -perm -u+x -name 'ord*' | head -n1)
 install -m 755 "$BIN" /usr/local/bin/doge-ord
 mkdir -p /etc/doge-indexer

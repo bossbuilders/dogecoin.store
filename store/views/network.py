@@ -1,4 +1,6 @@
 """Ðnode pages: run a node, approve a node, the agent's pairing API and the hub's internal sync."""
+import base64
+import functools
 import hashlib
 import hmac
 import json
@@ -7,7 +9,7 @@ from pathlib import Path
 
 from flask import Blueprint, Response, abort, current_app, jsonify, render_template, request, url_for
 
-from .. import network
+from .. import aimodels, assets, cloud, compute, dnode_auth, network, settings
 from ..security import audit, rate_limit
 
 bp = Blueprint("network", __name__, url_prefix="/network")
@@ -26,9 +28,10 @@ def _base():
 def home():
     if not _open():
         abort(404)
-    return render_template("network/home.html", stats=network.stats(),
+    return render_template("network/home.html", stats=network.stats(), payouts=settings.get("network_payouts_enabled"),
                            nodes=[network.public_node(r) for r in network.nodes()][:100],
-                           install=f"curl -fsSL {_base()}/network/install.sh | bash")
+                           install=f"curl -fsSL {_base()}/network/install.sh | bash",
+                           install_dawg=f"curl -fsSL {_base()}/network/install.sh | bash -s -- --indexer dawg")
 
 
 @bp.route("/join", methods=["GET", "POST"])
@@ -48,7 +51,7 @@ def join():
             err = str(e)
         p = network.pairing(code)
     return render_template("network/join.html", code=code, p=p, done=done, err=err,
-                           message=network.join_message(p["name"], p["code"]) if p else "")
+                           message=network.join_message(p["name"], p["code"], network.pairing_key(p["code"])) if p else "")
 
 
 # ---------- installer and agent ----------
@@ -76,7 +79,8 @@ def api_pair():
     rate_limit("network_pair")
     b = request.get_json(silent=True) or {}
     try:
-        code = network.start_pairing(b.get("name"), b.get("secret_hash"), b.get("os"), b.get("version"))
+        code = network.start_pairing(b.get("name"), b.get("secret_hash"), b.get("os"), b.get("version"),
+                                     b.get("public_key"), b.get("proof"))
     except network.NetworkError as e:
         return jsonify(ok=False, error=str(e)), 400
     return jsonify(ok=True, code=code, url=f"{_base()}{url_for('network.join')}?code={code}", expires_in=network.PAIR_SECS)
@@ -93,15 +97,246 @@ def api_claim():
     if not got:
         return jsonify(ok=True, waiting=True)
     hub = current_app.config.get("NETWORK_PUBLIC_HUB_URL") or f"{_base()}/network/hub"
-    return jsonify(ok=True, waiting=False, hub=hub.rstrip("/"), **got)
+    return jsonify(ok=True, waiting=False, hub=hub.rstrip("/"), hubs=[hub.rstrip("/")] + [h["url"] for h in network.hubs()[1:]], **got)
+
+
+# ---------- signed node API ----------
+def node_api(fn):
+    """A request signed by a node's own key. The audience is this site, so it can't be replayed to another one."""
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        if not _open():
+            return jsonify(ok=False, error="The node network isn't open."), 403
+        rate_limit("dnode_api")
+        try:
+            node, body = dnode_auth.require_node(_base())
+        except dnode_auth.AuthError as e:
+            return jsonify(ok=False, error=str(e), time=int(time.time())), 401
+        return fn(node, body, *a, **kw)
+    return wrapper
+
+
+@bp.get("/api/v1/directory")
+def api_directory():
+    if not _open():
+        abort(404)
+    r = jsonify(network.directory())
+    r.headers["Cache-Control"] = "public, max-age=60"
+    return r
+
+
+@bp.post("/api/v1/offer")
+@node_api
+def api_offer(node, b):
+    return jsonify(ok=True, offer=network.save_offer(node, b.get("offer"), b.get("hardware")))
+
+
+@bp.post("/api/v1/withdraw")
+@node_api
+def api_withdraw(node, b):
+    network.withdraw(node)
+    audit("network.withdraw", "network_node", node["public_id"])
+    return jsonify(ok=True)
+
+
+# ---------- jobs: the node's side ----------
+@bp.post("/api/v1/jobs/lease")
+@node_api
+def api_job_lease(node, b):
+    j = compute.lease(node)
+    if not j:
+        return jsonify(ok=True, job=None)
+    return jsonify(ok=True, job={**j, "input": base64.b64encode(j["input"]).decode()})
+
+
+@bp.post("/api/v1/jobs/progress")
+@node_api
+def api_job_progress(node, b):
+    return jsonify(ok=True, go_on=compute.progress(node, b.get("lease"), b.get("percent")))
+
+
+@bp.post("/api/v1/jobs/result")
+@node_api
+def api_job_result(node, b):
+    try:
+        out = base64.b64decode(str(b.get("output") or ""), validate=True)
+        compute.finish(node, b.get("lease"), b.get("status"), out, b.get("seconds"), b.get("detail") or "")
+    except (compute.JobError, ValueError) as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True)
+
+
+# ---------- services: the customer's side (business account keys) ----------
+def service(scope):
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*a, **kw):
+            if not _open():
+                return jsonify(ok=False, error="Not open."), 403
+            try:
+                t = cloud.by_key(request.headers.get("Authorization"), scope)
+            except cloud.CloudError as e:
+                rate_limit("dnode_service_bad")
+                return jsonify(ok=False, error=str(e)), 401
+            rate_limit("dnode_service", t["public_id"])
+            b = request.get_json(silent=True) if request.method == "POST" else {}
+            try:
+                return fn(t, b if isinstance(b, dict) else {}, *a, **kw)
+            except (compute.JobError, cloud.CloudError, aimodels.ModelError, ValueError) as e:
+                return jsonify(ok=False, error=str(e)), 400
+        return wrapper
+    return deco
+
+
+def _data(b, name="input"):
+    """Input as text ("input") or base64 ("input_base64")."""
+    if f"{name}_base64" in b:
+        return base64.b64decode(str(b[f"{name}_base64"]), validate=True)
+    return str(b.get(name) or "").encode()
+
+
+@bp.post("/api/v1/services/jobs")
+@service("jobs:write")
+def svc_submit(t, b):
+    return jsonify(ok=True, id=compute.submit(t, b.get("runner"), _data(b), b.get("private") is True, b.get("request_key")))
+
+
+@bp.get("/api/v1/services/jobs/<jid>")
+@service("jobs:read")
+def svc_job(t, b, jid):
+    j = compute.job(t, jid)
+    if not j:
+        return jsonify(ok=False, error="Unknown job."), 404
+    out = compute.public_job(j)
+    if j["output"] is not None:
+        out["output_base64"] = base64.b64encode(j["output"]).decode()
+    return jsonify(ok=True, job=out)
+
+
+@bp.post("/api/v1/services/jobs/<jid>/cancel")
+@service("jobs:write")
+def svc_cancel(t, b, jid):
+    return jsonify(ok=compute.cancel(t, jid))
+
+
+@bp.post("/api/v1/services/jobs/<jid>/dispute")
+@service("jobs:write")
+def svc_dispute(t, b, jid):
+    cloud.dispute(t, jid, b.get("reason"))
+    return jsonify(ok=True)
+
+
+@bp.get("/api/v1/services/models")
+@service("ai")
+def svc_models(t, b):
+    return jsonify(ok=True, models=aimodels.available(t))
+
+
+@bp.post("/api/v1/services/ai")
+@service("ai")
+def svc_ai(t, b):
+    return jsonify(ok=True, id=aimodels.infer(t, b.get("model"), b.get("prompt"), b.get("private") is True, b.get("request_key")))
+
+
+@bp.post("/api/v1/services/datasets")
+@service("datasets")
+def svc_dataset(t, b):
+    return jsonify(ok=True, id=aimodels.add_dataset(t, b.get("name"), b.get("version"), b.get("sha256"), b.get("license") or "", b.get("keep_days")))
+
+
+@bp.post("/api/v1/services/datasets/<did>/consent")
+@service("datasets")
+def svc_consent(t, b, did):
+    aimodels.set_consent(t, did, b.get("training"), b.get("public_models"))
+    return jsonify(ok=True)
+
+
+@bp.post("/api/v1/services/train")
+@service("datasets")
+def svc_train(t, b):
+    return jsonify(ok=True, id=aimodels.train(t, b.get("runner"), b.get("dataset"), _data(b), b.get("request_key")))
+
+
+@bp.post("/api/v1/services/models")
+@service("datasets")
+def svc_save_model(t, b):
+    return jsonify(ok=True, id=aimodels.save_trained(t, b.get("job"), b.get("name"), b.get("version"), b.get("license") or ""))
+
+
+# ---------- multi-part assets ----------
+@bp.get("/asset/<mid>")
+def asset_page(mid):
+    a = assets.get(mid)
+    if not _open() or not a:
+        abort(404)
+    return render_template("network/asset.html", a=a)
+
+
+@bp.post("/api/v1/assets")
+def api_asset_register():
+    if not _open():
+        abort(404)
+    rate_limit("dnode_asset")
+    try:
+        a = assets.register((request.get_json(silent=True) or {}).get("id"))
+    except assets.AssetError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, asset=a, url=url_for("network.asset_page", mid=a["manifest_id"]))
+
+
+@bp.get("/api/v1/assets/<mid>")
+def api_asset(mid):
+    a = assets.get(mid) if _open() else None
+    return jsonify(ok=True, asset=a) if a else (jsonify(ok=False, error="Unknown asset."), 404)
+
+
+@bp.get("/api/v1/assets/<mid>/content")
+def api_asset_content(mid):
+    """The verified file. Always a download with no type of its own: people inscribe anything, and it must never run here."""
+    if not _open():
+        abort(404)
+    rate_limit("dnode_asset_content")
+    try:
+        data = assets.content(mid)
+    except assets.AssetError as e:
+        return jsonify(ok=False, error=str(e)), 404
+    return Response(data, mimetype="application/octet-stream", headers={
+        "Content-Disposition": f'attachment; filename="{mid[:16]}.bin"', "Content-Security-Policy": "default-src 'none'; sandbox",
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400"})
+
+
+@bp.get("/api/v1/txchain/<txid>")
+def api_txchain(txid):
+    """The raw transactions behind one inscription, for clients that check them on their own (see /network/lite)."""
+    if not _open() or len(txid) != 64 or set(txid) - set("0123456789abcdef"):
+        abort(404)
+    rate_limit("dnode_txchain")
+    t = assets._Txs()
+    try:
+        if not t(txid):
+            raise assets.AssetError("Not found.")
+    except assets.AssetError as e:
+        return jsonify(ok=False, error=str(e)), 404
+    r = jsonify(ok=True, txs=[x.hex() for x in t.have.values()])
+    r.headers["Cache-Control"] = "public, max-age=3600"
+    return r
+
+
+@bp.get("/lite")
+def lite():
+    """Ðnode on a phone: network status, and checking an asset on the device itself. No app store, nothing in the background."""
+    if not _open():
+        abort(404)
+    return render_template("network/lite.html", stats=network.stats())
 
 
 # ---------- hub -> store ----------
 @bp.post("/internal/sync")
 def internal_sync():
-    if request.remote_addr not in ("127.0.0.1", "::1"):
+    hub = next((h for h in network.hubs() if h["id"] == request.headers.get("X-Hub-Id", "main")), None)
+    if not hub or (hub["id"] == "main" and request.remote_addr not in ("127.0.0.1", "::1")):
         abort(404)
-    secret = current_app.config.get("NETWORK_HUB_SECRET")
+    secret = hub["secret"]
     raw = request.get_data(cache=False) or b""
     sig = request.headers.get("X-Hub-Signature", "")
     if not secret or not hmac.compare_digest(sig, hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()):
@@ -112,7 +347,11 @@ def internal_sync():
         abort(400)
     if abs(int(body.get("ts", 0)) - int(time.time())) > 60:
         abort(403)
-    removed = network.sync(body.get("online") or {})
+    removed = network.sync(body.get("online") or {}, hub["id"])
     if body.get("check"):
         network.check_nodes()
-    return jsonify(ok=True, removed=removed)
+        assets.check_history()
+        assets.check_pending()
+        compute.tidy()
+        cloud.check_invoices()
+    return jsonify(ok=True, removed=removed, keys=network.node_keys(), audience=hub["url"])

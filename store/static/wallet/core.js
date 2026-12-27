@@ -208,9 +208,9 @@ export const feeFor = (bytes, perKb = FEE_PER_KB) => (BigInt(bytes) * perKb + 99
 // nothing, or (indexer unavailable) when it is large enough that it can't be an inscription coin.
 export const SAFE_UNKNOWN_MIN = KOINU;         // 1 DOGE
 export function spendable(u) {
-  if (u.inscriptions === false) return true;
-  if (u.inscriptions == null) return BigInt(u.koinu) >= SAFE_UNKNOWN_MIN;
-  return false;
+  if (u.inscriptions === true || u.dunes === true || u.disputed) return false;   // Dunes tokens would go to whoever is paid
+  if (u.inscriptions === false && u.dunes !== null) return true;
+  return BigInt(u.koinu) >= SAFE_UNKNOWN_MIN;                                // null: nobody could tell
 }
 
 // Build and sign a payment from one key. utxos: [{txid, vout, koinu, inscriptions}]. to: [{address, koinu}].
@@ -234,7 +234,7 @@ export async function buildPayment({ key, utxos, to = [], opReturn = null, chang
   }
   if (have < need + fee) {
     const locked = utxos.filter((u) => !spendable(u)).length;
-    throw new Error('Not enough spendable DOGE' + (locked ? ` (${locked} coin${locked > 1 ? 's are' : ' is'} protected because ${locked > 1 ? 'they' : 'it'} may hold a Doginal)` : ''));
+    throw new Error('Not enough spendable DOGE' + (locked ? ` (${locked} coin${locked > 1 ? 's are' : ' is'} protected because ${locked > 1 ? 'they' : 'it'} may hold a Doginal or tokens)` : ''));
   }
   change = have - need - fee;
   const vout = outs.map(({ value, script }) => ({ value, script }));
@@ -584,7 +584,9 @@ export function readInscription(hexes) {
 // vault in the same position, so every inscription lands on its own output (first-in-first-out). Everything else
 // goes, less the fee, to the new spending address. keyOf(address) returns the key that signs that address's coins.
 export async function buildSweep({ coins, keyOf, toSpend, toVault, feePerKb = FEE_PER_KB }) {
-  const keep = coins.filter((c) => !spendable(c)), free = coins.filter(spendable);
+  // All Dunes land on the first output. Put a coin that holds only Dunes there, so they don't end up sharing a Doginal's coin.
+  const first = (c) => (c.dunes === true && c.inscriptions !== true ? 0 : 1);
+  const keep = coins.filter((c) => !spendable(c)).sort((a, b) => first(a) - first(b)), free = coins.filter(spendable);
   if (!coins.length) throw new Error('There’s nothing to move.');
   if (coins.length > 200) throw new Error('Too many coins for one move. Move Doginals in smaller groups first.');
   for (const c of keep) if (BigInt(c.koinu) < INS_MIN) throw new Error('A coin is below the dust limit and can’t be moved as is.');
@@ -603,6 +605,91 @@ export async function buildSweep({ coins, keyOf, toSpend, toVault, feePerKb = FE
   }
   const raw = serialize(tx);
   return { hex: hex(raw), txid: await txid(raw), fee: rest >= DUST ? fee : fee + rest, doginalCoins: keep.length, doge: rest >= DUST ? rest : 0n };
+}
+
+// ---------- tokens ----------
+// Amounts are whole numbers of a token's smallest unit, as BigInt. `decimals` only matters for showing and typing them.
+export function toUnits(text, decimals) {
+  // A comma only counts between thousands: "1,5" could mean 1.5 or 15, so it's refused.
+  const t = String(text).trim(), m = (/^\d{1,3}(,\d{3})+(\.|$)/.test(t) ? t.replace(/,/g, '') : t).match(/^(\d{1,39})(?:\.(\d{1,38}))?$/);
+  if (!m || (m[2] || '').length > decimals) throw new Error(decimals ? `Type an amount with up to ${decimals} decimals.` : 'Type a whole number.');
+  return BigInt(m[1] + (m[2] || '').padEnd(decimals, '0'));
+}
+export function fromUnits(n, decimals) {
+  const s = BigInt(n).toString().padStart(decimals + 1, '0'), f = decimals ? s.slice(-decimals).replace(/0+$/, '') : '';
+  return (decimals ? s.slice(0, -decimals) : s) + (f ? `.${f}` : '');
+}
+// The message that sets DRC-20 aside to be sent. It's inscribed to the address that holds them; sending that Doginal on
+// moves them.
+export function drc20Transfer(ticker, amount) {
+  if (new TextEncoder().encode(ticker).length !== 4) throw new Error('That token’s name isn’t 4 bytes long.');
+  if (!/^\d{1,20}(\.\d{1,18})?$/.test(amount) || !/[1-9]/.test(amount)) throw new Error('Type an amount above zero.');
+  const data = new TextEncoder().encode(JSON.stringify({ p: 'drc-20', op: 'transfer', tick: ticker, amt: amount }));
+  if (data.length > INSCRIBE.chunk) throw new Error('That token’s name can’t be sent from here.');
+  return data;                                                                // one part: only those count as DRC-20
+}
+// Numbers in a Dunes message: 7 bits at a time, high part first, each step up counted once.
+export function duneInt(n) {
+  n = BigInt(n); const out = [Number(n & 127n)];
+  while (n > 127n) { n = n / 128n - 1n; out.unshift(Number(n & 127n) | 128); }
+  return Uint8Array.from(out);
+}
+export function duneScript(id, amount, output) {
+  const [block, tx] = id.split(':').map(BigInt);
+  const m = concat([0], duneInt((block << 16n) | tx), duneInt(amount), duneInt(output));
+  return concat([0x6a, 1, 0x44], push(m));
+}
+// Works out where Dunes end up, reading the finished transaction the way an indexer does. Only for messages this wallet writes.
+export function whereDunesGo(rawHex, held) {
+  const t = parseTx(rawHex), left = {}, out = t.vout.map(() => ({}));
+  for (const i of t.vin) for (const d of held.get(`${i.txid}:${i.vout}`) || []) left[d.id] = (left[d.id] || 0n) + BigInt(d.amount);
+  const msg = t.vout.find((o) => o.script[0] === 0x6a);
+  if (msg) {
+    if (msg.script[1] !== 1 || msg.script[2] !== 0x44 || msg.script[3] !== msg.script.length - 4 || msg.script[4] !== 0) throw new Error('Unexpected Dunes message.');
+    const nums = []; let n = 0n;
+    for (const b of msg.script.slice(5)) { n = n * 128n + BigInt(b < 128 ? b : b - 127); if (b < 128) { nums.push(n); n = 0n; } }
+    if (nums.length !== 3) throw new Error('Unexpected Dunes message.');
+    const id = `${nums[0] >> 16n}:${nums[0] & 0xffffn}`, to = Number(nums[2]);
+    const amt = nums[1] === 0n || nums[1] > (left[id] || 0n) ? left[id] || 0n : nums[1];
+    if (to >= t.vout.length) throw new Error('Unexpected Dunes message.');
+    if (amt) { left[id] -= amt; out[to][id] = amt; }
+  }
+  const rest = t.vout.findIndex((o) => o.script[0] !== 0x6a);
+  for (const [id, n] of Object.entries(left)) if (n) out[rest][id] = (out[rest][id] || 0n) + n;
+  return out;
+}
+// Send Dunes. coins: [{txid, vout, koinu, inscriptions, dunes: [{id, amount}]}] on `holdKey`; the network fee comes from payKey.
+// Output 0 goes back to the sender and collects everything not sent, other Dunes on the same coins included.
+export async function buildDuneSend({ holdKey, coins, id, amount, to, payKey, payUtxos, feePerKb = FEE_PER_KB }) {
+  amount = BigInt(amount);
+  if (amount <= 0n) throw new Error('Type an amount above zero.');
+  if (to === holdKey.address) throw new Error('That’s this wallet’s own address.');
+  const of = (c) => c.dunes.filter((d) => d.id === id).reduce((a, d) => a + BigInt(d.amount), 0n);
+  const usable = coins.filter((c) => c.inscriptions === false && of(c) > 0n).sort((a, b) => (of(b) > of(a) ? 1 : of(b) < of(a) ? -1 : 0));
+  const use = []; let have = 0n;
+  for (const c of usable) { if (have >= amount) break; use.push(c); have += of(c); }
+  if (have < amount) throw new Error(usable.length < coins.filter((c) => of(c) > 0n).length ? 'Some of these Dunes share a coin with a Doginal, so they can’t be sent from here.' : 'You don’t have that many.');
+  if (use.length > 100) throw new Error('These are spread over too many coins. Send a smaller amount.');
+  const mine = await scriptFor(holdKey.address), theirs = await scriptFor(to), change = await scriptFor(payKey.address);
+  const vout = [{ value: INS_MIN, script: mine }, { value: INS_MIN, script: theirs }, { value: 0n, script: duneScript(id, amount, 1) }];
+  const inside = use.reduce((a, c) => a + BigInt(c.koinu), 0n), need = INS_MIN * 2n;
+  const { picked, have: fees, fee } = await pickFees(payUtxos, need > inside ? need - inside : 0n, (n) => estimateSize(use.length + n, [...vout.map((o) => o.script), change]), feePerKb,
+    new Set(use.map((c) => `${c.txid}:${c.vout}`)));
+  const left = inside + fees - need - fee;
+  if (left >= DUST) vout.push({ value: left, script: change });
+  const vin = [...use, ...picked].map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0) }));
+  const tx = { version: 1, locktime: 0, vin, vout };
+  for (let i = 0; i < vin.length; i++) await signInput(tx, i, i < use.length ? holdKey : payKey);
+  const raw = hex(serialize(tx));
+  // Read it back before it can be sent: exactly this amount to them, and every other token back to me.
+  const went = whereDunesGo(raw, new Map(use.map((c) => [`${c.txid}:${c.vout}`, c.dunes])));
+  const total = {}, kept = went[0];
+  for (const c of use) for (const d of c.dunes) total[d.id] = (total[d.id] || 0n) + BigInt(d.amount);
+  total[id] -= amount;
+  if (went[1][id] !== amount || Object.keys(went[1]).length !== 1 || went.slice(2).some((o) => Object.keys(o).length) || Object.entries(total).some(([k, n]) => (kept[k] || 0n) !== n)) {
+    throw new Error('Self-check failed. Nothing was sent.');
+  }
+  return { hex: raw, txid: await txid(unhex(raw)), fee: inside + fees - need - (left >= DUST ? left : 0n), coins: use.length };
 }
 
 // ---------- multisig treasuries (M of N, P2SH, legacy) ----------
