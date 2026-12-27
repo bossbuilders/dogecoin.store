@@ -860,18 +860,20 @@ def network_nodes():
             try:
                 koinu = parse_doge(f.get("doge") or "0")
                 network.record_payout(f["owner"], int(f["points"]), koinu, (f.get("txid") or "").strip() or None)
-            except (ValueError, KeyError) as e:
+            except (ValueError, KeyError, network.NetworkError) as e:
                 flash(f"Couldn't record that payout: {e}", "err")
             else:
                 audit("network.payout", "network_owner", f["owner"], koinu=koinu)
                 flash("Payout recorded.", "ok")
         return redirect(url_for("admin.network_nodes", pool=request.args.get("pool", "")))
-    pool = request.args.get("pool", "")
+    payouts = settings.get("network_payouts_enabled")
+    pool = request.args.get("pool", "") if payouts else ""
     try:
         pool_koinu = parse_doge(pool) if pool else 0
     except ValueError:
         pool_koinu = 0
     return render_template("admin/network.html", nodes=network.nodes(active_only=False), online=network.online,
                            rewards=network.split_pool(pool_koinu) if pool_koinu else network.reward_table(),
-                           pool=pool, stats=network.stats(), enabled=network.enabled(),
+                           pool=pool, stats=network.stats(), enabled=network.enabled(), payouts=payouts,
+                           tip=network.chain_tip(), index_lag=network.index_lag, index_ready=network.index_ready, kind_allowed=network.kind_allowed,
                            hub_ready=bool(current_app.config.get("NETWORK_HUB_SECRET")))

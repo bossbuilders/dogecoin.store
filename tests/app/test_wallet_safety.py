@@ -15,7 +15,7 @@ def test_a_lagging_indexer_never_means_no_doginal(app, monkeypatch):
     """ord-dogecoin answers "inscriptions: [], spent: true" for a coin in a block it hasn't indexed."""
     from store import walletchain
     ans = {}
-    monkeypatch.setattr(walletchain, "_get_json", lambda path: (dict(ans), 200))
+    monkeypatch.setattr(walletchain, "_answers", lambda path: iter([(dict(ans), 200)]))
     app.config["CHAIN_ADAPTERS"] = "blockcypher"
     walletchain._cache.clear()
     with app.app_context():

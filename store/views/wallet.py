@@ -9,7 +9,7 @@ import hmac
 
 from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for)
 
-from .. import doginals, money, settings, trades, treasury, walletchain
+from .. import doginals, money, settings, tokens, trades, treasury, walletchain
 from .. import wallet as W
 from ..chain import ChainError
 from ..doge import is_address, is_p2pkh
@@ -86,6 +86,10 @@ def _headers(resp):
 def _market_open():
     return _open() and (settings.get("market_enabled") or session.get("wallet_preview") or
                         (current_user() and current_user()["role"] == "admin"))
+
+
+def _tokens_open():
+    return _open() and (tokens.enabled() or session.get("wallet_preview") or (current_user() and current_user()["role"] == "admin"))
 
 
 def _ctx(**kw):
@@ -178,10 +182,57 @@ def api_coins():
     except ChainError as e:
         return jsonify(ok=False, error="Couldn't reach the Dogecoin network. Try again in a minute.", detail=str(e)[:200]), 503
     for c in coins[:120]:
-        c["inscriptions"] = walletchain.inscribed(c["txid"], c["vout"])
+        on = walletchain.output_info(c["txid"], c["vout"])
+        c["inscriptions"] = None if on is None else bool(on["ids"])
+        c["dunes"] = None if on is None or on["dunes"] is None else bool(on["dunes"])
+        if on is None and walletchain.disputed(c["txid"], c["vout"]):
+            c["disputed"] = True
     for c in coins[120:]:
-        c["inscriptions"] = None
+        c["inscriptions"] = c["dunes"] = None
     return jsonify(ok=True, address=address, coins=coins, limits=W.limits(), sent_today=W.sent_today(address))
+
+
+@bp.get("/api/indexer")
+def api_indexer():
+    """How far the Doginals indexer is."""
+    from .. import network
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_coins")
+    return jsonify(ok=True, tokens=bool(_tokens_open()), network=network.enabled(), **tokens.status())
+
+
+@bp.post("/api/mynodes")
+def api_mynodes():
+    """The wallet's own nodes on Ðnode. Signed, because which address owns which node isn't public."""
+    from .. import network
+    from ..db import now
+    from ..dogecrypto import verify_message
+    if not _open() or not network.enabled():
+        return jsonify(ok=False, error="Ðnode isn't open."), 403
+    rate_limit("wallet_coins")
+    b = request.get_json(silent=True) or {}
+    address, ts = str(b.get("address") or ""), b.get("ts")
+    if not isinstance(ts, int) or abs(now() - ts) > 600 or not is_p2pkh(address) or \
+            not verify_message(address, f'DOGE-ACTION:v1\n{{"action":"wallet.nodes","ts":{ts}}}', str(b.get("sig") or "")):
+        return jsonify(ok=False, error="That signature doesn't match."), 400
+    return jsonify(ok=True, nodes=[{"name": r["name"], "online": bool(network.online(r)), "height": r["height"], "tip": network.chain_tip(), "indexer": bool(r["indexer"]),
+                                    "index_behind": network.index_lag(r) if r["indexer"] else None} for r in network.nodes() if r["owner_address"] == address])
+
+
+@bp.get("/api/tokens")
+def api_tokens():
+    """DRC-20 and Dunes on an address. Never guesses: 503 when it can't be sure."""
+    if not _tokens_open():
+        return jsonify(ok=False, error="Tokens aren't open in ÐWallet yet."), 403
+    address = (request.args.get("address") or "").strip()
+    if not is_p2pkh(address):
+        return jsonify(ok=False, error="Not a Dogecoin address."), 400
+    rate_limit("wallet_coins")
+    got = tokens.of(address)
+    if got is None:
+        return jsonify(ok=False, error="Token balances can't be confirmed right now. Your tokens are safe; try again in a few minutes."), 503
+    return jsonify(ok=True, address=address, **got)
 
 
 @bp.get("/api/doginals")
@@ -199,13 +250,14 @@ def api_doginals():
         return jsonify(ok=False, error="Couldn't reach the Dogecoin network. Try again in a minute."), 503
     items, unknown = [], 0
     for c in coins[:150]:
-        ids = walletchain.output_ids(c["txid"], c["vout"])
-        if ids is None:
+        on = walletchain.output_info(c["txid"], c["vout"])
+        if on is None:
             unknown += 1
             continue
+        ids, waiting = on["ids"], {t[0]: {"ticker": t[1], "amount": t[2]} for t in on["transfers"] or []}
         for iid in ids:
             meta = walletchain.inscription(iid) or {}
-            items.append({"id": iid, "txid": c["txid"], "vout": c["vout"], "koinu": c["koinu"], "shared": len(ids) > 1,
+            items.append({"id": iid, "transfer": waiting.get(iid), "dunes": sorted(on["dunes"] or {}), "txid": c["txid"], "vout": c["vout"], "koinu": c["koinu"], "shared": len(ids) > 1,
                           "number": meta.get("number"), "content_type": meta.get("content_type") or "", "satpoint": meta.get("satpoint")})
         if len(items) >= 100:
             break
@@ -373,6 +425,9 @@ def api_send():
     elif room:
         counted = trades.given_by(room, own)
     try:
+        # A second safety net behind the wallet's own check: Dunes only leave when the wallet says it's sending them.
+        if body.get("dunes") is not True and any(walletchain.known_dunes(i["txid"], i["vout"]) for i in W.parse_tx(bytes.fromhex(raw))["vin"]):
+            raise W.WalletError("One of those coins holds Dunes tokens, so it wasn't spent. Refresh ÐWallet and try again.")
         info = W.check(raw, own, counted)
     except W.WalletError as e:
         return jsonify(ok=False, error=str(e)), 400

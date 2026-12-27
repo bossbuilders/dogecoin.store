@@ -74,6 +74,9 @@ fi
 grep -q '^DOGEWORLD_TICKET_SECRET=' "$ETC/store.env" || echo "DOGEWORLD_TICKET_SECRET=$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" >> "$ETC/store.env"
 # Ðnode: the store and the hub share this secret (it signs node tokens). Generated here, never leaves the VM.
 grep -q '^NETWORK_HUB_SECRET=' "$ETC/store.env" || echo "NETWORK_HUB_SECRET=$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" >> "$ETC/store.env"
+# Signs the public list of hubs and nodes. Agents remember its public half, so keep this line when moving servers.
+grep -q '^NETWORK_DIRECTORY_KEY=' "$ETC/store.env" || echo "NETWORK_DIRECTORY_KEY=$(python3 -c 'import secrets;print(secrets.token_hex(32))')" >> "$ETC/store.env"
+XHUBS="$(md attributes/network-extra-hubs)"; [ -n "$XHUBS" ] && NETWORK_EXTRA_HUBS_NEW="$XHUBS"
 # DogeAI: AI keys can be pasted into the VM's metadata (handy from a phone):
 #   dogeai-openai-key  -> DOGEAI_OPENAI_API_KEY   (OpenAI)
 #   dogeai-api-key     -> DOGEAI_API_KEY          (Anthropic)
@@ -85,6 +88,7 @@ set_env() {  # set_env NAME VALUE: replace or add one line in store.env without 
   printf '%s=%s\n' "$1" "$2" >> "$ETC/store.env.tmp"
   chmod 600 "$ETC/store.env.tmp" && mv "$ETC/store.env.tmp" "$ETC/store.env"
 }
+if [ -n "${NETWORK_EXTRA_HUBS_NEW:-}" ]; then set_env NETWORK_EXTRA_HUBS "$NETWORK_EXTRA_HUBS_NEW"; echo "Ðnode: extra hubs set from metadata"; fi
 for pair in "dogeai-openai-key:DOGEAI_OPENAI_API_KEY" "dogeai-api-key:DOGEAI_API_KEY" "dogeai-provider:DOGEAI_PROVIDER"; do
   VAL="$(md "attributes/${pair%%:*}")"
   if [ -n "$VAL" ]; then set_env "${pair#*:}" "$VAL"; echo "DogeAI: ${pair#*:} set from metadata"; fi

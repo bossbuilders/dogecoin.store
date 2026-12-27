@@ -12,7 +12,7 @@
   sign or pay through a popup, and it answers only the store's own origins.
 - **Doginals are never spent by accident.** Every coin is checked with a Doginals indexer (`doginals-indexer-url`,
   ord-style `GET /output/<txid>:<vout>`). Coins that carry an inscription are never used to pay. If no indexer is set or
-  it doesn't answer, coins under 1 DOGE are kept aside ("safe mode"). Each wallet also has a separate **vault** address
+  it doesn't answer, coins under 1 DOGE are kept aside, and ÐWallet says the check is offline. Each wallet also has a separate **vault** address
   for Doginals and NFTs that is never used to pay.
 - **Owner limits.** Admin → Payments and settings: open/closed, most per payment, most per address per day (counted on
   DOGE sent to other addresses). The server reads each signed transaction and refuses it if it breaks a limit; it can't
@@ -94,3 +94,28 @@ The core already signs marketplace listings (SIGHASH_SINGLE|ANYONECANPAY); the m
 - **Platform fee:** each inscription pays the "Fee per inscription" (default Ð1) to the platform fee address. The fee is an extra output in the inscription's first transaction, so it's a single approval with no separate payment. The server refuses to broadcast an inscription chain that leaves the fee out.
 - **Other paid actions** (founding a DogeWorld city, building on a plot, placing an item) work like this. The store answers with a payment request. ÐWallet pays it with `OP_RETURN DSF:<token>`, and the store matches that payment when ÐWallet broadcasts it. Then the action runs with the details saved when the fee was requested. Each fee pays for one action only, and only for the player who asked for it. Removing an item is free.
 - **Admin:** Payments and settings has fields for "Platform fee address" and each fee in DOGE (0 turns that fee off). If the platform fee address is blank, the marketplace fee address is used. If both are blank, every fee is off. Paid fees are listed on the same page. The store never holds anyone's coins; fees go straight to the fee address.
+
+## Tokens: DRC-20 and Dunes (switched off until ÐAWG is ready)
+
+Settings: `tokens_enabled` (off) shows and sends tokens; `indexer_two_must_agree` (off) makes ÐWallet believe only what two
+different indexers both say. Admins can try both before opening them.
+
+**Protection works whether or not tokens are switched on.** Dunes sit on coins and go to whoever is paid with that coin.
+- A coin holding Dunes is never used to pay. The wallet checks, and the store refuses such a payment as a second net.
+- An indexer that doesn't follow tokens (plain ord-dogecoin) means "don't know", so coins under 1 DOGE are kept aside.
+- Coins once seen holding Doginals or Dunes are remembered on the device and stay protected while the indexer is away.
+- If two indexers disagree about a coin it isn't spent, and balances are hidden for ten minutes.
+- A Doginal that shares its coin with Dunes can't be listed or traded.
+- Still possible: a coin of 1 DOGE or more, never seen by this device, while no token-aware indexer answers.
+
+**Balances** come only from ÐAWG, and only when it's up to date. No answer is shown as "can't be confirmed", never as zero.
+
+**Sending DRC-20** takes two steps: inscribe a transfer to the address that holds the balance, then send that Doginal once
+it's in a block. The plan (amount, recipient) is kept on the device and checked against the indexer before step 2.
+**Sending Dunes** is one payment. Output 0 returns to the sender and catches everything not sent; output 1 is the recipient.
+The wallet reads its own finished transaction back and refuses to send if any token would land elsewhere.
+**Move everything to a new key** takes Dunes and Doginals along. DRC-20 balances belong to the address and stay: it warns.
+
+Not built: paying at the shop with tokens (needs a choice of tokens and where prices come from), swaps, prices.
+
+End-to-end check with a real ÐAWG on a pretend chain: `python3 tests/e2e/wallet_tokens.py PATH_TO_dawg_FOLDER`.

@@ -23,7 +23,8 @@
         <h3>Business</h3>
         <p><a href="{{ url_for('sell.home') }}">{{ 'My shop' if me.role == 'merchant' else 'Sell on Dogecoin.Store' }}</a><br>
         <a href="{{ url_for('account.earnings') }}">My earnings (ÐTag)</a><br>
-        <a href="{{ url_for('ads.mine') }}">My ads</a> · <a href="{{ url_for('ads.index') }}">Advertise</a></p>
+        <a href="{{ url_for('ads.mine') }}">My ads</a> · <a href="{{ url_for('ads.index') }}">Advertise</a>{% if network_open %}<br>
+        <a href="{{ url_for('cloud.home') }}">Ðnode services</a>{% endif %}</p>
       </div>
       <div class="panel">
         <h3>Sign-in</h3>

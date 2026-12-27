@@ -1,0 +1,57 @@
+{% extends "admin/base.html" %}{% block atitle %}Ðnode services{% endblock %}
+{% macro form(action, id='') %}<form method="post" class="inline"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="{{ action }}"><input type="hidden" name="id" value="{{ id }}">{{ caller() }}</form>{% endmacro %}
+{% block admin %}
+<h1>Ðnode services</h1>
+{% if not open %}<p class="note">Compute is closed. Open it in Payments and settings (Ðnode compute open).</p>{% endif %}
+{% if not billing %}<p class="note">No billing address yet, so businesses can't be invoiced. Set it in Payments and settings.</p>{% endif %}
+
+<h2>Books</h2>
+<p>Invoiced Ð {{ books.billed|doge }} · received Ð {{ books.received|doge }} · not invoiced yet Ð {{ books.unbilled|doge }} · credits Ð {{ books.credits|doge }}<br>
+Owed to node owners Ð {{ books.owed_owners|doge }} · paid to them Ð {{ books.paid_owners|doge }}</p>
+{% if books.problems %}<p class="err"><b>The books don't agree:</b> {{ books.problems|join('; ') }}. Don't pay anyone until this is understood.</p>{% else %}<p class="ok">Every payment matches finished, checked work.</p>{% endif %}
+
+<h2>Pay node owners</h2>
+<p class="muted small">Work can be paid 7 days after it's done, once customers can't dispute it. Pay from your own wallet, then enter the transaction id: it's checked on Dogecoin.</p>
+<table class="table"><thead><tr><th>Owner</th><th>Amount</th><th></th></tr></thead><tbody>
+{% for o in owed %}<tr><td><code class="small">{{ o.owner_address }}</code></td><td>Ð {{ o.koinu|doge }} ({{ o.jobs }} jobs)</td><td>{% call form('settle') %}<input type="hidden" name="owner" value="{{ o.owner_address }}"><button class="btn sm">Prepare payment</button>{% endcall %}</td></tr>{% endfor %}
+{% for s in settlements %}<tr><td><code class="small">{{ s.owner_address }}</code></td><td>Ð {{ s.koinu|doge }}</td><td>{% if s.status == 'paid' %}Paid <code class="small">{{ s.txid[:12] }}…</code>{% else %}{% call form('paid', s.id) %}<input name="txid" placeholder="transaction id" size="18"> <button class="btn sm">Check payment</button>{% endcall %}{% endif %}</td></tr>{% endfor %}
+{% if not owed and not settlements %}<tr><td colspan="3" class="muted">Nothing to pay.</td></tr>{% endif %}</tbody></table>
+
+<h2>Disputes</h2>
+<table class="table"><tbody>{% for d in disputes %}<tr><td><code class="small">{{ d.public_id }}</code><br>{{ d.reason }}</td><td>Ð {{ d.price_koinu|doge }}</td><td>{% if d.status == 'open' %}{% call form('dispute', d.id) %}<input name="answer" placeholder="Note"> <button class="btn sm" name="refund" value="1">Refund</button> <button class="btn sm ghost" name="refund" value="0">Result stands</button>{% endcall %}{% else %}{{ d.status }}{% endif %}</td></tr>
+{% else %}<tr><td class="muted">No disputes.</td></tr>{% endfor %}</tbody></table>
+
+<h2>Businesses</h2>
+<table class="table"><tbody>{% for t in tenants %}<tr><td>{{ t.name }}<br><span class="small muted">{{ t.email or t.wallet_address }}</span></td><td>{{ t.status }}</td><td>{% call form('tenant', t.id) %}
+  <label class="small">Jobs a day <input name="daily" value="{{ t.daily_jobs }}" size="5"></label> <label class="small">Credit (DOGE) <input name="credit" value="{{ t.credit_koinu|doge|replace(',','') }}" size="6"></label>
+  <button class="btn sm" name="status" value="active">{{ 'Save' if t.status == 'active' else 'Approve' }}</button> <button class="btn sm ghost" name="status" value="suspended">Suspend</button>{% endcall %}</td></tr>
+{% else %}<tr><td class="muted">None yet.</td></tr>{% endfor %}</tbody></table>
+
+<h2>Runners</h2>
+<p class="muted small">A runner is a program nodes may run, fixed by its image's digest. Nodes must solve one of its test jobs before they get real work, so add at least one test.</p>
+<table class="table"><tbody>{% for r in runners %}<tr><td><b>{{ r.name }}</b> ({{ r.kind }})<br><code class="small">{{ r.image[-24:] }}</code></td><td class="small">{{ r.cpu }} cores, {{ r.ram_mb }} MB, {{ r.seconds }} s, {{ r.agree }} must agree<br>Ð {{ r.price_koinu|doge }} a job, Ð {{ r.pay_koinu|doge }} to each node</td>
+  <td>{{ r.done }} done, {{ r.tests }} tests{% if not r.tests %} <b class="err">needs a test</b>{% endif %}<details><summary class="small">Add a test</summary>{% call form('test', r.id) %}<textarea name="input" placeholder="Input" required></textarea><textarea name="expected" placeholder="Exact expected output" required></textarea><button class="btn sm">Add</button>{% endcall %}</details></td>
+  <td>{% call form('runner_off', r.id) %}<button class="btn sm ghost">{{ 'Turn off' if r.active else 'Turn on' }}</button>{% endcall %}</td></tr>
+{% else %}<tr><td class="muted">None yet.</td></tr>{% endfor %}</tbody></table>
+<details><summary>Add a runner</summary><form method="post" class="panel"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="runner">
+  <div class="field"><label>Name<input name="name" required></label></div>
+  <div class="field"><label>Kind<select name="kind">{% for k in kinds %}<option>{{ k }}</option>{% endfor %}</select></label></div>
+  <div class="field"><label>Image (…@sha256:…)<input name="image" required></label></div>
+  <div class="field"><label>Command (a JSON list, or [] for the image's own)<input name="command" value="[]"></label></div>
+  <div class="field"><label>Cores<input name="cpu" value="1"></label> <label>Memory (MB)<input name="ram" value="512"></label> <label>GPUs<input name="gpu" value="0"></label> <label>Time limit (s)<input name="seconds" value="300"></label></div>
+  <div class="field"><label>Nodes that must agree<input name="agree" value="2"></label> <label>Price (DOGE)<input name="price" required></label> <label>Pay to each node (DOGE)<input name="pay" required></label></div>
+  <div class="field"><label>Model (for ai)<select name="model"><option value="">—</option>{% for x in models if x.status == 'approved' %}<option value="{{ x.id }}">{{ x.name }} {{ x.version }}</option>{% endfor %}</select></label></div>
+  <button class="btn">Add</button></form></details>
+
+<h2>Models</h2>
+<table class="table"><tbody>{% for x in models %}<tr><td><b>{{ x.name }}</b> {{ x.version }} ({{ x.family }})<br><span class="small muted">{{ x.source }} · {{ x.license }}</span></td><td class="small">{{ x.evaluation[:200] }}</td><td>{{ x.status }}
+  {% if x.status == 'draft' %}{% call form('approve_model', x.id) %}<button class="btn sm">Approve</button>{% endcall %}{% endif %}{% if x.status != 'retired' %}{% call form('retire_model', x.id) %}<button class="btn sm ghost">Retire</button>{% endcall %}{% endif %}</td></tr>
+{% else %}<tr><td class="muted">None yet.</td></tr>{% endfor %}</tbody></table>
+<details><summary>Register a model</summary><form method="post" class="panel"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="model">
+  <div class="field"><label>Name<input name="name" required></label> <label>Version<input name="version" required></label></div>
+  <div class="field"><label>For<select name="family">{% for k in families %}<option>{{ k }}</option>{% endfor %}</select></label></div>
+  <div class="field"><label>SHA-256 of the model file<input name="sha256" required></label></div>
+  <div class="field"><label>Where it came from<input name="source" required></label> <label>Licence<input name="license" required></label></div>
+  <div class="field"><label>Evaluation results (JSON; needed before approval)<textarea name="evaluation"></textarea></label></div>
+  <button class="btn">Register</button></form></details>
+{% endblock %}

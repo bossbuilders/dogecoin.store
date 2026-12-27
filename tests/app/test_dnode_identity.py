@@ -1,0 +1,230 @@
+"""Ðnode 1B/1C: node keys, signed requests, contributed resources, pause and withdraw, backup hubs."""
+import base64
+import hashlib
+import json
+import time
+from pathlib import Path
+
+import pytest
+from signer import address, sign
+from store import dnode_auth
+from store.ed25519 import ed_public, ed_sign, ed_verify
+from test_network import _agent, _on
+
+ROOT = Path(__file__).resolve().parents[2]
+BASE = "http://127.0.0.1:5080"
+
+
+def test_ed25519_matches_rfc8032_and_a_real_library():
+    # RFC 8032, section 7.1, test 3
+    seed = bytes.fromhex("c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7")
+    assert ed_public(seed).hex() == "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"
+    assert ed_sign(seed, b"\xaf\x82").hex() == ("6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac"
+                                                "18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a")
+    lib = pytest.importorskip("cryptography.hazmat.primitives.asymmetric.ed25519")
+    import os
+    for i in range(20):
+        s, m = os.urandom(32), os.urandom(i * 7)
+        k = lib.Ed25519PrivateKey.from_private_bytes(s)
+        assert k.public_key().public_bytes_raw() == ed_public(s) and k.sign(m) == ed_sign(s, m)
+        assert ed_verify(ed_public(s), m, k.sign(m)) and not ed_verify(ed_public(s), m + b"x", k.sign(m))
+    # a key of tiny order, and a signature with a too-large s, are refused
+    assert not ed_verify((1).to_bytes(32, "little"), b"x", (1).to_bytes(32, "little") + bytes(32))
+    sig = ed_sign(seed, b"x")
+    L = 2 ** 252 + 27742317777372353535851937790883648493
+    assert not ed_verify(ed_public(seed), b"x", sig[:32] + (int.from_bytes(sig[32:], "little") + L).to_bytes(32, "little"))
+
+
+def test_agent_carries_the_same_ed25519():
+    cut = lambda p: (ROOT / p).read_text().split("# --- ed25519")[1].split("# --- end ed25519")[0]
+    assert cut("store/ed25519.py") == cut("deploy/node/dnode.py")
+
+
+def enroll(app, client, priv=0xB1, seed=None, name="Key node"):
+    seed = seed or hashlib.sha256(b"seed%d" % priv).digest()
+    app.config["PUBLIC_BASE_URL"] = BASE
+    sh = hashlib.sha256(b"sec").hexdigest()
+    r = client.post("/network/api/pair", json={"name": name, "os": "linux", "version": "1.2.0", "secret_hash": sh, "public_key": ed_public(seed).hex(),
+                                               "proof": base64.b64encode(ed_sign(seed, f"Dnode-Enroll-v1\n{sh}".encode())).decode()})
+    if r.status_code != 200:
+        return None, r
+    code = r.json["code"]
+    with app.app_context():
+        from store import network
+        pid = network.approve(code, address(priv), sign(priv, network.join_message(name, code, ed_public(seed).hex())))
+    c = client.post("/network/api/claim", json={"code": code, "secret": "sec"}).json
+    assert c["node"] == pid and c["token"] is None                 # its key is its identity: no shared token
+    return pid, seed
+
+
+def call(client, pid, seed, path, body=None, aud=BASE, ts=None, nonce=None, sent=None, tail="0"):
+    raw = json.dumps(body or {}).encode()
+    ts, nonce = str(ts or int(time.time())), nonce or hashlib.sha256(f"{time.time_ns()}{tail}".encode()).hexdigest()[:32]
+    sig = ed_sign(seed, dnode_auth.message(aud, pid, path, ts, nonce, raw))
+    return client.post(path, data=raw if sent is None else sent, headers={
+        "Content-Type": "application/json", "X-Dnode-Node": pid, "X-Dnode-Ts": ts, "X-Dnode-Nonce": nonce,
+        "X-Dnode-Sig": base64.b64encode(sig).decode()})
+
+
+OFFER = "/network/api/v1/offer"
+
+
+def test_enrolling_needs_the_key_and_the_wallet(app, client):
+    _on(app)
+    pid, seed = enroll(app, client)
+    assert pid
+    assert enroll(app, client, 0xB2, seed)[0] is None                          # one key, one node
+    sh = hashlib.sha256(b"sec").hexdigest()
+    bad = client.post("/network/api/pair", json={"name": "x", "secret_hash": sh, "public_key": ed_public(b"1" * 32).hex(),
+                                                 "proof": base64.b64encode(ed_sign(b"2" * 32, b"x")).decode()})
+    assert bad.status_code == 400
+    # the owner signs a message that names the node's key; signing one without it isn't enough
+    s2 = b"3" * 32
+    code = client.post("/network/api/pair", json={"name": "y", "secret_hash": sh, "public_key": ed_public(s2).hex(),
+                       "proof": base64.b64encode(ed_sign(s2, f"Dnode-Enroll-v1\n{sh}".encode())).decode()}).json["code"]
+    assert dnode_auth.fingerprint(ed_public(s2).hex()) in client.get(f"/network/join?code={code}").data.decode()
+    with app.app_context():
+        from store import network
+        with pytest.raises(network.NetworkError):
+            network.approve(code, address(1), sign(1, network.join_message("y", code)))
+
+
+def test_signed_requests(app, client):
+    _on(app)
+    pid, seed = enroll(app, client)
+    assert call(client, pid, seed, OFFER).status_code == 200
+    n = "cd" * 16
+    assert call(client, pid, seed, OFFER, nonce=n).status_code == 200
+    assert call(client, pid, seed, OFFER, nonce=n).status_code == 401                         # replay
+    assert call(client, pid, b"9" * 32, OFFER).status_code == 401                             # wrong key
+    assert call(client, pid, seed, OFFER, aud="https://evil.example").status_code == 401       # signed for another site
+    assert call(client, pid, seed, OFFER, sent=b'{"offer":{"cpu":9}}').status_code == 401      # changed on the way
+    late = call(client, pid, seed, OFFER, ts=int(time.time()) - 500)
+    assert late.status_code == 401 and abs(late.json["time"] - time.time()) < 5
+    assert call(client, "nnope", seed, OFFER).status_code == 401
+    assert client.post(OFFER, json={}).status_code == 401
+
+
+def test_offer_is_never_more_than_the_machine_has(app, client):
+    _on(app)
+    pid, seed = enroll(app, client)
+    r = call(client, pid, seed, OFFER, {"hardware": {"cpu": 4, "ram_mb": 8000, "gpus": []},
+                                        "offer": {"cpu": 64, "ram_mb": 4000, "gpu": 8, "storage_gb": -5, "bandwidth_gb_day": True, "kinds": ["b", "a", 3]}})
+    assert r.json["offer"] == {"cpu": 4, "ram_mb": 4000, "gpu": 0, "storage_gb": 0, "bandwidth_gb_day": 0, "kinds": ["a", "b"]}
+    pid2, seed2 = enroll(app, client, 0xB9)
+    with app.app_context():
+        from store import network
+        from store.db import query
+        assert network.offer(query("SELECT id FROM network_nodes WHERE public_id=?", (pid2,), one=True)["id"]) == {}   # nothing by default
+
+
+def test_withdraw_ends_everything(app, client):
+    _on(app)
+    pid, seed = enroll(app, client)
+    assert call(client, pid, seed, "/network/api/v1/withdraw").status_code == 200
+    assert call(client, pid, seed, OFFER).status_code == 401
+    with app.app_context():
+        from store import network
+        assert pid in network.sync({}) and pid not in network.node_keys()
+
+
+def test_paused_nodes_are_not_used_and_earn_nothing(app, client, monkeypatch):
+    _on(app)
+    import store.network as N
+    t = {"v": 3_000_000}
+    monkeypatch.setattr(N, "now", lambda: t["v"])
+    app.config["FAKE_TIP"] = 100
+    pid, _ = enroll(app, client)
+    with app.app_context():
+        from store.db import query
+        for _ in range(3):
+            N.sync({pid: {"height": 100, "indexer": True, "index_height": 100, "paused": True}})
+            t["v"] += 60
+        r = query("SELECT * FROM network_nodes WHERE public_id=?", (pid,), one=True)
+        assert r["points"] == 0 and not N.index_ready(r)
+
+
+def test_backup_hubs_use_their_own_secret(app, client):
+    import hmac
+    _on(app)
+    app.config["NETWORK_EXTRA_HUBS"] = "https://hub2.example/network/hub|second-hub-secret-1234, http://plain.example|second-hub-secret-1234, https://x.example|short"
+    pid, _ = enroll(app, client)
+    raw = json.dumps({"ts": int(time.time()), "online": {pid: {"height": 5}}}).encode()
+
+    def go(hub, secret, ip="203.0.113.9"):
+        return client.post("/network/internal/sync", data=raw, environ_base={"REMOTE_ADDR": ip}, headers={
+            "X-Hub-Id": hub, "X-Hub-Signature": hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest(), "Content-Type": "application/json"})
+    ok = go("hub2", "second-hub-secret-1234")
+    assert ok.status_code == 200 and ok.json["audience"] == "https://hub2.example/network/hub" and pid in ok.json["keys"]
+    assert go("hub2", "test-network-hub-secret").status_code == 403           # one hub's secret is no use for another
+    assert go("main", "test-network-hub-secret").status_code == 404           # the main hub only talks from this server
+    assert go("hub3", "second-hub-secret-1234").status_code == 404            # plain http and short secrets are ignored
+    with app.app_context():
+        import store.network as N
+        asked = []
+
+        class R:
+            status_code = 200
+            def json(self): return {"replies": {pid: {"status": 200}, "nother": {"status": 200}}}
+        orig, N.requests.post = N.requests.post, lambda url, **k: asked.append(url) or R()
+        try:
+            assert N._hub_ask([pid], "/blockcount") == {pid: {"status": 200}}  # answers for nodes we didn't ask are dropped
+        finally:
+            N.requests.post = orig
+        assert asked == ["https://hub2.example/network/hub/internal/ask"]
+
+
+def test_signed_directory(app, client, tmp_path, monkeypatch):
+    _on(app)
+    app.config.update(NETWORK_DIRECTORY_KEY="42" * 32, PUBLIC_BASE_URL=BASE, NETWORK_EXTRA_HUBS="https://hub2.example/network/hub|second-hub-secret-1234")
+    pid, _ = enroll(app, client)
+    d = client.get("/network/api/v1/directory").json
+    body = json.loads(d["directory"])
+    assert body["hubs"] == [BASE + "/network/hub", "https://hub2.example/network/hub"] and body["nodes"][0]["id"] == pid
+    assert address(0xB1) not in d["directory"]                                 # owners stay shortened
+    pages = {"/network/api/v1/directory": json.dumps(d)}
+    mod, cfg, srv = _agent(tmp_path, monkeypatch, pages)
+    try:
+        me = {"store": cfg["indexer"], "directory_key": d["key"], "hubs": ["https://old"]}
+        assert mod.refresh_hubs(me) and me["hubs"] == body["hubs"]
+        for bad in ({**d, "directory": d["directory"].replace("hub2.example", "evil.example")}, {**d, "signature": None}, {}):
+            pages["/network/api/v1/directory"] = json.dumps(bad)
+            me["hubs"] = ["https://old"]
+            assert not mod.refresh_hubs(me) and me["hubs"] == ["https://old"]
+    finally:
+        srv.shutdown()
+
+
+# ---------- the owner's controls, on their own computer ----------
+def test_agent_key_and_controls(tmp_path, monkeypatch, capsys):
+    import os
+    mod, _, srv = _agent(tmp_path, monkeypatch, {})
+    srv.shutdown()
+    seed = mod.node_seed(create=True)
+    assert mod.node_seed(create=True) == seed and os.stat(mod.KEYFILE).st_mode & 0o777 == 0o600
+    os.chmod(mod.KEYFILE, 0o644)
+    with pytest.raises(SystemExit):
+        mod.node_seed()
+    os.chmod(mod.KEYFILE, 0o600)
+    monkeypatch.setattr(mod, "hardware", lambda: {"cpu": 4, "ram_mb": 8192, "disk_free_gb": 100, "gpus": []})
+
+    def run(*argv):
+        monkeypatch.setattr("sys.argv", ["dnode.py", *argv])
+        mod.main()
+    ac, batt = {"on_ac": True, "battery": 80}, {"on_ac": False, "battery": 80}
+    at = lambda h: time.struct_time((2026, 1, 1, h, 0, 0, 0, 1, 0))
+    assert not mod.may_work(mod.load(), at(12), ac)                            # nothing is shared by default
+    run("share", "--cpu", "2", "--ram", "4", "--hours", "22-7")
+    c = mod.load()
+    assert c["share"] == {"cpu": 2, "ram_mb": 4096, "hours": [22, 7]}
+    assert mod.may_work(c, at(23), ac) and mod.may_work(c, at(3), ac) and not mod.may_work(c, at(12), ac)
+    assert not mod.may_work(c, at(23), batt)                                   # not on battery unless allowed
+    run("share", "--on-battery", "yes", "--min-battery", "70", "--hours", "always")
+    c = mod.load()
+    assert mod.may_work(c, at(12), batt) and not mod.may_work(c, at(12), {"on_ac": False, "battery": 60})
+    for bad in (["--cpu", "5"], ["--gpu", "1"], ["--hours", "25-3"], ["--storage", "101"]):
+        with pytest.raises(SystemExit):
+            run("share", *bad)
+    run("pause"); assert not mod.may_work(mod.load(), at(12), ac)
+    run("resume"); assert mod.may_work(mod.load(), at(12), ac)
+    run("share", "--off"); assert "share" not in mod.load() and not mod.may_work(mod.load(), at(12), ac)
