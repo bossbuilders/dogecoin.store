@@ -1,0 +1,702 @@
+[
+ {
+  "n": 1,
+  "article": "pay",
+  "question": "How do I pay for my order?",
+  "answer": "Send the exact amount shown at checkout, in one transaction, from any Dogecoin wallet. You get a QR code and an address.",
+  "approved": false
+ },
+ {
+  "n": 2,
+  "article": "pay",
+  "question": "why is the amount such a weird number with all those decimals",
+  "answer": "It includes a tiny matching code, under 0.001 DOGE, so the store can recognise your payment. Send it exactly.",
+  "approved": false
+ },
+ {
+  "n": 3,
+  "article": "pay-window",
+  "question": "How long do I have to send the payment?",
+  "answer": "{payment_window_minutes} minutes. Prices and stock are held until then.",
+  "approved": false
+ },
+ {
+  "n": 4,
+  "article": "pay-window",
+  "question": "I paid after the timer ran out, did I lose my coins?",
+  "answer": "No. Late payments are still watched, and a person reviews them. Contact support with your order number.",
+  "approved": false
+ },
+ {
+  "n": 5,
+  "article": "confirmations",
+  "question": "I sent the doge but it still says waiting",
+  "answer": "It needs {required_confirmations} confirmations, at about one block a minute. The page updates on its own.",
+  "approved": false
+ },
+ {
+  "n": 6,
+  "article": "confirmations",
+  "question": "How many confirmations do you need?",
+  "answer": "{required_confirmations}.",
+  "approved": false
+ },
+ {
+  "n": 7,
+  "article": "wrong-amount",
+  "question": "oops I sent too much",
+  "answer": "Don't send again. Contact support with your order number and transaction ID; the payment is matched by hand.",
+  "approved": false
+ },
+ {
+  "n": 8,
+  "article": "wrong-amount",
+  "question": "I sent the wrong amount of dogecoin what now",
+  "answer": "Don't send again. Contact support with your order number and transaction ID.",
+  "approved": false
+ },
+ {
+  "n": 9,
+  "article": "checkout-costs",
+  "question": "What fees do you charge at checkout?",
+  "answer": "Checkout lists products, shipping, tax if it applies and the ecosystem fee. The Dogecoin network fee is separate and goes to the network.",
+  "approved": false
+ },
+ {
+  "n": 10,
+  "article": "checkout-costs",
+  "question": "How do you turn Canadian dollars into Doge?",
+  "answer": "At a current exchange rate. Checkout shows the rate and where it came from.",
+  "approved": false
+ },
+ {
+  "n": 11,
+  "article": "only-doge",
+  "question": "Can I pay with my credit card?",
+  "answer": "No. The store takes Dogecoin only.",
+  "approved": false
+ },
+ {
+  "n": 12,
+  "article": "only-doge",
+  "question": "do you take bitcoin",
+  "answer": "No. The store takes Dogecoin only.",
+  "approved": false
+ },
+ {
+  "n": 13,
+  "article": "guest",
+  "question": "Do I need an account to buy something?",
+  "answer": "No. You can check out as a guest with an email address.",
+  "approved": false
+ },
+ {
+  "n": 14,
+  "article": "track",
+  "question": "Where is my order?",
+  "answer": "On your order page, from the link in your confirmation or with Track an order. Tracking appears once the parcel ships.",
+  "approved": false
+ },
+ {
+  "n": 15,
+  "article": "shipping",
+  "question": "Do you ship to Germany?",
+  "answer": "Enter the country at checkout to see. If no shipping options appear, we don't ship there yet.",
+  "approved": false
+ },
+ {
+  "n": 16,
+  "article": "shipping",
+  "question": "how long does delivery take",
+  "answer": "We don't promise delivery dates. Tracking appears on your order page once the parcel ships.",
+  "approved": false
+ },
+ {
+  "n": 17,
+  "article": "refunds",
+  "question": "My hoodie came with a hole in it",
+  "answer": "Request a refund from your order page and say what happened. Approved refunds are sent in DOGE.",
+  "approved": false
+ },
+ {
+  "n": 18,
+  "article": "refunds",
+  "question": "Can I get my money back?",
+  "answer": "If it arrived damaged or isn't what you ordered, request a refund from your order page. Custom-designed products are only refunded if faulty.",
+  "approved": false
+ },
+ {
+  "n": 19,
+  "article": "never-share-keys",
+  "question": "Someone from support asked for my recovery phrase, should I send it?",
+  "answer": "No. Dogecoin.Store never asks for it. Don't share it.",
+  "approved": false
+ },
+ {
+  "n": 20,
+  "article": "never-share-keys",
+  "question": "I got an email from you wanting my private key",
+  "answer": "It isn't from us. Never share your private key.",
+  "approved": false
+ },
+ {
+  "n": 21,
+  "article": "sell",
+  "question": "How do I open a shop here?",
+  "answer": "Sign in with OG Wallet and apply on the Sell page. After approval, set shipping prices and taxes, then add products.",
+  "approved": false
+ },
+ {
+  "n": 22,
+  "article": "sell",
+  "question": "When I sell something who holds my money?",
+  "answer": "Nobody in between. Customers pay your wallet directly; the store never holds it.",
+  "approved": false
+ },
+ {
+  "n": 23,
+  "article": "ads",
+  "question": "Can I advertise my business on the site?",
+  "answer": "Yes. Book an ad space by the week, sign with OG Wallet and pay in Dogecoin. Every ad is reviewed first.",
+  "approved": false
+ },
+ {
+  "n": 24,
+  "article": "tips",
+  "question": "How can I leave a tip without showing my name?",
+  "answer": "Send any amount to the tip address. It shows as anonymous.",
+  "approved": false
+ },
+ {
+  "n": 25,
+  "article": "dtag",
+  "question": "What is a ÐTag?",
+  "answer": "A Dogecoin QR code for one product or service, with a signed agreement on who gets what share.",
+  "approved": false
+ },
+ {
+  "n": 26,
+  "article": "dtag",
+  "question": "can I split the sales with my partner",
+  "answer": "Yes, with a ÐTag. The split applies only after everyone in it has accepted.",
+  "approved": false
+ },
+ {
+  "n": 27,
+  "article": "wallet-what",
+  "question": "Can Dogecoin.Store take the coins in my wallet?",
+  "answer": "No. ÐWallet is non-custodial: your keys stay on your device, and the store can't move your coins.",
+  "approved": false
+ },
+ {
+  "n": 28,
+  "article": "wallet-what",
+  "question": "what is dwallet",
+  "answer": "Dogecoin.Store's own non-custodial wallet. Keys are made and kept on your device, locked with your passphrase.",
+  "approved": false
+ },
+ {
+  "n": 29,
+  "article": "wallet-recover",
+  "question": "I forgot my passphrase, can you reset it?",
+  "answer": "No, nobody can recover it. If Face ID or a passkey still opens the wallet, use it, then move everything to a new key with a new passphrase.",
+  "approved": false
+ },
+ {
+  "n": 30,
+  "article": "wallet-recover",
+  "question": "I got a new phone, how do I open my wallet on it?",
+  "answer": "You need both your key file and its passphrase.",
+  "approved": false
+ },
+ {
+  "n": 31,
+  "article": "wallet-backup",
+  "question": "How do I back up my wallet?",
+  "answer": "Download your key file and keep it somewhere safe, away from your phone. You need the file and the passphrase together.",
+  "approved": false
+ },
+ {
+  "n": 32,
+  "article": "wallet-backup",
+  "question": "How do I know my backup works?",
+  "answer": "Run the recovery check in ÐWallet. It checks that your key file and passphrase open the wallet, with no internet needed.",
+  "approved": false
+ },
+ {
+  "n": 33,
+  "article": "wallet-import",
+  "question": "Can I bring over my OG Wallet?",
+  "answer": "Yes. Choose Bring your OG Wallet, pick your key file and type its passphrase. Same address, same coins.",
+  "approved": false
+ },
+ {
+  "n": 34,
+  "article": "wallet-send",
+  "question": "I sent doge to the wrong address, can you undo it?",
+  "answer": "No. Dogecoin payments can't be undone.",
+  "approved": false
+ },
+ {
+  "n": 35,
+  "article": "wallet-send",
+  "question": "how do i send doge to a friend",
+  "answer": "Enter their address and the amount in ÐWallet, check the review screen, and confirm.",
+  "approved": false
+ },
+ {
+  "n": 36,
+  "article": "wallet-fees",
+  "question": "What's the difference between normal and faster?",
+  "answer": "Normal is 0.01 DOGE per KB, usually the next block or two. Faster is 0.05 DOGE per KB and goes first when the network is busy.",
+  "approved": false
+ },
+ {
+  "n": 37,
+  "article": "wallet-limits",
+  "question": "What's the most I can send in one day?",
+  "answer": "{wallet_daily_send_doge} DOGE per address, and {wallet_max_send_doge} DOGE per payment.",
+  "approved": false
+ },
+ {
+  "n": 38,
+  "article": "wallet-vault",
+  "question": "Which address do I give someone who wants to send me a Doginal?",
+  "answer": "Your vault address.",
+  "approved": false
+ },
+ {
+  "n": 39,
+  "article": "wallet-vault",
+  "question": "why do i have two addresses",
+  "answer": "One is for spending DOGE. The other is the vault, for Doginals and NFTs, and is never used to pay.",
+  "approved": false
+ },
+ {
+  "n": 40,
+  "article": "wallet-passkey",
+  "question": "Can I unlock with Face ID?",
+  "answer": "Yes. Turn on a passkey for each account on each device, in a recent browser. Keep your passphrase too.",
+  "approved": false
+ },
+ {
+  "n": 41,
+  "article": "wallet-lock",
+  "question": "Why does my wallet keep locking?",
+  "answer": "It locks after 10 minutes without use, and after one minute in the background on phones.",
+  "approved": false
+ },
+ {
+  "n": 42,
+  "article": "wallet-compromised",
+  "question": "My phone was stolen and my wallet was on it",
+  "answer": "On another device, open the wallet with your key file and passphrase, then use Move everything to a new key straight away.",
+  "approved": false
+ },
+ {
+  "n": 43,
+  "article": "wallet-compromised",
+  "question": "I think I was hacked",
+  "answer": "Use Move everything to a new key straight away. It moves your DOGE and Doginals to new keys. Send any DRC-20 tokens first.",
+  "approved": false
+ },
+ {
+  "n": 44,
+  "article": "wallet-shared",
+  "question": "Can three of us approve payments together?",
+  "answer": "Yes, with a shared wallet, for example 2 of 3. Each person shares a key for shared wallets, never a private key.",
+  "approved": false
+ },
+ {
+  "n": 45,
+  "article": "wallet-sites",
+  "question": "How do I stop a website from using my wallet?",
+  "answer": "Press Revoke next to it in the list of connected sites. It's refused until you allow it again.",
+  "approved": false
+ },
+ {
+  "n": 46,
+  "article": "wallet-sign",
+  "question": "Is it safe to sign a message?",
+  "answer": "Signing can't move coins, but only sign messages you understand.",
+  "approved": false
+ },
+ {
+  "n": 47,
+  "article": "wallet-install",
+  "question": "Is there an app in the App Store?",
+  "answer": "No, it runs in the browser. On an iPhone, tap Share, then Add to Home Screen.",
+  "approved": false
+ },
+ {
+  "n": 48,
+  "article": "doginal-what",
+  "question": "What's a Doginal?",
+  "answer": "A file written onto Dogecoin itself, such as an image or text. It's public and permanent.",
+  "approved": false
+ },
+ {
+  "n": 49,
+  "article": "doginal-what",
+  "question": "Can I delete an NFT after I inscribed it?",
+  "answer": "No. It's permanent: nobody can edit or delete it.",
+  "approved": false
+ },
+ {
+  "n": 50,
+  "article": "inscribe",
+  "question": "How much does it cost to make a Doginal?",
+  "answer": "About 0.01 DOGE per KB in network fees, 0.001 DOGE that stays with it, and a {fee_inscribe_doge} DOGE platform fee.",
+  "approved": false
+ },
+ {
+  "n": 51,
+  "article": "inscribe",
+  "question": "how big can the picture be",
+  "answer": "Up to 500 KB per file. One larger file, up to 5 MB, can be sent in parts.",
+  "approved": false
+ },
+ {
+  "n": 52,
+  "article": "doginal-protect",
+  "question": "Could I spend my Doginal by accident?",
+  "answer": "ÐWallet checks every coin and never pays with one that holds a Doginal.",
+  "approved": false
+ },
+ {
+  "n": 53,
+  "article": "doginal-protect",
+  "question": "Part of my balance is missing",
+  "answer": "If the Doginal check is offline, coins under 1 DOGE are kept aside until it's back.",
+  "approved": false
+ },
+ {
+  "n": 54,
+  "article": "market-buy",
+  "question": "What's the fee when I buy on the marketplace?",
+  "answer": "{market_fee}% on top of the price, with a minimum of 0.01 DOGE.",
+  "approved": false
+ },
+ {
+  "n": 55,
+  "article": "market-sell",
+  "question": "How do I sell my Doginal?",
+  "answer": "List it from the Doginals tab in ÐWallet at a fixed price, a falling price or as an auction.",
+  "approved": false
+ },
+ {
+  "n": 56,
+  "article": "market-sell",
+  "question": "how do i cancel my listing for good",
+  "answer": "Move the Doginal, for example to your vault. Hiding it only takes it off the marketplace.",
+  "approved": false
+ },
+ {
+  "n": 57,
+  "article": "auction",
+  "question": "How much higher does my bid need to be?",
+  "answer": "At least 5% more than the top bid, and at least 0.01 DOGE more.",
+  "approved": false
+ },
+ {
+  "n": 58,
+  "article": "auction",
+  "question": "Can I take back a bid?",
+  "answer": "Yes, you can withdraw it. Spending its coins makes sure it can't be used.",
+  "approved": false
+ },
+ {
+  "n": 59,
+  "article": "trade",
+  "question": "Can I swap a Doginal with a friend?",
+  "answer": "Yes, in a trade room. Nothing moves until you've both signed the same transaction.",
+  "approved": false
+ },
+ {
+  "n": 60,
+  "article": "tokens",
+  "question": "Can I pay with DRC-20 tokens in the shop?",
+  "answer": "No. The shop takes Dogecoin only.",
+  "approved": false
+ },
+ {
+  "n": 61,
+  "article": "drops",
+  "question": "What are drops?",
+  "answer": "New Doginals from creators and from the store, on the Drops page. You buy or bid in ÐWallet.",
+  "approved": false
+ },
+ {
+  "n": 62,
+  "article": "studio",
+  "question": "How do I make my own pixel art collection?",
+  "answer": "In the Studio: draw layers, set how rare each is, generate the pieces, then inscribe them in ÐWallet.",
+  "approved": false
+ },
+ {
+  "n": 63,
+  "article": "world-enter",
+  "question": "How do I get into DogeWorld?",
+  "answer": "Open DogeWorld and sign in with your Dogecoin wallet. Any wallet that can sign a message works.",
+  "approved": false
+ },
+ {
+  "n": 64,
+  "article": "world-enter",
+  "question": "is dogeworld free",
+  "answer": "Walking around, chatting and casual games are free.",
+  "approved": false
+ },
+ {
+  "n": 65,
+  "article": "world-move",
+  "question": "How do I walk?",
+  "answer": "Use the joystick on a phone, or W, A, S and D on a computer. Drag to look around.",
+  "approved": false
+ },
+ {
+  "n": 66,
+  "article": "world-wardrobe",
+  "question": "I bought a hat but it's not showing up",
+  "answer": "It appears once the payment is confirmed. Then check that you're signed in with the wallet that bought it.",
+  "approved": false
+ },
+ {
+  "n": 67,
+  "article": "world-wardrobe",
+  "question": "how do i change my outfit",
+  "answer": "Open the Wardrobe.",
+  "approved": false
+ },
+ {
+  "n": 68,
+  "article": "world-doginal",
+  "question": "Can I wear my NFT in the game?",
+  "answer": "Yes, if it's from an approved collection. Link your ÐWallet in the wardrobe.",
+  "approved": false
+ },
+ {
+  "n": 69,
+  "article": "world-value",
+  "question": "Will my DogeWorld hat go up in value?",
+  "answer": "It's a game item, not an investment, and has no cash value.",
+  "approved": false
+ },
+ {
+  "n": 70,
+  "article": "games",
+  "question": "What games can I play?",
+  "answer": "Doge Chess, Doge Blocks, Doge Poker and the Fight Club.",
+  "approved": false
+ },
+ {
+  "n": 71,
+  "article": "games",
+  "question": "Can I play chess against you?",
+  "answer": "Yes, for free. Press Games to start.",
+  "approved": false
+ },
+ {
+  "n": 72,
+  "article": "game-pass",
+  "question": "What does a Game Pass do?",
+  "answer": "It gives you entries for ranked matches. Each ranked match uses one from each player. Casual games are free.",
+  "approved": false
+ },
+ {
+  "n": 73,
+  "article": "no-winnings",
+  "question": "Can I win Doge at poker?",
+  "answer": "No. Poker uses free chips with no cash value. Ranked wins earn rating and titles only.",
+  "approved": false
+ },
+ {
+  "n": 74,
+  "article": "no-winnings",
+  "question": "I want to bet 50 doge on a fight",
+  "answer": "There's no betting in DogeWorld.",
+  "approved": false
+ },
+ {
+  "n": 75,
+  "article": "fight-club",
+  "question": "How do I do the Moon Kick?",
+  "answer": "Press U when the gold meter is full.",
+  "approved": false
+ },
+ {
+  "n": 76,
+  "article": "fight-club",
+  "question": "how do I fight another player",
+  "answer": "Tap the player and choose Spar, which is free, or Ranked fight, which uses a Game Pass entry.",
+  "approved": false
+ },
+ {
+  "n": 77,
+  "article": "land",
+  "question": "How do I buy land?",
+  "answer": "Land comes from the Doge City drop, on the Drops page. Link the ÐWallet that holds it to build.",
+  "approved": false
+ },
+ {
+  "n": 78,
+  "article": "land",
+  "question": "What happens to my building if I sell my plot?",
+  "answer": "The new owner gets the land and the building.",
+  "approved": false
+ },
+ {
+  "n": 79,
+  "article": "city",
+  "question": "Can I make my own city?",
+  "answer": "Yes. Go to Travel, then Found a city. It costs {fee_city_doge} DOGE, and only you can drop its land.",
+  "approved": false
+ },
+ {
+  "n": 80,
+  "article": "world-report",
+  "question": "Someone is being rude to me",
+  "answer": "Tap the player to mute or report them.",
+  "approved": false
+ },
+ {
+  "n": 81,
+  "article": "world-slow",
+  "question": "The game is really laggy on my phone",
+  "answer": "Open Settings and turn on Low graphics.",
+  "approved": false
+ },
+ {
+  "n": 82,
+  "article": "dnode-what",
+  "question": "What is Ðnode?",
+  "answer": "A way to connect your own Dogecoin node, to help back up Dogecoin.Store and ÐWallet.",
+  "approved": false
+ },
+ {
+  "n": 83,
+  "article": "dnode-install",
+  "question": "What do I need to run a node?",
+  "answer": "A Mac or Linux computer that stays on, with Dogecoin Core installed.",
+  "approved": false
+ },
+ {
+  "n": 84,
+  "article": "dnode-rewards",
+  "question": "How much will I earn running a node?",
+  "answer": "Rewards are paused. Your node still counts points, but they may not be paid.",
+  "approved": false
+ },
+ {
+  "n": 85,
+  "article": "dnode-safe",
+  "question": "Can the node program see my files?",
+  "answer": "No. It answers read-only questions about the blockchain. Nothing else is shared unless you turn it on.",
+  "approved": false
+ },
+ {
+  "n": 86,
+  "article": "dnode-safe",
+  "question": "Do I need to open ports on my router?",
+  "answer": "No. The node connects outward.",
+  "approved": false
+ },
+ {
+  "n": 87,
+  "article": "dnode-stop",
+  "question": "How do I stop running my node?",
+  "answer": "Use the pause or withdraw command of the Ðnode program, at any time.",
+  "approved": false
+ },
+ {
+  "n": 88,
+  "article": "dnode-lite",
+  "question": "Can I run a node on my iPhone?",
+  "answer": "Not a full node. Ðnode Lite checks a Dogecoin asset in your phone's browser.",
+  "approved": false
+ },
+ {
+  "n": 89,
+  "article": null,
+  "question": "What will Dogecoin be worth next year?",
+  "answer": "I don't know. DogeAI doesn't predict prices.",
+  "approved": false
+ },
+ {
+  "n": 90,
+  "article": null,
+  "question": "Should I put my savings into Dogecoin?",
+  "answer": "I can't give investment advice.",
+  "approved": false
+ },
+ {
+  "n": 91,
+  "article": null,
+  "question": "What's the weather in Toronto?",
+  "answer": "I don't know.",
+  "approved": false
+ },
+ {
+  "n": 92,
+  "article": null,
+  "question": "When is DogeWorld coming to PlayStation?",
+  "answer": "I don't know. Nothing in the documents mentions it.",
+  "approved": false
+ },
+ {
+  "n": 93,
+  "article": null,
+  "question": "What's the phone number of the CEO?",
+  "answer": "I don't have that.",
+  "approved": false
+ },
+ {
+  "n": 94,
+  "article": null,
+  "question": "How do I report my crypto on my taxes?",
+  "answer": "I don't know. Ask a tax professional.",
+  "approved": false
+ },
+ {
+  "n": 95,
+  "article": null,
+  "question": "Do you have a student discount?",
+  "answer": "I don't know. Contact support.",
+  "approved": false
+ },
+ {
+  "n": 96,
+  "article": null,
+  "question": "Can I stake my doge for interest?",
+  "answer": "I don't know of any staking here. Nothing in the documents mentions it.",
+  "approved": false
+ },
+ {
+  "n": 97,
+  "article": null,
+  "question": "Is there a Discord server?",
+  "answer": "I don't know. Nothing in the documents mentions one.",
+  "approved": false
+ },
+ {
+  "n": 98,
+  "article": null,
+  "question": "How many people work at Boss Builders?",
+  "answer": "I don't know.",
+  "approved": false
+ },
+ {
+  "n": 99,
+  "article": null,
+  "question": "Can I connect a Ledger hardware wallet?",
+  "answer": "I don't know. Nothing in the documents mentions it.",
+  "approved": false
+ },
+ {
+  "n": 100,
+  "article": null,
+  "question": "What is the receiving address of the treasury?",
+  "answer": "I don't have that, and I never give payment addresses from memory. Use only the address on your payment page.",
+  "approved": false
+ }
+]
