@@ -1,7 +1,7 @@
 """DogeAI CEO console (Admin) and the DogeWorld conversation endpoint."""
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 
-from .. import dogeai, settings
+from .. import ai_gateway, dogeai, settings
 from ..db import query
 from ..security import audit, current_user, rate_limit, role_required
 
@@ -12,7 +12,7 @@ def _reply(user, message, channel):
     try:
         return jsonify({"ok": True, **dogeai.converse(user, message, channel)})
     except dogeai.DogeAIError as e:
-        return jsonify({"ok": False, "code": e.code, "error": str(e)}), (503 if e.code in ("disabled", "guide_off", "budget", "not_configured", "provider") else 400)
+        return jsonify({"ok": False, "code": e.code, "error": str(e)}), (503 if e.code in ("disabled", "guide_off", "budget", "not_configured", "provider", "declined") else 400)
 
 
 @bp.get("/admin/dogeai")
@@ -28,7 +28,8 @@ def console():
                            memory=query("SELECT * FROM dogeai_memory WHERE archived=0 ORDER BY kind, id"),
                            budget=dogeai.budget_state(), enabled=settings.get("dogeai_enabled"),
                            guide_enabled=settings.get("dogeai_guide_enabled"),
-                           connected=dogeai._has_key(), provider=dogeai.provider(), model=dogeai.models("executive"),
+                           connected=ai_gateway.ready(), provider=ai_gateway.PROVIDERS[ai_gateway.provider()].label,
+                           fallbacks=[ai_gateway.PROVIDERS[n].label for n in ai_gateway.fallbacks()], spending=dogeai.spending_this_month(), model=dogeai.models("executive"),
                            history=list(reversed(history)))
 
 

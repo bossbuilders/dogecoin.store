@@ -3,6 +3,7 @@
 Secrets are read from the environment (or an untracked instance/store.env loaded by
 the process manager). Nothing secret is committed to the repository.
 """
+import json
 import os
 from pathlib import Path
 
@@ -11,6 +12,14 @@ def _bool(v, default=False):
     if v is None:
         return default
     return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _prices(raw):
+    """Extra AI prices from the environment. A typo there is ignored: it must never stop the store from starting."""
+    try:
+        return {str(k): (float(v[0]), float(v[1])) for k, v in json.loads(raw or "{}").items()}
+    except (ValueError, TypeError, AttributeError, IndexError, KeyError):
+        return {}
 
 
 class Config:
@@ -70,11 +79,19 @@ class Config:
     DOGEAI_MODEL = os.environ.get("DOGEAI_MODEL", "claude-sonnet-5-5")          # CEO conversations
     DOGEAI_FAST_MODEL = os.environ.get("DOGEAI_FAST_MODEL", "claude-haiku-5-5")  # DogeWorld guide for players
     DOGEAI_API_URL = os.environ.get("DOGEAI_API_URL", "https://api.anthropic.com/v1/messages")
-    DOGEAI_PROVIDER = os.environ.get("DOGEAI_PROVIDER", "")                     # anthropic | openai | blank = whichever key is set
+    DOGEAI_PROVIDER = os.environ.get("DOGEAI_PROVIDER", "")                     # anthropic | openai | gemini | blank = whichever key is set (never Gemini)
     DOGEAI_OPENAI_API_KEY = os.environ.get("DOGEAI_OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY")
     DOGEAI_OPENAI_MODEL = os.environ.get("DOGEAI_OPENAI_MODEL", "gpt-6.2-sol")       # CEO conversations
     DOGEAI_OPENAI_FAST_MODEL = os.environ.get("DOGEAI_OPENAI_FAST_MODEL", "gpt-6-luna")  # DogeWorld guide
     DOGEAI_OPENAI_API_URL = os.environ.get("DOGEAI_OPENAI_API_URL", "https://api.openai.com/v1/responses")
+    DOGEAI_GEMINI_API_KEY = os.environ.get("DOGEAI_GEMINI_API_KEY")                  # used only if Gemini is chosen or allowed as a fallback
+    DOGEAI_GEMINI_MODEL = os.environ.get("DOGEAI_GEMINI_MODEL", "gemini-4-hydrogen")            # CEO conversations
+    DOGEAI_GEMINI_FAST_MODEL = os.environ.get("DOGEAI_GEMINI_FAST_MODEL", "gemini-3.5-flash-lite")  # DogeWorld guide
+    DOGEAI_GEMINI_API_URL = os.environ.get("DOGEAI_GEMINI_API_URL", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
+    # US dollars per million tokens (input, output), list prices checked 2026-12-27. Only for the cost estimate in Admin.
+    # Add or correct prices without a release: DOGEAI_PRICES='{"model-name":[2,10]}'
+    DOGEAI_PRICES = {"claude-sonnet-5-5": (2, 10), "claude-haiku-5-5": (0.10, 0.50), "gpt-6.2-sol": (2, 10), "gpt-6-luna": (0.10, 0.50),
+                     "gemini-4-hydrogen": (1.50, 7.50), "gemini-3.5-flash-lite": (0.30, 2.50), **_prices(os.environ.get("DOGEAI_PRICES"))}
     # DogeAI Artist (Studio): OpenAI image generation + the free moderation check. Same OpenAI key as DogeAI.
     DOGEAI_IMAGE_MODEL = os.environ.get("DOGEAI_IMAGE_MODEL", "gpt-image-2")
     DOGEAI_IMAGE_QUALITY = os.environ.get("DOGEAI_IMAGE_QUALITY", "medium")
@@ -136,6 +153,7 @@ class TestingConfig(DevelopmentConfig):
     DOGEWORLD_SKIP_ENGINE_CHECK = True
     DOGEAI_API_KEY = None
     DOGEAI_OPENAI_API_KEY = None
+    DOGEAI_GEMINI_API_KEY = None
     DOGEAI_PROVIDER = ""
     TESTING = True
     DEBUG = False

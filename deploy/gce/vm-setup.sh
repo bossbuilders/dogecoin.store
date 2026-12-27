@@ -80,7 +80,8 @@ XHUBS="$(md attributes/network-extra-hubs)"; [ -n "$XHUBS" ] && NETWORK_EXTRA_HU
 # DogeAI: AI keys can be pasted into the VM's metadata (handy from a phone):
 #   dogeai-openai-key  -> DOGEAI_OPENAI_API_KEY   (OpenAI)
 #   dogeai-api-key     -> DOGEAI_API_KEY          (Anthropic)
-#   dogeai-provider    -> DOGEAI_PROVIDER         (optional: openai | anthropic; default = whichever key is set)
+#   dogeai-gemini-key  -> DOGEAI_GEMINI_API_KEY   (Google Gemini; used only if chosen or allowed as a stand-in)
+#   dogeai-provider    -> DOGEAI_PROVIDER         (optional: openai | anthropic | gemini; default = whichever key is set)
 # They're copied into store.env (root-only). Anyone with access to the Google Cloud project can read metadata,
 # so you can delete the metadata keys after a successful start; store.env keeps them.
 set_env() {  # set_env NAME VALUE: replace or add one line in store.env without printing the value
@@ -89,7 +90,7 @@ set_env() {  # set_env NAME VALUE: replace or add one line in store.env without 
   chmod 600 "$ETC/store.env.tmp" && mv "$ETC/store.env.tmp" "$ETC/store.env"
 }
 if [ -n "${NETWORK_EXTRA_HUBS_NEW:-}" ]; then set_env NETWORK_EXTRA_HUBS "$NETWORK_EXTRA_HUBS_NEW"; echo "Ðnode: extra hubs set from metadata"; fi
-for pair in "dogeai-openai-key:DOGEAI_OPENAI_API_KEY" "dogeai-api-key:DOGEAI_API_KEY" "dogeai-provider:DOGEAI_PROVIDER"; do
+for pair in "dogeai-openai-key:DOGEAI_OPENAI_API_KEY" "dogeai-api-key:DOGEAI_API_KEY" "dogeai-gemini-key:DOGEAI_GEMINI_API_KEY" "dogeai-provider:DOGEAI_PROVIDER"; do
   VAL="$(md "attributes/${pair%%:*}")"
   if [ -n "$VAL" ]; then set_env "${pair#*:}" "$VAL"; echo "DogeAI: ${pair#*:} set from metadata"; fi
 done

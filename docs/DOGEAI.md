@@ -52,7 +52,7 @@ Changed: `store/app.py`, `store/config.py`, `store/settings.py`, `store/views/do
 ### Costs and dependencies
 
 * No new packages. Needs **one** AI key: OpenAI (`DOGEAI_OPENAI_API_KEY`) or Anthropic (`DOGEAI_API_KEY`).
-* Provider: `DOGEAI_PROVIDER=openai|anthropic`, or blank to use whichever key is set (Anthropic if both).
+* Provider: `DOGEAI_PROVIDER=openai|anthropic|gemini`, or blank to use whichever key is set (Anthropic if both; never Gemini).
 * OpenAI uses the Responses API. Default models: `gpt-6.2-sol` for you, `gpt-6-luna` for players
   (`DOGEAI_OPENAI_MODEL`, `DOGEAI_OPENAI_FAST_MODEL`). These IDs come from OpenAI's model docs as of December 2026;
   if OpenAI answers that a model doesn't exist, the console says so, and you can change it in the VM metadata / store.env.
@@ -68,3 +68,24 @@ Changed: `store/app.py`, `store/config.py`, `store/settings.py`, `store/views/do
 ### Not built yet (planned)
 
 Agent workforce and agent builder · agent marketplace · scheduled/bounded autonomous workflows (level 3–4) · executing approved tasks automatically · web research tool · content/listing drafting tools · business-intelligence tracking for visits, conversion and expenses · NPC shopkeepers and virtual businesses · paper-trading research · dev workforce sandbox. Each needs its own permissions and approvals before it can act.
+
+## Provider gateway
+
+`store/ai_gateway.py` is the one place that talks to AI companies. DogeAI asks it to `start()` a conversation and to
+`proceed()` with it; it doesn't know which company answers. A new provider, including our own models on Ðnode later, is one
+entry in `PROVIDERS` with a `first` and a `next` function.
+
+| | How | Default |
+|---|---|---|
+| Main provider | `DOGEAI_PROVIDER` (VM metadata `dogeai-provider`) | whichever key is set |
+| Gemini | `DOGEAI_GEMINI_API_KEY` (metadata `dogeai-gemini-key`) and choosing it as main or stand-in | **off** |
+| Stand-in providers | Admin → Settings → *DogeAI stand-in AI providers*, for example `openai, gemini` | **off** |
+| Cost estimate | Admin → DogeAI, from list prices in `store/config.py`, corrected with `DOGEAI_PRICES` | on, no calls |
+
+* **Privacy:** every provider you name receives what DogeAI is told, including sales figures. That's why stand-ins are off until the CEO lists them.
+* **When a stand-in is used:** only when the first call of a conversation fails. Once a tool may have run, the conversation stays with its provider, so nothing is proposed or saved twice. A refusal to answer isn't passed on to another provider.
+* **Limit:** the store's web server stops any request after 30 seconds. A provider that answers with an error is replaced; one that hangs without answering isn't, and the player or CEO sees an error.
+* **Cost** is an estimate at standard list prices. It leaves out discounts for repeated text and higher prices for very long prompts. A model without a known price shows *unknown*.
+* **Budget** still counts tokens from every provider together, and the kill switch stops them all.
+* **Going back:** migration 0029 only adds two columns, which older releases ignore.
+* Gemini has been tested with stand-in replies built from Google's documentation, **not yet against the real service**. Try it with a real key before relying on it.
