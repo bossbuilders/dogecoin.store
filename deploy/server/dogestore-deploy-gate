@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# The only thing the GitHub Actions key may run on the server (forced SSH command for the user "storedeploy"):
+#   release <tag> <commit>
+#   status
+set -euo pipefail
+read -r -a a <<< "${SSH_ORIGINAL_COMMAND:-}"
+case "${a[0]:-}" in
+  release)
+    [[ ${#a[@]} -eq 3 && "${a[1]}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "${a[2]}" =~ ^[0-9a-f]{40}$ ]] || { echo "bad release" >&2; exit 2; }
+    exec sudo -n /usr/local/sbin/dogestore-deploy release "${a[1]}" "${a[2]}" ;;
+  status) [ ${#a[@]} -eq 1 ] || exit 2; exec sudo -n /usr/local/sbin/dogestore-deploy status ;;
+  *) echo "not allowed" >&2; exit 2 ;;
+esac
