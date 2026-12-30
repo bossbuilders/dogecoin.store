@@ -125,6 +125,16 @@ def api_directory():
     return r
 
 
+@bp.get("/api/v1/media-nodes")
+def api_media_nodes():
+    """For the ÐMedia anchor: trusted Ðnodes with the media role, signed. Node ids and public keys only."""
+    if not _open():
+        abort(404)
+    r = jsonify(network.media_directory())
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
 @bp.post("/api/v1/offer")
 @node_api
 def api_offer(node, b):

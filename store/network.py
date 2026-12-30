@@ -139,6 +139,7 @@ def save_offer(node, offer, hardware):
     has = {"cpu": num(hardware.get("cpu")), "ram_mb": num(hardware.get("ram_mb")), "gpu": len(hardware.get("gpus") or []) if isinstance(hardware.get("gpus"), list) else 0}
     for k, v in has.items():
         clean[k] = min(clean[k], max(v, 0))
+    clean["media"] = offer.get("media") is True                    # carries ÐMedia calls; used only if the node is trusted
     clean["kinds"] = sorted({str(k)[:40] for k in offer.get("kinds") or [] if isinstance(k, str)})[:20] if isinstance(offer.get("kinds"), list) else []
     hw = json.dumps(hardware)[:4000]
     execute("INSERT INTO dnode_offers(node_id, offer, hardware, updated_at) VALUES (?,?,?,?) "
@@ -150,6 +151,25 @@ def save_offer(node, offer, hardware):
 def offer(node_id):
     r = query("SELECT offer FROM dnode_offers WHERE node_id=?", (node_id,), one=True)
     return json.loads(r["offer"]) if r else {}
+
+
+def media_nodes():
+    """Trusted, active nodes whose owner turned on the media role, for the ÐMedia anchor.
+    privateRooms only for nodes listed in NETWORK_MEDIA_PRIVATE_NODES (for now: the owner's own Mac)."""
+    allowed = {x.strip() for x in (current_app.config.get("NETWORK_MEDIA_PRIVATE_NODES") or "").split(",") if x.strip()}
+    rows = query("SELECT n.id, n.public_id, i.public_key FROM network_nodes n JOIN dnode_identities i ON i.node_id=n.id "
+                 "WHERE n.status='active' AND n.trusted=1 ORDER BY n.public_id")
+    return [{"id": r["public_id"], "publicKey": r["public_key"], "privateRooms": r["public_id"] in allowed}
+            for r in rows if offer(r["id"]).get("media") and not paused(r)][:500]
+
+
+def media_directory():
+    """The media node list, signed with the directory key so the anchor can trust it ("Dnode-Media-v1\n" + text)."""
+    from .ed25519 import ed_sign
+    text = json.dumps({"v": 1, "at": now(), "nodes": media_nodes()}, sort_keys=True, separators=(",", ":"))
+    seed = current_app.config.get("NETWORK_DIRECTORY_KEY") or ""
+    sig = ed_sign(bytes.fromhex(seed), b"Dnode-Media-v1\n" + text.encode()).hex() if re.fullmatch(r"[0-9a-f]{64}", seed) else None
+    return {"directory": text, "signature": sig, "key": directory_key()}
 
 
 def withdraw(node):

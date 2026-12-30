@@ -10,6 +10,7 @@ Everything here is **off until you open it** (Admin → Payments and settings). 
 | Jobs | `store/compute.py`, sandbox in `dnode.py` | `test_dnode_compute.py`, `test_dnode_sandbox.py` (needs Docker) |
 | AI | `store/aimodels.py` | `test_dnode_compute.py` |
 | Accounts and money | `store/cloud.py` | `test_dnode_compute.py` |
+| ÐMedia media role | `store/network.py` (`media_nodes`), `MediaRole` in `dnode.py` | `test_dnode_identity.py` |
 
 ## Node owners
 ```
@@ -20,6 +21,19 @@ python3 ~/.dnode/dnode.py rebuild <asset id> --out file                    # use
 - The node's key (`~/.dnode/node.key`) is made on the computer and never leaves it. It isn't a wallet key.
 - Nodes paired before 1.2.0 pair once more to get a key. Trust the new entry in Admin → Ðnode and remove the old one.
 - Jobs need Docker. They run without network, files, privileges or root, with limits on time, memory, processes and output.
+
+## ÐMedia media role
+A trusted node can carry ÐMedia live calls (code: the private `bossbuilders/dmedia` repo). It's off by default and unpaid.
+```
+python3 ~/.dnode/dnode.py media --dmedia ~/dmedia --anchor wss://<anchor>/v1/node --anchor-key <key> --public-ip <ip>
+python3 ~/.dnode/dnode.py share --media yes      # the agent then starts and watches the ÐMedia node
+```
+- The ÐMedia node signs in to the anchor with this Ðnode's own `node.key`, read where it is. No new key or pairing.
+- Calls need open ports (UDP and TCP `port-base`… on the router). It's the only Ðnode feature that does.
+- `/network/api/v1/media-nodes` lists **trusted**, active, unpaused nodes with the role on, signed with the directory
+  key (`Dnode-Media-v1\n` + text). The anchor reads it every minute (`DMEDIA_NODES_URL`, `DMEDIA_NODES_DIRECTORY_KEY`).
+- Private (end-to-end encrypted) rooms go only to nodes in `NETWORK_MEDIA_PRIVATE_NODES`. Keep that to the owner's own
+  Mac until the encryption has been proven in real use.
 
 ## More hubs
 On another server run `deploy/network/hub.mjs` behind HTTPS with `NETWORK_HUB_ID=hub2`, `NETWORK_HUB_REMOTE=1`,
