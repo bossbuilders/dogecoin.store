@@ -4,7 +4,7 @@ How it fits together
   * A node runs the agent (deploy/node/dnode.py). The agent only makes OUTGOING connections to the hub, so the
     owner never opens a port on their router.
   * Pairing: the agent asks for a pairing code, the owner approves it on /network/join by signing with their
-    Dogecoin address (ÐWallet or any wallet that signs messages). That address is the node's owner and reward address.
+    Dogecoin address (ÐWallet or any wallet that signs messages). That address is the node's owner.
     The agent then claims a node token (HMAC, signed with NETWORK_HUB_SECRET) with a secret only it knows.
   * The hub (deploy/network/hub.mjs) holds the agents' long-polls. The store asks nodes through it.
   * Trust: nodes the admin marks "trusted" (the owner's own Mac, for example) are believed on their own. Community
@@ -83,7 +83,7 @@ def check_token(token):
 # ---------- pairing ----------
 def join_message(name, code, public_key=None):
     key = f"\nNode key: {dnode_auth.fingerprint(public_key)}" if public_key else ""
-    return f"Add my node to Ðnode.\nNode: {name}\nCode: {code}{key}\nRewards go to this address."
+    return f"Add my node to Ðnode.\nNode: {name}\nCode: {code}{key}\nThis address owns the node."
 
 
 def pairing_key(code):

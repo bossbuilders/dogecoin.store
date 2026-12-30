@@ -28,7 +28,7 @@ def _base():
 def home():
     if not _open():
         abort(404)
-    return render_template("network/home.html", stats=network.stats(), payouts=settings.get("network_payouts_enabled"),
+    return render_template("network/home.html", stats=network.stats(),
                            nodes=[network.public_node(r) for r in network.nodes()][:100],
                            install=f"curl -fsSL {_base()}/network/install.sh | bash",
                            install_dawg=f"curl -fsSL {_base()}/network/install.sh | bash -s -- --indexer dawg")

@@ -34,7 +34,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
 PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
@@ -475,7 +475,7 @@ def cmd_pair(a):
                         "hubs": [h for h in c.get("hubs") or [c["hub"]] if isinstance(h, str)], "directory_key": c.get("directory_key"),
                         "withdrawn": False})
             save(cfg)
-            print(f"\n  Approved. Node {c['node']}; rewards go to {c['owner']}.\n")
+            print(f"\n  Approved. Node {c['node']}; owner {c['owner']}.\n")
             return
         if st not in (200, 0, 429) or (c and not c.get("ok")):
             sys.exit("Pairing failed: " + ((c or {}).get("error") or f"HTTP {st}"))

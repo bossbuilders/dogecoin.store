@@ -3,7 +3,8 @@
 Services built on it (assets, jobs, AI, business accounts): see [DNODE_SERVICES.md](DNODE_SERVICES.md).
 
 People connect their own Dogecoin node, and optionally a Doginals indexer, to the ecosystem. Nodes back up the
-store's Doginals lookups. **Payouts are paused** until rewards are based on verified work (see Rewards).
+store's Doginals lookups. Running a node is voluntary and isn't paid. Don't promise rewards or DOGE for it anywhere people can
+see (owner's decision, 2026-12-30).
 
 ## For node owners
 ```
@@ -21,7 +22,7 @@ The installer (macOS and Linux) needs Dogecoin Core already installed. It:
 3. with `--indexer`, builds that indexer (a fixed commit with locked dependencies) and runs it in the background on 127.0.0.1. It
    waits until Dogecoin Core has read the whole chain (`dnode.py core-ready`); `--now` skips the wait.
 4. installs the agent (checksum-pinned), shows a link and a code, and waits while you approve with ÐWallet
-   (or any wallet that signs messages). That address is the node's owner and receives rewards.
+   (or any wallet that signs messages). That address is the node's owner.
 Existing services and files are left as they are; re-running is safe. Run again without options, it keeps the same
 `dogecoin.conf`, indexer choice, data folders and ports.
 
