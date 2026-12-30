@@ -90,7 +90,8 @@ def create_app(env=None, overrides=None):
     # changes, so phones that cached the old scripts (static is cached for days) load the new ones, and
     # the modules' relative imports (./avatar.js ...) pick up the same version automatically.
     # nginx serves this path straight from disk too (deploy/gce/nginx_add_dogeworld.py).
-    app.config["ASSET_VERSION"] = _asset_version(os.path.join(app.static_folder, "dogeworld"), os.path.join(app.static_folder, "wallet"))
+    app.config["ASSET_VERSION"] = _asset_version(os.path.join(app.static_folder, "dogeworld"), os.path.join(app.static_folder, "wallet"),
+                                                  extra=[os.path.join(app.static_folder, "js", "storewallet.js")])
 
     @app.before_request
     def _wallet_host_only():
@@ -111,7 +112,7 @@ def create_app(env=None, overrides=None):
     return app
 
 
-def _asset_version(*folders):
+def _asset_version(*folders, extra=()):
     import hashlib
     h = hashlib.sha1()
     for root, _dirs, files in sorted(w for folder in folders for w in os.walk(folder)):
@@ -119,6 +120,9 @@ def _asset_version(*folders):
             if name.endswith((".js", ".css", ".json")):
                 with open(os.path.join(root, name), "rb") as f:
                     h.update(name.encode()); h.update(f.read())
+    for path in extra:                                   # the shop's half of the wallet popup must never be older than the wallet's half
+        with open(path, "rb") as f:
+            h.update(f.read())
     return h.hexdigest()[:10]
 
 
@@ -166,6 +170,8 @@ def _register_context(app):
         if not (settings.get("wallet_enabled") or (me and me["role"] == "admin")):
             return None
         h = (app.config.get("WALLET_HOST") or "").strip()
+        if not h and app.config["ENV"] == "production":
+            return None                                   # the wallet never shares an address with the shop: see views/wallet.py
         return f"https://{h}" if h else request.host_url.rstrip("/")
 
     @app.context_processor

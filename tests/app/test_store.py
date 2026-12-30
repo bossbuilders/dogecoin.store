@@ -141,6 +141,17 @@ def test_wrong_amount_does_not_pay(client, app):
     assert d["payment_status"] == "awaiting" and d["order_status"] == "pending_payment"
 
 
+def test_our_own_change_does_not_pay_an_order(client, app):
+    token = place_order(app, client)
+    o, pr = order_state(app, token)
+    app.config.setdefault("FAKE_CHAIN", {}).setdefault(pr["address"], []).append(
+        dict(txid="ce" * 32, vout=1, value_koinu=pr["amount_koinu"], confirmations=10, seen_at=int(time.time()), from_self=True))
+    d = post(client, f"/pay/{token}/check").get_json()
+    assert d["payment_status"] == "awaiting" and d["order_status"] == "pending_payment"
+    pay_to(app, pr["address"], pr["amount_koinu"], conf=10, seen_at=int(time.time()))      # the customer's own still does
+    assert post(client, f"/pay/{token}/check").get_json()["payment_status"] == "confirmed"
+
+
 def test_one_output_can_never_pay_two_orders(client, app):
     t1 = place_order(app, client)
     _, pr1 = order_state(app, t1)

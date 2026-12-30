@@ -10,6 +10,14 @@
 - **Its own host.** In production the wallet runs on `wallet.dogecoin.store` (metadata `wallet-host`), which serves
   nothing but the wallet, with a strict Content-Security-Policy (no inline or outside scripts). Shop pages ask it to
   sign or pay through a popup, and it answers only the store's own origins.
+  In production the wallet stays closed without its own host (`STORE_WALLET_HOST`).
+- **Who is asking comes from the browser, never from the request.** The popup takes a request only by message, from the window
+  that opened it, while that window is on a store origin. Links can't ask for anything. Test: `tests/e2e/wallet_connect.py`.
+- **What a web wallet can't protect against.** Its code comes from the server at every visit. Whoever controls the server, or
+  the release pipeline, could take keys at the next unlock. Every hour GitHub compares the live wallet with the last release
+  (`wallet-watch.yml`) and emails the owner if they differ. It notices a change, it doesn't prevent one, and it can miss one
+  that's only shown to some people. So: pocket money only. The cure is an app or extension that doesn't load its code
+  from the server. Also not built: seed words (each account has two separate keys and a backup file).
 - **Doginals are never spent by accident.** Every coin is checked with a Doginals indexer (`doginals-indexer-url`,
   ord-style `GET /output/<txid>:<vout>`). Coins that carry an inscription are never used to pay. If no indexer is set or
   it doesn't answer, coins under 1 DOGE are kept aside, and ÐWallet says the check is offline. Each wallet also has a separate **vault** address

@@ -1,6 +1,17 @@
-# Dogecoin.Store application (Python 3.11+). Pinned to major versions tested in development.
-Flask>=3.0,<4
-Werkzeug>=3.0,<4
-requests>=2.31,<3
-Pillow>=10,<12
-gunicorn>=22,<24
+# Dogecoin.Store application (Python 3.11+). Exact versions, the ones GitHub's tests ran with; also what these need themselves.
+# To update: change a line, let the tests pass, release.
+Flask==3.1.3
+Werkzeug==3.1.9
+requests==2.34.2
+Pillow==11.3.0
+gunicorn==23.0.0
+blinker==1.9.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+click==8.5.1
+idna==3.22
+itsdangerous==2.2.0
+Jinja2==3.1.6
+MarkupSafe==3.0.4
+packaging==26.4
+urllib3==2.8.1

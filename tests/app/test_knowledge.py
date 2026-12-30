@@ -56,7 +56,7 @@ def test_no_server_or_admin_details_in_the_articles():
 
 def test_test_questions_are_well_formed():
     rows, ids = load("questions.json"), {a["id"] for a in knowledge.articles()}
-    assert [r["n"] for r in rows] == list(range(1, 101))
+    assert [r["n"] for r in rows] == list(range(1, 102))
     assert all(r["answer"] and (r["article"] is None or r["article"] in ids) for r in rows)
     assert sum(r["article"] is None for r in rows) >= 10
     assert {r["article"] for r in rows if r["article"]} == ids           # every article is tested

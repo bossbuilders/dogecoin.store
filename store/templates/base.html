@@ -104,6 +104,6 @@
   </footer>
   {% endblock %}
   {% block scripts %}{% endblock %}
-  {% if dsw_origin %}<script src="{{ url_for('static', filename='js/storewallet.js') }}"></script>{% endif %}
+  {% if dsw_origin %}<script src="{{ asset('js/storewallet.js') }}"></script>{% endif %}
 </body>
 </html>

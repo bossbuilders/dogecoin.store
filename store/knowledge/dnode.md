@@ -19,7 +19,7 @@ No. Running a node is voluntary and isn't paid. People do it to help back up Dog
 ## Node safety {#dnode-safe}
 source: docs/DNODE.md
 also: is it safe, see my files, program, access, ports, router, privacy, share computer
-The node connects outward, so you don't open any ports. It only answers read-only questions about the blockchain. It can't reach your files, touch keys or move coins. Nothing else on your computer is shared unless you turn it on.
+The node connects outward, so you don't open any ports. It only answers read-only questions about the blockchain. It never asks for your files, keys or coins. Use a computer without a wallet on it: Dogecoin Core has no read-only login, and the installer stops if Core's own wallet is on. Nothing else on your computer is shared unless you turn it on.
 
 ## Stopping a node {#dnode-stop}
 source: store/templates/network/home.html

@@ -25,7 +25,8 @@ python3 ~/.dnode/dnode.py rebuild <asset id> --out file                    # use
 ## ÐMedia media role
 A trusted node can carry ÐMedia live calls (code: the private `bossbuilders/dmedia` repo). It's off by default and unpaid.
 ```
-python3 ~/.dnode/dnode.py media --dmedia ~/dmedia --anchor wss://<anchor>/v1/node --anchor-key <key> --public-ip <ip>
+python3 ~/.dnode/dnode.py media --dmedia ~/dmedia --anchor wss://<anchor>/v1/node --anchor-key <key> --public-ip <ip>     # says what it means
+#   the same line again with --accept-risks sets it up
 python3 ~/.dnode/dnode.py share --media yes      # the agent then starts and watches the ÐMedia node
 ```
 - The ÐMedia node signs in to the anchor with this Ðnode's own `node.key`, read where it is. No new key or pairing.
@@ -60,7 +61,10 @@ A job is done when `agree` nodes with different owner addresses return the same 
   use your own trusted nodes for anything that matters.
 - Whoever runs a job can read its input. Private jobs go only to nodes you trust.
 - Input and output are up to 2 MB each. Training is therefore for small models and datasets.
-- Containers share the computer's kernel. For strangers' code, or high-value nodes, add gVisor or a microVM first.
+- Plain Docker shares the computer's kernel. So jobs run only with gVisor (`runsc`, used by itself when Docker has it), or after
+  the owner says `dnode.py share --shared-kernel yes`.
+- Programs are only downloaded from `ghcr.io/bossbuilders/`, by digest, whatever the store asks for (`OUR_IMAGES`).
+- On Linux, being allowed to use Docker is as good as being root. Give the agent its own user, or its own computer.
 
 ## Money
 Use first, pay after: no balances are held. Each account has a credit limit. Invoices are paid to `dnode_billing_address` with

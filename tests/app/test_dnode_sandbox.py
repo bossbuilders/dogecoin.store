@@ -35,7 +35,7 @@ def run(image, tmp_path, monkeypatch):
     srv.shutdown()
 
     def go(args, data=b"", seconds=20, ram=64, keep=lambda: True, img=None):
-        return mod.run_job({"image": img or image, "command": ["/probe", *args], "cpu": 1, "ram_mb": ram, "gpu": 0, "seconds": seconds}, data, keep)
+        return mod.run_job({"image": img or image, "command": ["/probe", *args], "cpu": 1, "ram_mb": ram, "gpu": 0, "seconds": seconds}, data, keep, shared_kernel=True)
     go.mod = mod
     return go
 

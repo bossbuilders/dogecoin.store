@@ -274,6 +274,10 @@ def test_agent_media_role(tmp_path, monkeypatch, capsys):
         monkeypatch.setattr("sys.argv", ["dnode.py", *argv])
         mod.main()
     good = ["media", "--dmedia", str(dm), "--anchor", "wss://media.example/v1/node", "--anchor-key", "A" * 43, "--public-ip", "203.0.113.7"]
+    with pytest.raises(SystemExit, match="could read your files"):    # says what it means first, and sets nothing up
+        run(*good)
+    assert "media" not in mod.load()
+    good.append("--accept-risks")
     for i, bad in ((4, "ws://media.example"), (6, "short"), (8, "not an ip"), (2, str(tmp_path))):
         args = list(good)
         args[i] = bad
@@ -290,6 +294,7 @@ def test_agent_media_role(tmp_path, monkeypatch, capsys):
         def wait(self, timeout=None): return 0
         @property
         def returncode(self): return self.code
+    monkeypatch.setenv("SOME_SECRET", "x")
     role = mod.MediaRole(popen=Proc)
     cfg = {**mod.load(), "node": "n0a1b2c3d4e5f", "signed": True}
     role.tick(cfg)
@@ -298,6 +303,7 @@ def test_agent_media_role(tmp_path, monkeypatch, capsys):
     cfg = {**mod.load(), "node": "n0a1b2c3d4e5f", "signed": True}
     role.tick(cfg)
     env = role.proc.env
+    assert "SOME_SECRET" not in env                              # nothing of the owner's own settings goes along
     assert env["DMEDIA_MODE"] == "node" and env["DMEDIA_NODE_ID"] == "n0a1b2c3d4e5f"
     assert env["DMEDIA_NODE_PRIVATE_KEY_FILE"] == mod.KEYFILE      # its paired key, used where it is: never copied
     assert env["DMEDIA_ANCHOR_URL"] == "wss://media.example/v1/node" and env["DMEDIA_RTC_ANNOUNCED_ADDRESS"] == "203.0.113.7"

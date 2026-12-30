@@ -1,0 +1,28 @@
+name: Watch the live wallet
+
+# Every hour: is the ÐWallet people get from the live site exactly the one in the last release that was put live? GitHub does the checking, so
+# someone who breaks into the store's server can't switch it off. GitHub emails the owner when this fails.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          tag="$(gh api "repos/$REPO/actions/workflows/deploy.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].head_branch')"
+          case "$tag" in v[0-9]*) ;; *) echo "odd release name"; exit 1;; esac
+          python3 scripts/check-live-wallet.py --tag "$tag"

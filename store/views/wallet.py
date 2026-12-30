@@ -49,6 +49,8 @@ def preview_code():
 
 
 def _open():
+    if not wallet_host() and current_app.config["ENV"] == "production":
+        return False      # on the shop's own address, one mistake in any shop page could reach the keys. Set STORE_WALLET_HOST.
     if settings.get("wallet_enabled") or session.get("wallet_preview"):
         return True
     me = current_user()

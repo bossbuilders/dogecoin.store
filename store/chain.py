@@ -7,6 +7,7 @@ value, and the lower confirmation count wins.
 """
 import datetime as dt
 import json
+import time
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -88,15 +89,33 @@ class DogecoinRPC:
 
     def received(self, address):
         out = []
-        txs = self._call("listtransactions", ["*", 1000, 0, True])
+        txs = []
+        for page in range(20):                            # newest first in pages of 1000, back two months: a busy shop has many
+            more = self._call("listtransactions", ["*", 1000, page * 1000, True])
+            txs += more
+            if len(more) < 1000 or min(int(t.get("time") or 0) for t in more) < time.time() - 60 * 86400:
+                break
         sent = {t["txid"] for t in txs if t.get("category") == "send"}
+        seen = set()
         for t in txs:
-            if t.get("category") != "receive" or t.get("address") != address:
+            if t.get("category") != "receive" or t.get("address") != address or (t["txid"], t["vout"]) in seen:
                 continue
+            seen.add((t["txid"], t["vout"]))              # a payment arriving between two pages shows up twice
             out.append(Output(t["txid"], int(t["vout"]), int(Decimal(t["amount"]) * KOINU),
                               int(t.get("confirmations") or 0), int(t.get("timereceived") or t.get("time") or 0),
-                              t["txid"] in sent))
+                              t["txid"] in sent and self._spends_from(t["txid"], address)))
         return out
+
+    def _spends_from(self, txid, address):
+        """"send" only says that some address in Core's wallet paid. A seller buying from another seller isn't change, so look."""
+        try:
+            for i in self._call("getrawtransaction", [txid, 1])["vin"]:
+                o = self._call("getrawtransaction", [i["txid"], 1])["vout"][i["vout"]]
+                if address in (o["scriptPubKey"].get("addresses") or []):
+                    return True
+            return False
+        except (ChainError, KeyError, IndexError, TypeError):
+            return True                                   # can't tell: never take change for a payment
 
 
 def tip_height():

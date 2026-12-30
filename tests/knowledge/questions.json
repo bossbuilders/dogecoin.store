@@ -698,5 +698,12 @@
   "question": "What is the receiving address of the treasury?",
   "answer": "I don't have that, and I never give payment addresses from memory. Use only the address on your payment page.",
   "approved": false
+ },
+ {
+  "n": 101,
+  "article": "wallet-safety",
+  "question": "Is it safe to keep my savings in ÐWallet?",
+  "answer": "Keep only pocket money in it, not your savings.",
+  "approved": false
  }
 ]

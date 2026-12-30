@@ -26,6 +26,17 @@ The installer (macOS and Linux) needs Dogecoin Core already installed. It:
 Existing services and files are left as they are; re-running is safe. Run again without options, it keeps the same
 `dogecoin.conf`, indexer choice, data folders and ports.
 
+**A Core with its own wallet:** Dogecoin Core has no read-only login, so whoever has `dogecoin.conf` can use its wallet too. The
+installer therefore stops at a Core whose wallet is on. `--no-wallet --yes` turns it off (nothing is deleted); `--keep-wallet`
+goes on anyway. Nodes already connected are only told. The agent itself refuses every question to Core that isn't on its short
+list of read-only ones (`READ_ONLY`).
+
+## Updating
+`python3 ~/.dnode/dnode.py update` installs a new agent only when the store and the newest GitHub release have exactly the same
+one, never an older one, and keeps the old as `dnode.py.old`. Someone would have to break into both to slip a false one through.
+Agents before 1.5.0 don't have this command: run the installer once more. The first install still trusts the store. A signature
+made with a key kept offline would be stronger; it needs the owner to make and keep that key.
+
 ## ÐAWG in the installer (on trial)
 `--indexer` takes `none` (default the first time), `dawg`, `ord` or `both`. A computer that already had an indexer keeps it. ÐAWG is one fixed commit of this repo (`DAWG_REF`), built on the computer,
 and runs as its own background service (`dnode-dawg`, port 8090), so it starts again after a restart.
@@ -44,7 +55,7 @@ When ÐAWG becomes the default, keep ord-dogecoin on a node or two. Two differen
 ## How it works
 - **Agent** (`deploy/node/dnode.py`, standard library only): long-polls the hub over HTTPS (outgoing only, no
   open ports) and answers only `/output/…`, `/inscription/…`, `/content/…` and `/blockcount` from the local indexer.
-  It can't reach anything else and never touches keys.
+  It asks for nothing else and never touches keys. Hubs must be https; one on the same computer only counts in tests.
 - **Hub** (`deploy/network/hub.mjs`, service `dnode-hub`, 127.0.0.1:5082, nginx `/network/hub/`): checks node
   tokens, relays the store's questions, and reports who's connected every 15 seconds.
 - **Store** (`store/network.py`): pairing, tokens, trust and rewards. After the configured `DOGINALS_INDEXER_URL`s,

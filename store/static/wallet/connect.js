@@ -1,5 +1,8 @@
 // Approval popup: a Dogecoin.Store page asks the wallet to sign a message or make a payment.
 // Answers go back with postMessage ONLY to the store's own origins (listed by the server).
+//
+// Who is asking is never taken from the request. The request itself has to arrive by postMessage from the window that opened this
+// one, and the browser says which site that window is on. A link, or another website, can open this page but can't ask for anything.
 import * as W from './core.js';
 import * as V from './vault.js';
 
@@ -10,21 +13,38 @@ if (location.protocol === 'http:' && !/^(localhost|127\.0\.0\.1)$/.test(location
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
 const origins = JSON.parse(main.dataset.origins || '[]');
+const asker = window.opener;
 let req = null;
-try { req = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch { req = null; }
-history.replaceState(null, '', location.pathname);           // don't leave the request in history
+history.replaceState(null, '', location.pathname);           // anything in the address is ignored
+
+// Resolves with the first request from the opener, and only while it's on one of the store's own sites.
+function request() {
+  return new Promise((resolve) => {
+    if (!asker || !origins.length) { resolve(null); return; }
+    const ready = () => { for (const o of origins) asker.postMessage({ dsw: 1, ready: 1 }, o); };
+    const end = (v) => { clearInterval(again); clearTimeout(late); removeEventListener('message', got); resolve(v); };
+    const got = (e) => {
+      const a = e.data?.dsw === 1 ? e.data.ask : null;
+      if (e.source !== asker || !origins.includes(e.origin) || !a || typeof a !== 'object') return;
+      end({ ...a, origin: e.origin });
+    };
+    const again = setInterval(ready, 400), late = setTimeout(() => end(null), 10_000);
+    addEventListener('message', got); ready();
+  });
+}
 
 const LINK_RE = /^Link this address to my Dogecoin\.Store account \(DogeWorld collectibles\)\.\nCode: [\w-]{8,40}$/;
 function msg(t, err = false) { const m = $('#msg'); m.textContent = t; m.classList.toggle('err', err); }
 function reply(data) {
-  if (window.opener && req && origins.includes(req.origin)) window.opener.postMessage({ dsw: 1, id: req.id, ...data }, req.origin);
+  if (asker && req) asker.postMessage({ dsw: 1, id: req.id, ...data }, req.origin);
   setTimeout(() => window.close(), data.ok ? 1200 : 300);
 }
 function row(k, v) { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#c-sum').append(dt, dd); }
 const doge = (k) => `Ð ${Number(W.fromKoinu(k)).toLocaleString(undefined, { maximumFractionDigits: 8 })}`;
 
 async function init() {
-  if (!req || typeof req !== 'object' || !origins.includes(req.origin) || !req.id) { $('#c-title').textContent = 'Not a valid request'; return; }
+  req ||= await request();
+  if (!req || typeof req.id !== 'string' || req.id.length > 60) { req = null; $('#c-title').textContent = 'Not a valid request'; msg('Nothing was asked, and nothing was paid or signed. If a link or another website brought you here, close this window. If you came from the shop, reload the shop page and try again.'); return; }
   $('#c-from').textContent = `Request from ${req.origin.replace(/^https?:\/\//, '')}`;
   if (main.dataset.open !== '1') { $('#c-title').textContent = 'The wallet isn’t open yet'; return reply({ ok: false, error: 'closed' }); }
   const saved = V.saved();
