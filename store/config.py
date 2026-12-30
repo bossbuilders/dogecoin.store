@@ -75,6 +75,9 @@ class Config:
     # Ðnode ids (comma separated) allowed to hold private ÐMedia rooms. Keep this to the owner's own node until the
     # end-to-end encryption has been proven in real use.
     NETWORK_MEDIA_PRIVATE_NODES = os.environ.get("NETWORK_MEDIA_PRIVATE_NODES", "")
+    # ÐMedia apps (public keys only, "id:hexkey,..."): their passes are honoured, and they may fetch the members list
+    # with coordinator addresses. Example: lived:<LiveÐ's 64-hex Ed25519 public key>
+    NETWORK_MEDIA_APPS = os.environ.get("NETWORK_MEDIA_APPS", "")
     NETWORK_PUBLIC_HUB_URL = os.environ.get("NETWORK_PUBLIC_HUB_URL")      # default: <site>/network/hub (nginx -> hub)
 
     # DogeAI (AI executive). The key lives only in store.env on the server. No key = DogeAI says it isn't connected.
