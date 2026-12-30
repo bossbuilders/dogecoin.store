@@ -1,5 +1,5 @@
 """Storefront: home, shop, categories, collections, sellers, product pages, info pages."""
-from flask import Blueprint, abort, render_template, request, url_for
+from flask import Blueprint, abort, redirect, render_template, request, url_for
 
 from .. import catalog
 
@@ -110,3 +110,15 @@ def info(page):
     zones = query("SELECT z.*, (SELECT COUNT(*) FROM shipping_rates r WHERE r.zone_id=z.id AND r.is_active=1) AS n "
                   "FROM shipping_zones z WHERE z.seller_id IS NULL ORDER BY sort_order") if page == "shipping-returns" else []
     return render_template(f"pages/{page}.html", title=PAGES[page], zones=zones)
+
+
+# One set of terms for everything Bâtisseurs Entrepreneurs Inc. runs: Dogecoin.Store is named in it (Schedule C).
+# We send people to it instead of keeping a copy, so the two sites can never show different versions.
+LEGAL_URL = "https://bossbuilders.ca/legal"
+
+
+@bp.get("/terms")
+@bp.get("/privacy")
+@bp.get("/legal")  # nearest the function = the address url_for uses
+def legal():
+    return redirect(LEGAL_URL)

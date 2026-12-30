@@ -836,3 +836,10 @@ def test_admin_sets_platform_fees(client, app):
         assert actionfees.required("city") == (250_000_000, addr_of(778))
         assert actionfees.required("place") is None and actionfees.required("build")[0] == 100_000_000
     assert addr_of(778) in client.get("/admin/settings").data.decode()
+
+
+def test_legal_is_the_shared_bossbuilders_page(client):
+    for path in ("/legal", "/terms", "/privacy"):
+        r = client.get(path)
+        assert r.status_code == 302 and r.headers["Location"] == "https://bossbuilders.ca/legal"
+    assert b'href="/legal"' in client.get("/").data
