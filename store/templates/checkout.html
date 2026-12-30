@@ -60,6 +60,7 @@
       </table>
       {% if q.fx %}<p class="note">Rate used: 1 DOGE = {{ (q.fx.rate_micro / 1000000)|round(6) }} {{ q.fx.currency }} · {{ q.fx.source }} · {{ q.fx.fetched_at|when }}. Locked for {{ S.payment_window_minutes }} minutes once you place the order.</p>{% endif %}
       <p class="note">The {{ S.ecosystem_fee_label|lower }} is kept separate from product prices. Your wallet adds the Dogecoin network fee, which goes to the network, not to the store. You'll get exact payment details on the next page.</p>
+      {{ m.agree() }}
       <button class="btn block" name="place" value="1" {% if not q.lines %}disabled{% endif %}>Place order and pay with Ð</button>
       {% endif %}
     </aside>

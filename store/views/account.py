@@ -7,7 +7,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, s
 from .. import ogwallet, orders
 from ..db import execute, now, query, transaction
 from ..doge import build_action_message, is_address, is_p2pkh, verify_message
-from ..security import (audit, current_user, hash_password, local_path, login_required, login_user, logout_user, password_problem,
+from ..security import (AGREE_ERROR, agreed, audit, current_user, hash_password, local_path, login_required, login_user, logout_user, password_problem,
                         rate_limit, verify_password)
 
 bp = Blueprint("account", __name__, url_prefix="/account")
@@ -49,6 +49,8 @@ def register():
             err = p
         elif query("SELECT 1 FROM users WHERE email=?", (email,), one=True):
             err = "An account with that email already exists. Sign in instead."
+        elif not agreed():
+            err = AGREE_ERROR
         else:
             cur = execute("INSERT INTO users(email, password_hash, name, created_at) VALUES (?,?,?,?)",
                           (email, hash_password(pw), name, now()))
@@ -57,7 +59,7 @@ def register():
             for tok in session.get("my_orders", []):
                 execute("UPDATE orders SET user_id=? WHERE public_token=? AND user_id IS NULL AND email=?", (u["id"], tok, email))
             login_user(u)
-            audit("auth.register", "user", u["id"])
+            audit("auth.register", "user", u["id"], method="password", terms=True)
             return redirect(_safe_next(url_for("account.home")))
     return render_template("account/register.html", error=err, next=_safe_next(""))
 
@@ -110,10 +112,14 @@ def _finish(ch, sig):
     u = query("SELECT * FROM users WHERE wallet_address=?", (ch["address"],), one=True)
     if u and not u["is_active"]:
         return None, "This account is disabled."
+    created = False
     if not u:
         cur = execute("INSERT INTO users(wallet_address, created_at) VALUES (?,?)", (ch["address"], now()))
         u = query("SELECT * FROM users WHERE id=?", (cur.lastrowid,), one=True)
+        created = True
     login_user(u)
+    if created:
+        audit("auth.register", "user", u["id"], method="wallet", terms=True)     # agreed in wallet_challenge
     audit("auth.login", "user", u["id"], method="wallet")
     default = url_for("admin.dashboard") if u["role"] in ("admin", "staff") else url_for("account.home")
     return local_path(nxt, default), None
@@ -136,6 +142,10 @@ def wallet_challenge():
     if not is_p2pkh(address):
         flash("That isn't a Dogecoin wallet address. It starts with D.", "err")
         return redirect(url_for("account.login" if purpose == "login" else "account.home"))
+    if purpose == "login" and not agreed() and not query("SELECT 1 FROM users WHERE wallet_address=?", (address,), one=True):
+        # First sign-in creates the account, so ask before the wallet does. Returning people never see this.
+        return render_template("account/login.html", error=AGREE_ERROR if request.form.get("asked") else None, next=_safe_next(""),
+                               address=address, new_wallet=True)
     nonce, t = secrets.token_hex(16), now()
     action = "store.auth.login" if purpose == "login" else "store.account.link_wallet"
     message = build_action_message(action, address, nonce, t, domain=request.host)

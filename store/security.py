@@ -145,6 +145,14 @@ def role_required(min_role):
 
 
 # ---------- audit ----------
+AGREE_ERROR = "Tick the box to agree to the terms and privacy policy."
+
+
+def agreed():
+    """Did they tick the terms box (_macros.html: agree)? Callers put terms=True in the audit log as the record."""
+    return request.form.get("agree") == "1"
+
+
 def audit(action, entity="", entity_id="", **detail):
     u = current_user() if request else None
     execute("INSERT INTO audit_log(at, actor_user_id, actor_ip, action, entity, entity_id, detail) VALUES (?,?,?,?,?,?,?)",
