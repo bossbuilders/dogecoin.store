@@ -11,6 +11,8 @@
 #   --indexer KIND Also run a Doginals indexer: dawg (ÐAWG, our own fast one, ON TRIAL: the network doesn't use its answers yet),
 #                  ord (ord-dogecoin, the one the network uses; very slow on older computers), both (ord answers, ÐAWG runs
 #                  beside it so you can compare), or none. It starts reading once Dogecoin Core has finished syncing.
+#   --no-wallet    Turn off the wallet inside Dogecoin Core (adds disablewallet=1 to dogecoin.conf). Nothing in it is deleted.
+#   --keep-wallet  Connect a Dogecoin Core whose own wallet is on. Not advised: use a computer without a wallet.
 #   --now          Let the indexer start right away instead, while Dogecoin Core is still syncing. Both get slower.
 #   --dawg-data DIR  Where ÐAWG keeps its data, or already has it. Default: next to the other indexer data.
 #   --name NAME    A name for this node on the network page.
@@ -26,10 +28,10 @@ ORD_REPO="https://github.com/bitcoinuniverseio/ord-dogecoin"
 ORD_REF="94d0cc8d9af58c2fc63087893f936add6c6fdae4"   # a fixed version, so every node builds the same code; change it only after testing a newer one
 DAWG_REPO="https://github.com/bossbuilders/dogecoin.store"
 DAWG_REF="05d8a11475641faf0e219f7a4aee3bf9c2b9ffb0"   # 0.5.0
-DATA=""; CONF=""; NODE_ONLY=0; KIND=""; DAWG_DATA=""; NAME=""; YES=0; NOW=0
+DATA=""; CONF=""; NODE_ONLY=0; KIND=""; DAWG_DATA=""; NAME=""; YES=0; NOW=0; NOWALLET=0; KEEPWALLET=0
 while [ $# -gt 0 ]; do case "$1" in
   --data) DATA="$2"; shift 2;; --conf) CONF="$2"; shift 2;; --node-only) NODE_ONLY=1; shift;;
-  --name) NAME="$2"; shift 2;; --yes) YES=1; shift;; --now) NOW=1; shift;;
+  --name) NAME="$2"; shift 2;; --yes) YES=1; shift;; --now) NOW=1; shift;; --no-wallet) NOWALLET=1; shift;; --keep-wallet) KEEPWALLET=1; shift;;
   --indexer) KIND="${2:-}"; shift 2;; --dawg-data) DAWG_DATA="${2:-}"; shift 2;; *) echo "Unknown option: $1"; exit 1;; esac; done
 
 if [ -z "$KIND" ]; then     # running it again keeps the choice made before
@@ -86,8 +88,18 @@ say "Checking $CONF"
 val() { grep -E "^[[:space:]]*$1[[:space:]]*=" "$CONF" 2>/dev/null | tail -n1 | cut -d= -f2- | tr -d ' \r' || true; }
 RPCPASS_NEW="$(python3 -c 'import secrets;print(secrets.token_urlsafe(24))')"
 if [ -f "$CONF" ]; then
+  if [ "$(val disablewallet)" != "1" ] && [ $NOWALLET = 0 ]; then
+    echo "The wallet inside this Dogecoin Core is on. Ðnode only reads from Core, but Core has no such thing as a read-only"
+    echo "login: whoever got hold of dogecoin.conf, or of this program, could also use the wallet. Safest is a node without one."
+    echo "  - No coins in it: run this again with --no-wallet --yes. It turns the wallet off and deletes nothing."
+    echo "  - Coins in it:    use another computer for the node, or move the coins out first."
+    if ! grep -q '"signed": *true' "$BN/config.json" 2>/dev/null && [ $KEEPWALLET = 0 ]; then
+      stop "Nothing was changed. If you understand that and want it anyway, run this again with --keep-wallet."
+    fi
+  fi
   MISSING=()
   [ "$(val server)" = "1" ] || MISSING+=("server=1")
+  [ $NOWALLET = 0 ] || [ "$(val disablewallet)" = "1" ] || MISSING+=("disablewallet=1")
   [ $NODE_ONLY = 1 ] || [ "$(val txindex)" = "1" ] || MISSING+=("txindex=1")
   if [ -z "$(val rpcuser)" ] || [ -z "$(val rpcpassword)" ]; then
     [ -n "$(val rpcauth)" ] && stop "Your dogecoin.conf uses rpcauth. Add a separate rpcuser and rpcpassword for this computer, then run again."
@@ -310,6 +322,7 @@ cat <<MSG
 Your node is part of Ðnode: $STORE/network/
   Status:    python3 ~/.dnode/dnode.py status
   Logs:      ~/.dnode/logs/
+  Update:    python3 ~/.dnode/dnode.py update   (checks that the store and GitHub have the same program)
 The first sync of the Dogecoin chain takes from a day to a few weeks, depending on the computer.
 Keep this computer awake and plugged in.
 MSG

@@ -129,7 +129,8 @@ def check(request_id, outputs=None, source=None):
     if outputs is None:
         outputs, sources = chain.received(pr["address"])
         source = ",".join(sources)
-    hits = [o for o in outputs if o.value_koinu == pr["amount_koinu"] and (not o.seen_at or o.seen_at >= pr["created_at"] - CLOCK_SKEW)]
+    # Change going back to the receiving address isn't a customer paying, even if the amount happens to match.
+    hits = [o for o in outputs if not o.from_self and o.value_koinu == pr["amount_koinu"] and (not o.seen_at or o.seen_at >= pr["created_at"] - CLOCK_SKEW)]
     with transaction(con):
         con.execute("UPDATE payment_requests SET last_checked_at=? WHERE id=?", (t, pr["id"]))
         hit = None

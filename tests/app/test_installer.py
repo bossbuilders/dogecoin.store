@@ -200,6 +200,23 @@ def test_adding_dawg_to_a_node_leaves_the_indexer_alone(box):
     assert f'--port {box.dport}' in (box.dn / "run-dawg.sh").read_text()
 
 
+def test_a_core_with_a_wallet(box):
+    asked = json.dumps({"signed": False})
+    C = ("--conf", box.conf_file)
+    before = box.conf_file.read_text()
+    out = box.run(*C)                                                          # already connected: only told
+    assert "The wallet inside this Dogecoin Core is on" in out and box.conf_file.read_text() == before
+    good = (box.dn / "config.json").read_text()
+    (box.dn / "config.json").write_text(asked)                               # a new node: it stops, before touching anything
+    for a in ((), ("--yes",)):
+        assert "--keep-wallet" in box.run(*C, *a, ok=False) and box.conf_file.read_text() == before and not (box.dn / "dnode.py.old").exists()
+    assert "Nothing was changed" in box.run(*C, "--no-wallet", ok=False) and box.conf_file.read_text() == before
+    (box.dn / "config.json").write_text(good)
+    box.run(*C, "--no-wallet", "--yes")
+    assert "disablewallet=1" in box.conf_file.read_text() and [p.read_text() for p in box.drive.glob("*.bak-*")] == [before]
+    assert "The wallet inside" not in box.run(*C)
+
+
 def test_bad_choices(box):
     for a in (("--indexer", "other"), ("--indexer",), ("--dawg-data", "relative"), ("--indexer", "dawg", "--dawg-data", "/Volumes/NotThere/x")):
         box.run("--conf", box.conf_file, *a, ok=False)

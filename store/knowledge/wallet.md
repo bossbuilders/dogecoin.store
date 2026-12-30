@@ -6,6 +6,11 @@ source: docs/WALLET.md
 also: non-custodial, who holds my coins, take my coins, control, dwallet
 ÐWallet is Dogecoin.Store's own wallet, and it's non-custodial: your keys are made and kept on your device, locked with your passphrase. The store only sees public addresses and transactions you've already signed. It can't move your coins.
 
+## How safe is ÐWallet {#wallet-safety}
+source: docs/WALLET.md
+also: web wallet, savings, seed words, recovery phrase
+ÐWallet runs in your browser, so its code comes from this site each time. If the site were ever broken into, your keys could be at risk the next time you unlock. Keep only pocket money in it, not your savings. It has no seed words: your backup is your key file together with your passphrase.
+
 ## Lost passphrase or key file {#wallet-recover}
 source: docs/WALLET.md
 also: forgot password, recover, reset, locked out, new phone, new device, other computer

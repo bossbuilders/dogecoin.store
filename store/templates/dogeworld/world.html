@@ -183,7 +183,7 @@
   </div>
 
   <noscript><p class="dw-noscript">DogeWorld needs JavaScript and WebGL.</p></noscript>
-  {% if dsw_origin %}<script src="{{ url_for('static', filename='js/storewallet.js') }}"></script>{% endif %}
+  {% if dsw_origin %}<script src="{{ asset('js/storewallet.js') }}"></script>{% endif %}
   <script type="module" src="{{ asset('dogeworld/main.js') }}"></script>
 </body>
 </html>

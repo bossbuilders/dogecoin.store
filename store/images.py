@@ -6,7 +6,7 @@ from pathlib import Path
 from flask import current_app
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-ALLOWED = {"JPEG", "PNG", "WEBP"}
+ALLOWED = ("JPEG", "PNG", "WEBP")          # nothing else is even opened: most holes in image libraries are in rare formats
 MAX_SIDE = 2400
 Image.MAX_IMAGE_PIXELS = 40_000_000  # decompression-bomb guard
 
@@ -20,10 +20,10 @@ def save_image(file_storage):
     if not raw or len(raw) > current_app.config["MAX_CONTENT_LENGTH"]:
         raise UploadError("Images must be under 12 MB.")
     try:
-        probe = Image.open(io.BytesIO(raw))
+        probe = Image.open(io.BytesIO(raw), formats=ALLOWED)
         fmt = probe.format
         probe.verify()
-        img = Image.open(io.BytesIO(raw))
+        img = Image.open(io.BytesIO(raw), formats=ALLOWED)
         img.load()
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         raise UploadError("That file isn't a JPEG, PNG or WebP image.")

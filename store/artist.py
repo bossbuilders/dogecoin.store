@@ -177,7 +177,7 @@ def _key_background(im):
 
 
 def pixelate(png, n, colors=16, keep_background=False):
-    im = Image.open(io.BytesIO(png)).convert("RGBA")
+    im = Image.open(io.BytesIO(png), formats=("PNG", "JPEG", "WEBP")).convert("RGBA")
     if not keep_background:
         im = _key_background(im)
     small = im.resize((n, n), Image.Resampling.BOX)

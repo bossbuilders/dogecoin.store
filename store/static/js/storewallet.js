@@ -8,11 +8,13 @@
   function ask(req) {
     return new Promise(function (resolve, reject) {
       req.id = Math.random().toString(36).slice(2) + Date.now().toString(36);
-      req.origin = location.origin;
-      var w = window.open(walletOrigin + '/wallet/connect#' + encodeURIComponent(JSON.stringify(req)), 'dsw' + req.id, 'width=420,height=680');
+      var w = window.open(walletOrigin + '/wallet/connect', 'dsw' + req.id, 'width=420,height=680');
       if (!w) return reject(new Error('Allow pop-ups for this site to use the ÐWallet.'));
       function onMsg(e) {
-        if (e.origin !== walletOrigin || !e.data || e.data.dsw !== 1 || e.data.id !== req.id) return;
+        if (e.origin !== walletOrigin || e.source !== w || !e.data || e.data.dsw !== 1) return;
+        // The wallet asks what this is about. It takes the site's name from the browser, so nothing here says who we are.
+        if (e.data.ready) { w.postMessage({ dsw: 1, ask: req }, walletOrigin); return; }
+        if (e.data.id !== req.id) return;
         window.removeEventListener('message', onMsg); clearInterval(t);
         e.data.ok ? resolve(e.data) : reject(new Error(e.data.error === 'declined' ? 'You declined in the wallet.' : 'The wallet couldn’t do that.'));
       }

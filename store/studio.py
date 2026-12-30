@@ -33,9 +33,9 @@ def _png(data_url, size, limit):
     if len(raw) > limit:
         raise StudioError("A picture is too big.")
     try:
-        im = Image.open(io.BytesIO(raw))
+        im = Image.open(io.BytesIO(raw), formats=("PNG",))
         im.verify()
-        im = Image.open(io.BytesIO(raw))
+        im = Image.open(io.BytesIO(raw), formats=("PNG",))
     except Exception:
         raise StudioError("Bad picture data.")
     if im.format != "PNG" or im.size != (size, size):

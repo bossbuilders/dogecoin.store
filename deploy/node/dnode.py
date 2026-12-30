@@ -35,10 +35,11 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
 PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
@@ -205,9 +206,30 @@ def call(cfg, base, path, body, timeout=40):
     return st, j
 
 
+def safe_url(u):
+    """Encrypted, or on this very computer. Nothing else is ever connected to."""
+    try:
+        p = urllib.parse.urlsplit(u if isinstance(u, str) else "")
+        p.port                                                       # raises when it's nonsense
+    except ValueError:
+        return False
+    if not p.hostname or p.username is not None or p.password is not None or re.search(r"[\s\\\x00-\x1f]", u):
+        return False
+    return p.scheme == "https" or (p.scheme == "http" and p.hostname in ("127.0.0.1", "localhost", "::1"))
+
+
+def hub_ok(u, store):
+    """A hub is always encrypted. One on this very computer counts only while testing, when the store is on it too:
+    otherwise a store that was broken into could point nodes at programs running beside them."""
+    return safe_url(u) and (u.lower().startswith("https:") or str(store).lower().startswith("http:"))
+
+
 def curl(url, body=None, token=None, timeout=40, raw=None, headers=()):
     """POST JSON with the system curl (it uses the system's certificates). Returns (http_status, parsed_json_or_None)."""
-    cmd = ["curl", "-sS", "--max-time", str(timeout), "-X", "POST", "-H", "Content-Type: application/json",
+    if not safe_url(url):
+        log("refused an address that isn't encrypted (https)")
+        return 0, None
+    cmd = ["curl", "-sS", "--proto", "=https" if url.lower().startswith("https:") else "=http", "--max-time", str(timeout), "-X", "POST", "-H", "Content-Type: application/json",
            "-w", "\n%{http_code}", "--data-binary", "@-"]
     hdr = None
     for h in headers:
@@ -455,6 +477,8 @@ def tx_chain(txid, rpc, most=420):
 # ---------- pairing ----------
 def cmd_pair(a):
     store = a.store.rstrip("/")
+    if not safe_url(store):
+        sys.exit("The store's address must start with https://")
     secret = secrets.token_urlsafe(32)
     seed, secret_hash = node_seed(create=True), hashlib.sha256(secret.encode()).hexdigest()
     pub = ed_public(seed)
@@ -474,9 +498,11 @@ def cmd_pair(a):
         time.sleep(4)
         st, c = curl(store + "/network/api/claim", {"code": j["code"], "secret": secret}, timeout=20)
         if st == 200 and c and c.get("ok") and not c.get("waiting"):
+            if not hub_ok(c.get("hub"), store):
+                sys.exit("Pairing stopped: the store named a hub that isn't encrypted (https). Nothing was saved.")
             cfg = load()
             cfg.update({"store": store, "hub": c["hub"], "node": c["node"], "token": c.get("token"), "owner": c["owner"], "signed": not c.get("token"),
-                        "hubs": [h for h in c.get("hubs") or [c["hub"]] if isinstance(h, str)], "directory_key": c.get("directory_key"),
+                        "hubs": [h for h in c.get("hubs") or [c["hub"]] if hub_ok(h, store)], "directory_key": c.get("directory_key"),
                         "withdrawn": False})
             save(cfg)
             print(f"\n  Approved. Node {c['node']}; owner {c['owner']}.\n")
@@ -505,8 +531,15 @@ def _conf_values(path):
     return out
 
 
+# Everything this program may ever ask your node. Dogecoin Core can't limit a login (it has no rpcwhitelist), so the limit is here:
+# whatever a hub asks for, nothing else is sent. All of these only read.
+READ_ONLY = frozenset({"getblockcount", "getblockchaininfo", "getblockhash", "getblockheader", "getblock", "getrawtransaction"})
+
+
 def rpc(cfg, method, params=None):
     """Ask the local Dogecoin node (JSON-RPC on this machine only), using the credentials in its dogecoin.conf."""
+    if method not in READ_ONLY:
+        raise ValueError("refused: this program only reads from your node")
     conf = _conf_values(cfg.get("conf") or "")
     user, pw = conf.get("rpcuser"), conf.get("rpcpassword")
     if not (user and pw) and cfg.get("datadir"):
@@ -667,13 +700,19 @@ def may_work(cfg, at=None, pw=None):
 # ---------- jobs, in a sandbox ----------
 IMAGE_RE = re.compile(r"^(?:[a-z0-9][a-z0-9._/:-]{0,200}@)?sha256:[0-9a-f]{64}$")
 MAX_IO = 2_000_000
+OUR_IMAGES = "ghcr.io/bossbuilders/"             # programs are only ever downloaded from here, whatever the store asks for
 
 
 def docker_ok():
     return bool(_out("docker", "version", "--format", "{{.Server.Version}}"))
 
 
-def sandbox_command(run, name):
+def own_kernel():
+    """True when Docker can run programs with gVisor (runsc), which keeps them away from this computer's kernel."""
+    return "runsc" in _out("docker", "info", "--format", "{{range $k, $v := .Runtimes}}{{$k}} {{end}}").split()
+
+
+def sandbox_command(run, name, gvisor=False):
     """The program gets its input and a small scratch space, and nothing else: no network, none of this computer's
     files, no privileges, not root, a read-only system, and hard limits on processor, memory and processes."""
     n = lambda k, lo, hi: min(max(int(run[k]), lo), hi)
@@ -683,20 +722,29 @@ def sandbox_command(run, name):
     cmd = ["docker", "run", "--rm", "-i", "--name", name, "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
            "--user", "65534:65534", "--pids-limit", "128", "--memory", f"{ram}m", "--memory-swap", f"{ram}m", "--cpus", str(n("cpu", 1, 64)), "--ulimit", "nofile=256:256",
            "--ulimit", "core=0", "--ipc", "none", "--log-driver", "none", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m", "--workdir", "/tmp", "--hostname", "dnode", "--pull", "never"]
+    if gvisor:
+        cmd += ["--runtime", "runsc"]
     if int(run.get("gpu") or 0):
         cmd += ["--gpus", str(n("gpu", 1, 8))]
     return cmd + ["--entrypoint", run["command"][0], run["image"]] + run["command"][1:] if run["command"] else cmd + [run["image"]]
 
 
-def run_job(run, data, keep_going=lambda: True):
+def run_job(run, data, keep_going=lambda: True, shared_kernel=False):
     """Returns (status, output, seconds, detail). Stops when time is up, output is too big, or the owner says so."""
     name, t0 = "dnode-" + secrets.token_hex(6), time.time()
     try:
-        cmd = sandbox_command(run, name)
+        gvisor = own_kernel()
+        if not gvisor and not shared_kernel:
+            return "stopped", b"", 0, "this computer's owner hasn't allowed programs that share its kernel"
+        cmd = sandbox_command(run, name, gvisor)
     except (ValueError, KeyError, TypeError) as e:
         return "failed", b"", 0, str(e)
     if not _out("docker", "image", "inspect", "--format", "ok", run["image"]):
-        if "@" not in run["image"] or subprocess.run(["docker", "pull", "-q", run["image"]], capture_output=True, timeout=3600).returncode:
+        if "@" not in run["image"]:
+            return "stopped", b"", 0, "the program isn't on this computer"
+        if not run["image"].startswith(OUR_IMAGES):
+            return "stopped", b"", 0, f"programs are only downloaded from {OUR_IMAGES}"
+        if subprocess.run(["docker", "pull", "-q", run["image"]], capture_output=True, timeout=3600).returncode:
             return "stopped", b"", 0, "the program couldn't be downloaded"
     out, why = bytearray(), []
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -770,7 +818,7 @@ def work(cfg):
             return False
         s, r = call(cfg, cfg["store"], "/network/api/v1/jobs/progress", {"lease": job["lease"], "percent": 0}, timeout=15)
         return not (s == 200 and r.get("go_on") is False)
-    status, out, secs, why = run_job(job["runner"], data, keep_going)
+    status, out, secs, why = run_job(job["runner"], data, keep_going, bool((load().get("share") or {}).get("shared_kernel")))
     body = {"lease": job["lease"], "status": status, "output": base64.b64encode(out).decode(), "seconds": secs, "detail": why}
     for wait in (0, 5, 20, 60):                            # a short outage shouldn't waste finished work
         time.sleep(wait)
@@ -811,6 +859,8 @@ def send_offer(cfg):
 
 def refresh_hubs(cfg):
     """Learn about new hubs from the signed directory. An unsigned or wrongly signed one is ignored."""
+    if not safe_url(cfg.get("store")):
+        return False
     try:
         with urllib.request.urlopen(cfg["store"] + "/network/api/v1/directory", timeout=15) as r:
             d = json.loads(r.read(4 * 1024 * 1024))
@@ -820,7 +870,7 @@ def refresh_hubs(cfg):
         body = json.loads(text)
         if time.time() + _clock["off"] - body["at"] > 86400:
             return False
-        hubs = [h for h in body["hubs"] if isinstance(h, str) and h.startswith(("https://", "http://127.0.0.1"))][:10]
+        hubs = [h for h in body["hubs"] if hub_ok(h, cfg["store"])][:10]
     except (OSError, ValueError, KeyError, TypeError):
         return False
     if hubs and hubs != cfg.get("hubs"):
@@ -837,7 +887,7 @@ ID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 def media_env(cfg):
     """The ÐMedia node's settings. It signs in to the anchor with this Ðnode's own key file, so no new key is made."""
     m = cfg.get("media") or {}
-    env = {k: v for k, v in os.environ.items() if not k.startswith("DMEDIA_")}
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}      # nothing else from this computer's settings
     env.update({"DMEDIA_ENV": "production", "DMEDIA_MODE": "node", "DMEDIA_NODE_ID": cfg["node"], "DMEDIA_NODE_PRIVATE_KEY_FILE": KEYFILE,
                 "DMEDIA_ANCHOR_URL": m["anchor"], "DMEDIA_ANCHOR_PUBLIC_KEY": m["anchor_key"], "DMEDIA_HOST": "127.0.0.1",
                 "DMEDIA_RTC_LISTEN_IP": "0.0.0.0", "DMEDIA_RTC_ANNOUNCED_ADDRESS": m["public_ip"],
@@ -910,6 +960,13 @@ def cmd_media(a):
         return
     if not a.dmedia:
         sys.exit("--dmedia is the folder with the ÐMedia code.")
+    if not a.accept_risks:
+        sys.exit("Before you set this up, know that:\n"
+                 "  - you have to open ports on your router, so people on the internet can reach this computer;\n"
+                 "  - it runs the ÐMedia program, whose code isn't public, as your user: it could read your files;\n"
+                 "  - it gets this node's key, to sign in with. It never gets a wallet key;\n"
+                 "  - callers see your home's internet address.\n"
+                 "Use a computer without a wallet or personal files on it. If that's all right, run this again with --accept-risks.")
     if not a.anchor.startswith("wss://") or not re.fullmatch(r"[A-Za-z0-9_-]{43}|[0-9a-f]{64}", a.anchor_key or ""):
         sys.exit("--anchor must be a wss:// address and --anchor-key the anchor's public key.")
     if not os.path.isfile(os.path.join(a.dmedia, "server", "src", "index.js")):
@@ -1057,6 +1114,12 @@ def cmd_share(a):
             o["kinds"] = [] if a.jobs == "none" else sorted({x.strip().lower() for x in a.jobs.split(",") if x.strip()})
             if o["kinds"] and not docker_ok():
                 print("Note: jobs run inside Docker, and Docker isn't running here yet.")
+        if a.shared_kernel is not None:
+            o["shared_kernel"] = a.shared_kernel == "yes"
+        if o.get("kinds") and not o.get("shared_kernel") and not own_kernel():
+            print("Note: no jobs will run yet. Other people's programs run in a closed box, but plain Docker shares this computer's\n"
+                  "kernel with them, so a serious flaw in the kernel could let one out. Install gVisor (https://gvisor.dev), or accept\n"
+                  "that on a computer with nothing important on it: dnode.py share --shared-kernel yes")
         if a.media is not None:
             o["media"] = a.media == "yes"
             if o["media"] and not cfg.get("media"):
@@ -1116,6 +1179,76 @@ def cmd_rebuild(a):
           + (" It's encrypted: open it with its recovery code." if m.get("enc") else ""))
 
 
+# ---------- updating ----------
+GITHUB = "bossbuilders/dogecoin.store"
+
+
+def download(url, most=2_000_000):
+    """A page over https only, redirects included. None when it can't be had."""
+    try:
+        p = subprocess.run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "60", "--max-filesize", str(most), url],
+                           capture_output=True, timeout=70)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout if p.returncode == 0 and len(p.stdout) <= most else None
+
+
+def version_of(code):
+    m = re.search(rb'^VERSION = "(\d+)\.(\d+)\.(\d+)"$', code, re.M)
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def newest(store):
+    """The program in the newest release on GitHub, only when the store serves exactly the same one. Two places, run
+    separately, would have to be broken into to slip a false update through. Returns (code, tag)."""
+    try:
+        tag = json.loads(download(f"https://api.github.com/repos/{GITHUB}/releases/latest") or b"")["tag_name"]
+    except (ValueError, KeyError, TypeError):
+        sys.exit("GitHub couldn't be asked for the newest release. Nothing was changed; try again later.")
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", str(tag)):
+        sys.exit("The newest release has an odd name. Nothing was changed.")
+    code, served = download(f"https://raw.githubusercontent.com/{GITHUB}/{tag}/deploy/node/dnode.py"), download(store + "/network/dnode.py")
+    if not code or not served:
+        sys.exit("The new program couldn't be downloaded. Nothing was changed; try again later.")
+    if code != served:
+        sys.exit(f"STOP: the store and GitHub ({tag}) don't have the same program. Nothing was changed.\n"
+                 "Right after a release this can be normal for an hour. If it stays like this, tell the store's owner and don't update.")
+    return code, tag
+
+
+def cmd_update(a):
+    code, tag = newest((load().get("store") or "https://dogecoin.store").rstrip("/"))
+    me = os.path.join(HOME, "dnode.py")
+    with open(me, "rb") as f:
+        old = f.read()
+    if code == old:
+        print(f"You have the newest version ({VERSION}).")
+        return
+    new, now = version_of(code), version_of(old)
+    if not new or (now and new < now):
+        sys.exit("The released program is older than yours. Nothing was changed.")
+    compile(code, me, "exec")                                            # a damaged program never replaces a working one
+    print(f"New version {'.'.join(map(str, new))} (you have {VERSION}), the same on GitHub and in the store.")
+    print(f"  Fingerprint: {hashlib.sha256(code).hexdigest()}\n  Read it:     https://github.com/{GITHUB}/blob/{tag}/deploy/node/dnode.py")
+    if not a.yes:
+        try:
+            if input("Install it? (yes/no) ").strip().lower() not in ("y", "yes"):
+                print("Nothing was changed.")
+                return
+        except EOFError:
+            sys.exit("Nothing was changed. Add --yes to install it without being asked.")
+    for path, data in ((me + ".old", old), (me + ".new", code)):
+        with open(path, "wb") as f:
+            f.write(data)
+        os.chmod(path, 0o700)
+    os.replace(me + ".new", me)
+    if sys.platform == "darwin":
+        done = subprocess.run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/store.dogecoin.dnode.agent"], capture_output=True).returncode == 0
+    else:
+        done = subprocess.run(["systemctl", "--user", "restart", "dnode-agent"], capture_output=True).returncode == 0
+    print("Updated." + (" The program was restarted." if done else " Restart the computer, or the program, to use it.") + f" The old one is kept as {me}.old")
+
+
 def cmd_set(a):
     cfg = load()
     for k in ("conf", "datadir", "indexer", "dawg"):
@@ -1143,6 +1276,7 @@ def main():
     c.add_argument("--bandwidth", type=int, help="GB a day"); c.add_argument("--hours", help="22-7, or always")
     c.add_argument("--on-battery", choices=("yes", "no")); c.add_argument("--min-battery", type=int)
     c.add_argument("--jobs", help="job types to accept, separated by commas, or all, or none")
+    c.add_argument("--shared-kernel", choices=("yes", "no"), help="let jobs run in plain Docker, which shares this computer's kernel")
     c.add_argument("--media", choices=("yes", "no"), help="carry ÐMedia live calls (unpaid; trusted nodes only)")
     c.add_argument("--off", action="store_true", help="share nothing")
     m = sub.add_parser("media", help="set up the ÐMedia node this agent runs when sharing --media yes")
@@ -1150,14 +1284,16 @@ def main():
     m.add_argument("--anchor-key", help="the anchor's public key"); m.add_argument("--public-ip")
     m.add_argument("--port-base", type=int, default=40000); m.add_argument("--workers", type=int, default=2)
     m.add_argument("--region"); m.add_argument("--turn-urls"); m.add_argument("--turn-secret-file")
+    m.add_argument("--accept-risks", action="store_true", help="you have read what it does; run without this to see it")
     m.add_argument("--off", action="store_true", help="remove the media role")
     s = sub.add_parser("core-ready"); s.add_argument("--conf", required=True)
+    s = sub.add_parser("update", help="get the newest version, if the store and GitHub agree on it"); s.add_argument("--yes", action="store_true")
     s = sub.add_parser("set")
     for k in ("conf", "datadir", "indexer", "dawg"):
         s.add_argument("--" + k)
     s.add_argument("--no-indexer", choices=("yes", "no"))
     a = ap.parse_args()
-    {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "core-ready": cmd_core_ready, "share": cmd_share, "rebuild": cmd_rebuild,
+    {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "update": cmd_update, "core-ready": cmd_core_ready, "share": cmd_share, "rebuild": cmd_rebuild,
      "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw, "media": cmd_media}[a.cmd](a)
 
 
