@@ -273,3 +273,26 @@ def test_the_live_wallet_check(app, tmp_path, monkeypatch):
     finally:
         srv.shutdown()
     assert "can't be read" in live.problems("http://127.0.0.1:1", "v1")[0]
+
+
+# ---------- pictures people upload ----------
+def test_only_three_kinds_of_picture_are_ever_opened(app, monkeypatch):
+    from PIL import Image, ImageFile
+    from werkzeug.datastructures import FileStorage
+
+    from store import images
+    opened = []
+    real = ImageFile.ImageFile.__init__
+    monkeypatch.setattr(ImageFile.ImageFile, "__init__", lambda self, *a, **k: opened.append(type(self).format) or real(self, *a, **k))
+    pic = Image.new("RGB", (20, 20), "red")
+
+    def upload(kind):
+        b = io.BytesIO(); pic.save(b, kind); b.seek(0); opened.clear()
+        return images.save_image(FileStorage(b))
+    with app.app_context():
+        for kind in ("PNG", "JPEG", "WEBP"):
+            assert upload(kind).endswith(".webp")
+        for kind in ("GIF", "TIFF", "BMP", "TGA", "DDS", "ICO", "PCX", "SGI", "PPM"):
+            with pytest.raises(images.UploadError):
+                upload(kind)
+            assert not set(opened) - {"PNG", "JPEG", "WEBP"}, kind             # refused without its reader ever running
