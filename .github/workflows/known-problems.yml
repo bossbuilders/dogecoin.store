@@ -22,3 +22,13 @@ jobs:
           python-version: "3.12"
       - run: pip install pip-audit==2.9.0
       - run: pip-audit -r requirements.txt
+      - if: always()
+        run: |
+          python3 - <<'PY'
+          import json, re, urllib.request
+          for l in open("requirements.txt").read().splitlines() + open("requirements-dev.txt").read().splitlines():
+              m = re.match(r"([\w.-]+)==([\w.]+)", l)
+              if m:
+                  d = json.load(urllib.request.urlopen(f"https://pypi.org/pypi/{m[1]}/{m[2]}/json"))
+                  print("HASH", m[1], m[2], *[u["digests"]["sha256"] for u in d["urls"]])
+          PY
