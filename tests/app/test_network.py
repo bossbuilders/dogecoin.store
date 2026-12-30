@@ -280,10 +280,21 @@ def test_trusted_indexer_still_works_when_the_tip_source_is_down(app, client, mo
         assert not N.index_ready(_row(app, mac))
 
 
-def test_public_page_says_rewards_are_paused(app, client):
+def test_nothing_people_see_promises_rewards(app, client):
+    """Owner's decision, 2026-12-30: no rewards or DOGE promised for running a node, whatever the settings say."""
+    from pathlib import Path
+    import re
+    from store import network, settings
     _on(app)
-    page = client.get("/network/").data.decode()
-    assert "rewards are paused" in page and "earns points paid in DOGE" not in page
+    with app.app_context():
+        settings.set_value("network_payouts_enabled", "1")
+    main = lambda u: client.get(u).data.decode().split("<main", 1)[1].split("</main>", 1)[0].lower()  # noqa: E731
+    seen = {"page": main("/network/"), "lite": main("/network/lite"), "message": network.join_message("n", "CODE").lower(),
+            "installer": client.get("/network/install.sh").data.decode().lower(), "program": client.get("/network/dnode.py").data.decode().lower(),
+            "join": (Path(network.__file__).parent / "templates/network/join.html").read_text().lower()}
+    for where, text in seen.items():
+        for word in ("reward", "earn", "payout", "paid in doge", "points", "income"):
+            assert not re.search(rf"\b{word}s?\b", text), (where, word)
 
 
 def test_tip_height_sources(app, monkeypatch):

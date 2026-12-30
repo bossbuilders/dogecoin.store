@@ -11,10 +11,10 @@ source: docs/DNODE.md
 also: install, setup, what do I need, run a node, requirements, windows, mac, linux, dogecoin core
 You need a Mac or Linux computer that stays on, with Dogecoin Core installed. The Ðnode page has one line to paste into Terminal. The installer never changes an existing setup without asking. It shows a link and a code, and you approve with ÐWallet.
 
-## Node rewards {#dnode-rewards}
-source: store/templates/network/home.html
-also: earn from a node, how much, points, payout, paid, passive income, money
-Rewards are paused until they can be based on work we can verify. Your node still counts points for time online, but those points may not be paid.
+## Is running a node paid? {#dnode-rewards}
+source: docs/DNODE.md
+also: rewards, earn from a node, how much, points, payout, paid, passive income, money
+No. Running a node is voluntary and isn't paid. People do it to help back up Dogecoin.Store and ÐWallet.
 
 ## Node safety {#dnode-safe}
 source: docs/DNODE.md
