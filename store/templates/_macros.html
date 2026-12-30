@@ -15,6 +15,10 @@
 
 {% macro csrf() %}<input type="hidden" name="_csrf" value="{{ csrf_token() }}">{% endmacro %}
 
+{# French first: the terms say people in Québec must be handed the French version. The server checks this box too. #}
+{% macro agree() %}<label class="check agree"><input type="checkbox" name="agree" value="1" required {% if request.form.get('agree') == '1' %}checked{% endif %}>
+  <span>I agree to the terms and privacy policy (<a href="{{ url_for('shop.legal') }}#fr" target="_blank" rel="noopener" lang="fr">français</a> · <a href="{{ url_for('shop.legal') }}#en" target="_blank" rel="noopener">English</a>).</span></label>{% endmacro %}
+
 {% macro totals(o) %}
 <table class="totals">
   <tr><td>Products</td><td>Ð {{ o.subtotal_koinu|doge }}</td></tr>

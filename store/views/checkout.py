@@ -7,7 +7,7 @@ from .. import catalog, chain, orders, payments, pricing, settings
 from ..db import now, query
 from ..doge import payment_uri
 from ..money import doge_exact
-from ..security import audit, current_user, local_path, rate_limit
+from ..security import AGREE_ERROR, agreed, audit, current_user, local_path, rate_limit
 
 bp = Blueprint("checkout", __name__)
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
@@ -121,6 +121,8 @@ def checkout():
             errors += fightclub.cart_problems(q.lines, me)
             from .. import artist
             errors += artist.cart_problems(q.lines, me)
+        if not agreed():
+            errors.append(AGREE_ERROR)
         if not errors and q:
             try:
                 o = orders.create(q, email, me["id"] if me else None, ship if q.requires_shipping else None,
@@ -138,7 +140,7 @@ def checkout():
                 ref = splits.user_for_code(request.cookies.get(splits.REF_COOKIE))
                 if ref and (not me or ref["id"] != me["id"]):
                     _x("UPDATE orders SET ref_user_id=? WHERE id=?", (ref["id"], o["id"]))
-                audit("order.create", "order", o["number"], total_koinu=o["total_koinu"])
+                audit("order.create", "order", o["number"], total_koinu=o["total_koinu"], terms=True)
                 session["cart"] = []
                 session.setdefault("my_orders", []).append(o["public_token"])
                 session.modified = True

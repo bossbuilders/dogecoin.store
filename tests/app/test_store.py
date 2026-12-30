@@ -1,5 +1,6 @@
 """Dogecoin.Store application tests: pricing, checkout, non-custodial payments, auth, RBAC, admin, security."""
 import io
+import json
 import re
 import time
 
@@ -843,3 +844,41 @@ def test_legal_is_the_shared_bossbuilders_page(client):
         r = client.get(path)
         assert r.status_code == 302 and r.headers["Location"] == "https://bossbuilders.ca/legal"
     assert b'href="/legal"' in client.get("/").data
+
+
+def _terms_records(app, action):
+    with app.app_context():
+        from store.db import query
+        return [json.loads(r["detail"]).get("terms") for r in query("SELECT detail FROM audit_log WHERE action=?", (action,))]
+
+
+def test_checkout_needs_agreement_to_the_terms(app, client):
+    post(client, "/bag/add", {"variant_id": first_variant(app, "d-cap"), "quantity": 1})
+    form = {"place": "1", "email": "a@b.co", "name": "A", "line1": "1", "city": "X", "country": "CA"}
+    r = post(client, "/checkout", dict(form, agree=""))
+    assert r.status_code == 200 and b"Tick the box to agree" in r.data and b'/legal#fr' in r.data
+    assert b"Tick the box" not in post(client, "/checkout", dict(form, agree="", place="0")).data    # Update totals
+    assert _terms_records(app, "order.create") == []
+    assert post(client, "/checkout", form).status_code == 302
+    assert _terms_records(app, "order.create") == [True]
+
+
+def test_sign_up_needs_agreement_to_the_terms(app, client):
+    form = {"email": "t@example.com", "password": "correct horse battery"}
+    assert b"Tick the box to agree" in post(client, "/account/register", dict(form, agree="")).data
+    assert client.get("/account/").status_code == 302
+    assert post(client, "/account/register", form).status_code == 302
+    assert _terms_records(app, "auth.register") == [True]
+
+
+def test_only_a_new_wallet_is_asked_to_agree(app, client):
+    a = addr_of(0x7E55)
+    ask = {"address": a, "purpose": "login", "agree": ""}
+    r = post(client, "/account/wallet/challenge", ask)
+    assert r.status_code == 200 and b"This wallet is new here" in r.data and a.encode() in r.data and b"Tick the box" not in r.data
+    assert b"Tick the box" in post(client, "/account/wallet/challenge", dict(ask, asked="1")).data
+    _, msg, nonce = _wallet_login(client, 0x7E55)
+    assert post(client, "/account/wallet/verify", {"nonce": nonce, "signature": sign(0x7E55, msg)}).status_code == 302
+    assert _terms_records(app, "auth.register") == [True]
+    post(client, "/account/logout")
+    assert post(client, "/account/wallet/challenge", ask).status_code == 302        # known wallet: straight to signing

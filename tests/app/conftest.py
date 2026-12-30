@@ -34,6 +34,8 @@ def csrf(client):
 
 def post(client, url, data=None, **kw):
     data = dict(data or {})
+    if url in ("/checkout", "/account/register", "/account/wallet/challenge"):
+        data.setdefault("agree", "1")        # the terms box; tests about it pass agree=""
     data["_csrf"] = csrf(client)
     return client.post(url, data=data, **kw)
 

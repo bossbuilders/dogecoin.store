@@ -113,7 +113,7 @@ def info(page):
 
 
 # One set of terms for everything Bâtisseurs Entrepreneurs Inc. runs: Dogecoin.Store is named in it (Schedule C).
-# We send people to it instead of keeping a copy, so the two sites can never show different versions.
+# People agree to it at checkout and sign-up. We send people to it instead of keeping a copy, so the two sites can never show different versions.
 LEGAL_URL = "https://bossbuilders.ca/legal"
 
 
