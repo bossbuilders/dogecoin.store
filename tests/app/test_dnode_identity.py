@@ -279,6 +279,10 @@ def test_agent_media_role(tmp_path, monkeypatch, capsys):
         args[i] = bad
         with pytest.raises(SystemExit):
             run(*args)
+    with pytest.raises(SystemExit):
+        run(*good)                                                # not without accepting the address notice
+    assert "internet address" in capsys.readouterr().out and "media" not in mod.load()
+    good.append("--accept-address-notice")
     run(*good)
     assert "40000-40001" in capsys.readouterr().out                # tells the owner which ports to forward
 
@@ -319,3 +323,97 @@ def test_agent_media_role(tmp_path, monkeypatch, capsys):
     assert role.proc is None
     run("media", "--off")
     assert "media" not in mod.load()
+
+def test_agent_media_coordinator(tmp_path, monkeypatch, capsys):
+    mod, _, srv = _agent(tmp_path, monkeypatch, {})
+    srv.shutdown()
+    mod.node_seed(create=True)
+    dm = tmp_path / "dmedia"
+    (dm / "server" / "src").mkdir(parents=True)
+    (dm / "server" / "src" / "index.js").write_text("")
+
+    def run(*argv):
+        monkeypatch.setattr("sys.argv", ["dnode.py", *argv])
+        mod.main()
+    base = ["media", "--dmedia", str(dm), "--public-ip", "203.0.113.7", "--accept-address-notice"]
+    cfg = mod.load()
+    cfg.pop("directory_key", None)
+    mod.save(cfg)
+    with pytest.raises(SystemExit):
+        run(*base, "--public-url", "wss://m1.example.net")        # needs the store's directory key to check the list
+    cfg = {**mod.load(), "directory_key": "ab" * 32}
+    mod.save(cfg)
+    for bad in ("https://m1.example.net", "wss://m1 example", "wss://"):
+        with pytest.raises(SystemExit):
+            run(*base, "--public-url", bad)
+    run(*base, "--public-url", "wss://m1.example.net/v1/signal")
+    assert "HTTPS proxy" in capsys.readouterr().out
+    cfg = {**mod.load(), "node": "n0a1b2c3d4e5f", "signed": True, "store": "https://dogecoin.store", "share": {"media": True}}
+    env = mod.media_env(cfg)
+    assert env["DMEDIA_MODE"] == "anchor" and env["DMEDIA_MESH"] == "1" and env["DMEDIA_ANCHOR_PRIVATE_KEY_FILE"] == mod.KEYFILE
+    assert env["DMEDIA_NODE_ID"] == "n0a1b2c3d4e5f" and env["DMEDIA_ANCHOR_LOCAL_MEDIA"] == "all"
+    assert env["DMEDIA_NODES_URL"] == "https://dogecoin.store/network/api/v1/media-nodes/members"
+    assert env["DMEDIA_NODES_DIRECTORY_KEY"] == "ab" * 32 and env["DMEDIA_NODES_CACHE_FILE"].startswith(mod.HOME)
+    assert env["DMEDIA_HOST"] == "127.0.0.1" and "DMEDIA_ANCHOR_URL" not in env
+    assert not any("SECRET" in k for k in env if k.startswith("DMEDIA_"))                  # no webhook secret: apps come from the signed list
+    assert mod.media_wanted(cfg)
+    old = {**cfg, "media": {k: v for k, v in cfg["media"].items() if k != "address_notice_accepted"}}
+    assert not mod.media_wanted(old)                              # set up before the notice: must set up again
+    sent = {}
+    monkeypatch.setattr(mod, "call", lambda c, base, path, body: (sent.update(body), (200, {}))[1])
+    monkeypatch.setattr(mod, "hardware", lambda: {"cpu": 4, "ram_mb": 8192, "disk_free_gb": 100, "gpus": []})
+    assert mod.send_offer(cfg)
+    assert sent["offer"]["media"] is True and sent["offer"]["media_url"] == "wss://m1.example.net/v1/signal"
+    assert mod.send_offer({**cfg, "share": {"media": False}}) and "media_url" not in sent["offer"]
+
+
+def test_media_members_list_needs_a_trusted_node_or_an_app(app, client):
+    _on(app)
+    app.config.update(NETWORK_DIRECTORY_KEY="42" * 32)
+    hw = {"cpu": 4, "ram_mb": 8000, "gpus": []}
+    mac, mac_seed = enroll(app, client, 0xC1)
+    peer, peer_seed = enroll(app, client, 0xC2)
+    stranger, stranger_seed = enroll(app, client, 0xC3)
+    url = "wss://m1.example.net/v1/signal"
+    r = call(client, mac, mac_seed, OFFER, {"hardware": hw, "offer": {"media": True, "media_url": url}})
+    assert r.json["offer"]["media_url"] == url
+    assert "media_url" not in call(client, peer, peer_seed, OFFER, {"hardware": hw, "offer": {"media": True, "media_url": "http://x"}}).json["offer"]
+    assert "media_url" not in call(client, stranger, stranger_seed, OFFER, {"hardware": hw, "offer": {"media": False, "media_url": url}}).json["offer"]
+    call(client, stranger, stranger_seed, OFFER, {"hardware": hw, "offer": {"media": True}})
+    with app.app_context():
+        from store.db import execute
+        for pid in (mac, peer):
+            execute("UPDATE network_nodes SET trusted=1 WHERE public_id=?", (pid,))
+    app_seed = bytes(range(32))
+    app.config["NETWORK_MEDIA_APPS"] = "lived:" + ed_public(app_seed).hex() + ",bad id:zz"
+    # The public list never carries the address.
+    d = client.get(MEDIA).json
+    assert "m1.example.net" not in json.dumps(d) and "anchorUrl" not in d["directory"]
+    MEMBERS = MEDIA + "/members"
+    assert client.post(MEMBERS).status_code == 401                # nobody unsigned
+    assert call(client, stranger, stranger_seed, MEMBERS).status_code == 401   # not an untrusted node
+    d = call(client, peer, peer_seed, MEMBERS).json               # a trusted node gets it
+    assert ed_verify(bytes.fromhex(d["key"]), b"Dnode-Media-Members-v1\n" + d["directory"].encode(), bytes.fromhex(d["signature"]))
+    assert not ed_verify(bytes.fromhex(d["key"]), b"Dnode-Media-v1\n" + d["directory"].encode(), bytes.fromhex(d["signature"]))
+    body = json.loads(d["directory"])
+    got = {n["id"]: n for n in body["nodes"]}
+    assert got[mac]["anchorUrl"] == url and "anchorUrl" not in got[peer]
+    assert body["apps"] == [{"id": "lived", "publicKey": ed_public(app_seed).hex()}]
+    assert client.get(MEMBERS).status_code == 405
+
+    def app_call(app_id, seed, path=MEMBERS, aud=BASE, nonce=None, ts=None):
+        import os
+        ts = str(ts or int(time.time()))
+        nonce = nonce or os.urandom(16).hex()
+        msg = dnode_auth.app_message(aud, app_id, path, ts, nonce, b"")
+        return client.post(path, headers={"X-Dmedia-App": app_id, "X-Dmedia-Ts": ts, "X-Dmedia-Nonce": nonce,
+                                          "X-Dmedia-Sig": base64.b64encode(ed_sign(seed, msg)).decode()})
+    r = app_call("lived", app_seed)
+    assert r.status_code == 200 and json.loads(r.json["directory"])["nodes"]
+    assert app_call("lived", bytes(32)).status_code == 401        # wrong key
+    assert app_call("other", app_seed).status_code == 401         # unknown app
+    assert app_call("lived", app_seed, aud="https://elsewhere.example").status_code == 401
+    assert app_call("lived", app_seed, ts=int(time.time()) - 600).status_code == 401
+    n = "ab" * 16
+    assert app_call("lived", app_seed, nonce=n).status_code == 200
+    assert app_call("lived", app_seed, nonce=n).status_code == 401   # no replay
