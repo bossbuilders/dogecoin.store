@@ -116,6 +116,18 @@ def test_nothing_chosen_means_just_the_node(box):
     assert (box.dn / "run-dawg.sh").is_file() and box.cfg()["no_indexer"] is False
 
 
+def test_finds_a_node_that_is_only_running(box):
+    """Dogecoin Core doesn't have to be in the usual place: the owner's Mac runs it from another folder."""
+    bin_ = box.dn.parents[1] / "bin"
+    (bin_ / "dogecoind").unlink()
+    assert "isn't installed" in box.run("--conf", box.conf_file, ok=False)
+    mac, app = bin_ / "uname", box.drive / "My Apps/Dogecoin-Qt.app/Contents/MacOS/Dogecoin-Qt"
+    app.parent.mkdir(parents=True); app.write_text("#!/bin/sh\n"); app.chmod(0o755)
+    for n, body in (("uname", "echo Darwin"), ("ps", f'echo /sbin/launchd; echo "{app}"'), ("launchctl", "exit 0")):
+        (bin_ / n).write_text(f"#!/bin/bash\n{body}\n"); (bin_ / n).chmod(0o755)
+    assert mac.is_file() and f"Found: {app}" in box.run("--conf", box.conf_file)
+
+
 def test_the_indexer_waits_for_the_node(box):
     out = box.run("--conf", box.conf_file, "--indexer", "dawg")
     assert "starts by itself" in out

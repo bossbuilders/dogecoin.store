@@ -55,7 +55,12 @@ cd "$HOME"
 say "Looking for Dogecoin Core"
 NODE_BIN=""; QT=0
 if command -v dogecoind >/dev/null; then NODE_BIN="$(command -v dogecoind)"
-elif [ "$OS" = "Darwin" ] && [ -x "/Applications/Dogecoin-Qt.app/Contents/MacOS/Dogecoin-Qt" ]; then NODE_BIN="/Applications/Dogecoin-Qt.app/Contents/MacOS/Dogecoin-Qt"; QT=1
+elif [ "$OS" = "Darwin" ]; then
+  # In Applications, or wherever the one that's running now was opened from.
+  for b in "/Applications/Dogecoin-Qt.app/Contents/MacOS/Dogecoin-Qt" "$HOME/Applications/Dogecoin-Qt.app/Contents/MacOS/Dogecoin-Qt" "$(ps -axo comm= 2>/dev/null | grep -E '/Dogecoin-Qt$' | head -n1 || true)"; do
+    if [ -n "$b" ] && [ -x "$b" ]; then NODE_BIN="$b"; QT=1; break; fi
+  done
+else NODE_BIN="$(ps -axo args= 2>/dev/null | grep -oE '^/[^ ]*/dogecoind' | head -n1 || true)"
 fi
 [ -n "$NODE_BIN" ] || stop "Dogecoin Core isn't installed. Get it from https://github.com/dogecoin/dogecoin/releases (official), then run this again."
 echo "Found: $NODE_BIN"
