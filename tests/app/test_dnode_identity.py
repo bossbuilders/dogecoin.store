@@ -110,7 +110,7 @@ def test_offer_is_never_more_than_the_machine_has(app, client):
     pid, seed = enroll(app, client)
     r = call(client, pid, seed, OFFER, {"hardware": {"cpu": 4, "ram_mb": 8000, "gpus": []},
                                         "offer": {"cpu": 64, "ram_mb": 4000, "gpu": 8, "storage_gb": -5, "bandwidth_gb_day": True, "kinds": ["b", "a", 3]}})
-    assert r.json["offer"] == {"cpu": 4, "ram_mb": 4000, "gpu": 0, "storage_gb": 0, "bandwidth_gb_day": 0, "kinds": ["a", "b"]}
+    assert r.json["offer"] == {"cpu": 4, "ram_mb": 4000, "gpu": 0, "storage_gb": 0, "bandwidth_gb_day": 0, "media": False, "kinds": ["a", "b"]}
     pid2, seed2 = enroll(app, client, 0xB9)
     with app.app_context():
         from store import network
@@ -228,3 +228,94 @@ def test_agent_key_and_controls(tmp_path, monkeypatch, capsys):
     run("pause"); assert not mod.may_work(mod.load(), at(12), ac)
     run("resume"); assert mod.may_work(mod.load(), at(12), ac)
     run("share", "--off"); assert "share" not in mod.load() and not mod.may_work(mod.load(), at(12), ac)
+
+
+# ---------- ÐMedia: the media role ----------
+MEDIA = "/network/api/v1/media-nodes"
+
+
+def test_media_node_list_is_trusted_opted_in_and_signed(app, client):
+    _on(app)
+    app.config.update(NETWORK_DIRECTORY_KEY="42" * 32)
+    hw = {"cpu": 4, "ram_mb": 8000, "gpus": []}
+    mac, mac_seed = enroll(app, client, 0xB1)                   # trusted, media on, may hold private rooms
+    peer, peer_seed = enroll(app, client, 0xB2)                 # trusted, media on
+    quiet, quiet_seed = enroll(app, client, 0xB3)               # trusted, media off
+    stranger, stranger_seed = enroll(app, client, 0xB4)         # media on, not trusted
+    for pid, seed, media in ((mac, mac_seed, True), (peer, peer_seed, True), (quiet, quiet_seed, False), (stranger, stranger_seed, True)):
+        assert call(client, pid, seed, OFFER, {"hardware": hw, "offer": {"media": media}}).json["offer"]["media"] is media
+    with app.app_context():
+        from store.db import execute
+        for pid in (mac, peer, quiet):
+            execute("UPDATE network_nodes SET trusted=1 WHERE public_id=?", (pid,))
+    app.config["NETWORK_MEDIA_PRIVATE_NODES"] = mac
+    d = client.get(MEDIA).json
+    assert ed_verify(bytes.fromhex(d["key"]), b"Dnode-Media-v1\n" + d["directory"].encode(), bytes.fromhex(d["signature"]))
+    assert d["key"] == ed_public(bytes.fromhex("42" * 32)).hex()
+    got = {n["id"]: n for n in json.loads(d["directory"])["nodes"]}
+    assert set(got) == {mac, peer}                             # not the one that didn't opt in, not the untrusted one
+    assert got[mac] == {"id": mac, "publicKey": ed_public(mac_seed).hex(), "privateRooms": True}
+    assert got[peer]["privateRooms"] is False
+    assert "owner" not in d["directory"] and address(0xB1) not in d["directory"]
+    assert call(client, peer, peer_seed, "/network/api/v1/withdraw").status_code == 200
+    assert {n["id"] for n in json.loads(client.get(MEDIA).json["directory"])["nodes"]} == {mac}
+
+
+def test_agent_media_role(tmp_path, monkeypatch, capsys):
+    mod, _, srv = _agent(tmp_path, monkeypatch, {})
+    srv.shutdown()
+    mod.node_seed(create=True)
+    monkeypatch.setattr(mod, "hardware", lambda: {"cpu": 4, "ram_mb": 8192, "disk_free_gb": 100, "gpus": []})
+    dm = tmp_path / "dmedia"
+    (dm / "server" / "src").mkdir(parents=True)
+    (dm / "server" / "src" / "index.js").write_text("")
+
+    def run(*argv):
+        monkeypatch.setattr("sys.argv", ["dnode.py", *argv])
+        mod.main()
+    good = ["media", "--dmedia", str(dm), "--anchor", "wss://media.example/v1/node", "--anchor-key", "A" * 43, "--public-ip", "203.0.113.7"]
+    for i, bad in ((4, "ws://media.example"), (6, "short"), (8, "not an ip"), (2, str(tmp_path))):
+        args = list(good)
+        args[i] = bad
+        with pytest.raises(SystemExit):
+            run(*args)
+    run(*good)
+    assert "40000-40001" in capsys.readouterr().out                # tells the owner which ports to forward
+
+    class Proc:
+        def __init__(self, cmd, env, cwd):
+            self.cmd, self.env, self.code, Proc.last = cmd, env, None, self
+        def poll(self): return self.code
+        def terminate(self): self.code = 0
+        def wait(self, timeout=None): return 0
+        @property
+        def returncode(self): return self.code
+    role = mod.MediaRole(popen=Proc)
+    cfg = {**mod.load(), "node": "n0a1b2c3d4e5f", "signed": True}
+    role.tick(cfg)
+    assert role.proc is None                                      # set up, but not turned on
+    run("share", "--media", "yes")
+    cfg = {**mod.load(), "node": "n0a1b2c3d4e5f", "signed": True}
+    role.tick(cfg)
+    env = role.proc.env
+    assert env["DMEDIA_MODE"] == "node" and env["DMEDIA_NODE_ID"] == "n0a1b2c3d4e5f"
+    assert env["DMEDIA_NODE_PRIVATE_KEY_FILE"] == mod.KEYFILE      # its paired key, used where it is: never copied
+    assert env["DMEDIA_ANCHOR_URL"] == "wss://media.example/v1/node" and env["DMEDIA_RTC_ANNOUNCED_ADDRESS"] == "203.0.113.7"
+    assert env["DMEDIA_ENV"] == "production" and env["DMEDIA_SERVE_DEMO"] == "0"
+    assert Proc.last.cmd == ["node", str(dm / "server" / "src" / "index.js")]
+    first = role.proc
+    first.code = 1                                                # it crashed: restarted after a wait
+    role.tick(cfg)
+    assert role.proc is None and role.started > time.time()
+    role.started = 0
+    role.tick(cfg)
+    assert role.proc is not None and role.proc is not first
+    role.tick({**cfg, "paused": True})                            # pause stops it
+    assert role.proc is None
+    role.tick({**cfg, "withdrawn": True})
+    assert role.proc is None
+    run("share", "--media", "no")
+    role.tick({**mod.load(), "node": "n0a1b2c3d4e5f", "signed": True})
+    assert role.proc is None
+    run("media", "--off")
+    assert "media" not in mod.load()

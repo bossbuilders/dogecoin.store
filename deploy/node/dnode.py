@@ -7,6 +7,7 @@
   dnode.py share --cpu 2 --ram 4 --storage 50 --hours 22-7         # choose what this computer contributes (nothing by default)
   dnode.py rebuild <manifest id> --out file                        # rebuild an asset from your own Dogecoin node alone
   dnode.py pause | resume | withdraw                               # stop for now, carry on, or leave the network
+  dnode.py share --media yes; dnode.py media --dmedia DIR ...      # optional: carry ÐMedia calls (trusted nodes only)
 
 What it does and doesn't do
   * It only makes OUTGOING HTTPS connections to the store's hub (no open ports, no inbound connections).
@@ -14,6 +15,9 @@ What it does and doesn't do
     (a coin's Doginals, a Doginal's details and picture, the block count). Nothing else is reachable.
   * It has its own key (~/.dnode/node.key), made here and never sent anywhere. It signs every message. It isn't a wallet key.
   * It never sees wallet keys and can't move coins. Your node runs with its wallet turned off.
+  * Media role (off unless you turn it on, and only used on trusted nodes): it runs a ÐMedia node that carries
+    live calls. That is the one feature that needs open ports, for the calls' audio and video (UDP/TCP), and
+    it's unpaid. Private calls are end-to-end encrypted: this computer forwards them but can't watch them.
 Standard library only (Python 3.8+); uses the system `curl` for HTTPS.
 """
 import argparse
@@ -34,7 +38,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.3.2"
+VERSION = "1.4.0"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
 PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
@@ -801,7 +805,7 @@ def send_offer(cfg):
     o = cfg.get("share") or {}
     st, j = call(cfg, cfg["store"], "/network/api/v1/offer", {"hardware": hardware() if o else {}, "offer": {
         "cpu": o.get("cpu", 0), "ram_mb": o.get("ram_mb", 0), "storage_gb": o.get("storage_gb", 0), "gpu": o.get("gpu", 0),
-        "bandwidth_gb_day": o.get("bandwidth_gb_day", 0), "kinds": o.get("kinds", [])}})
+        "bandwidth_gb_day": o.get("bandwidth_gb_day", 0), "kinds": o.get("kinds", []), "media": bool(o.get("media"))}})
     return st == 200
 
 
@@ -826,6 +830,107 @@ def refresh_hubs(cfg):
     return bool(hubs)
 
 
+# ---------- media role: a ÐMedia node beside the agent ----------
+ID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def media_env(cfg):
+    """The ÐMedia node's settings. It signs in to the anchor with this Ðnode's own key file, so no new key is made."""
+    m = cfg.get("media") or {}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("DMEDIA_")}
+    env.update({"DMEDIA_ENV": "production", "DMEDIA_MODE": "node", "DMEDIA_NODE_ID": cfg["node"], "DMEDIA_NODE_PRIVATE_KEY_FILE": KEYFILE,
+                "DMEDIA_ANCHOR_URL": m["anchor"], "DMEDIA_ANCHOR_PUBLIC_KEY": m["anchor_key"], "DMEDIA_HOST": "127.0.0.1",
+                "DMEDIA_RTC_LISTEN_IP": "0.0.0.0", "DMEDIA_RTC_ANNOUNCED_ADDRESS": m["public_ip"],
+                "DMEDIA_RTC_PORT_BASE": str(m.get("port_base", 40000)), "DMEDIA_WORKERS": str(m.get("workers", 2)),
+                "DMEDIA_REGION": m.get("region") or "home", "DMEDIA_SERVE_DEMO": "0"})
+    if m.get("turn_urls") and m.get("turn_secret_file"):
+        with open(m["turn_secret_file"]) as f:
+            env.update({"DMEDIA_TURN_URLS": m["turn_urls"], "DMEDIA_TURN_SECRET": f.read().strip()})
+    return env
+
+
+def media_wanted(cfg):
+    return bool((cfg.get("share") or {}).get("media") and cfg.get("media") and cfg.get("signed")
+                and not cfg.get("paused") and not cfg.get("withdrawn"))
+
+
+class MediaRole:
+    """Starts the ÐMedia node when the owner has turned the role on, restarts it if it stops, and stops it on pause or withdraw."""
+
+    def __init__(self, popen=subprocess.Popen):
+        self.popen, self.proc, self.started, self.wait = popen, None, 0, 5
+
+    def tick(self, cfg):
+        want = media_wanted(cfg)
+        if self.proc and self.proc.poll() is not None:
+            log(f"ÐMedia node stopped (exit {self.proc.returncode}); restarting in {self.wait}s")
+            self.proc, self.started = None, time.time() + self.wait
+            self.wait = min(self.wait * 2, 300)
+        if not want and self.proc:
+            self.stop()
+        elif want and not self.proc and time.time() >= self.started:
+            entry = os.path.join(cfg["media"]["dmedia"], "server", "src", "index.js")
+            try:
+                self.proc = self.popen(["node", entry], env=media_env(cfg), cwd=cfg["media"]["dmedia"])
+                log(f"ÐMedia node started for {cfg['media']['anchor']}")
+                self.started = time.time()
+            except (OSError, KeyError) as e:
+                log(f"couldn't start the ÐMedia node: {e}")
+                self.started = time.time() + 300
+        if self.proc and time.time() - self.started > 600:
+            self.wait = 5                                     # ran fine for a while: next restart is quick again
+
+    def stop(self):
+        if self.proc:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+            log("ÐMedia node stopped")
+        self.proc = None
+
+
+def media_loop(role):
+    while True:
+        try:
+            role.tick(load())
+        except Exception as e:                             # the media role must never take the agent down
+            log(f"media role: {e.__class__.__name__}: {e}")
+        time.sleep(5)
+
+
+def cmd_media(a):
+    """Set up the media role. It still only runs after `share --media yes`, and only trusted nodes are given calls."""
+    cfg = load()
+    if a.off:
+        cfg.pop("media", None)
+        save(cfg)
+        print("Media role removed.")
+        return
+    if not a.dmedia:
+        sys.exit("--dmedia is the folder with the ÐMedia code.")
+    if not a.anchor.startswith("wss://") or not re.fullmatch(r"[A-Za-z0-9_-]{43}|[0-9a-f]{64}", a.anchor_key or ""):
+        sys.exit("--anchor must be a wss:// address and --anchor-key the anchor's public key.")
+    if not os.path.isfile(os.path.join(a.dmedia, "server", "src", "index.js")):
+        sys.exit(f"{a.dmedia} doesn't look like a ÐMedia folder (server/src/index.js is missing).")
+    if not re.fullmatch(r"[0-9a-fA-F:.]{2,45}", a.public_ip or ""):
+        sys.exit("--public-ip is the address other people reach this computer at.")
+    if not (1024 <= a.port_base <= 65000) or not (1 <= a.workers <= 16):
+        sys.exit("--port-base must be 1024 to 65000 and --workers 1 to 16.")
+    cfg["media"] = {"dmedia": os.path.abspath(a.dmedia), "anchor": a.anchor, "anchor_key": a.anchor_key, "public_ip": a.public_ip,
+                    "port_base": a.port_base, "workers": a.workers, "region": (a.region or "")[:32]}
+    if a.turn_urls:
+        if not a.turn_secret_file or not os.path.isfile(a.turn_secret_file):
+            sys.exit("--turn-urls needs --turn-secret-file (the same secret as your coturn's static-auth-secret).")
+        cfg["media"].update(turn_urls=a.turn_urls, turn_secret_file=os.path.abspath(a.turn_secret_file))
+    save(cfg)
+    ports = f"{a.port_base}-{a.port_base + a.workers - 1}"
+    print(f"Media role set up. Open (forward) UDP and TCP ports {ports} to this computer for the calls' audio and video.")
+    if not (cfg.get("share") or {}).get("media"):
+        print("It starts once you turn it on: dnode.py share --media yes")
+
+
 def cmd_run(a):
     cfg = load()
     if not cfg.get("token") and not cfg.get("signed"):
@@ -833,6 +938,7 @@ def cmd_run(a):
     log(f"Ðnode {cfg['node']} v{VERSION} connecting to {cfg['hub']}")
     pool = ThreadPoolExecutor(max_workers=4)
     threading.Thread(target=job_loop, daemon=True).start()
+    threading.Thread(target=media_loop, args=(MediaRole(),), daemon=True).start()
     wait, seen, last_dir, last_offer = 2, None, 0, None
     while True:
         try:                                             # pause, resume, share and withdraw take effect without a restart
@@ -908,6 +1014,9 @@ def cmd_status(a):
     state = "withdrawn" if cfg.get("withdrawn") else "paused" if cfg.get("paused") else "active"
     print(f"State: {state} · identity: {'own key' if cfg.get('signed') else 'older token (run the installer again to get a key)'}")
     print("Sharing: " + (json.dumps(cfg["share"]) if cfg.get("share") else "nothing (see: dnode.py share --help)"))
+    if cfg.get("media"):
+        print(f"Media role: {'on' if media_wanted(cfg) else 'set up, not running'} · anchor {cfg['media']['anchor']}"
+              " · calls are given only to trusted nodes")
     print(f"Node {cfg['node']} · owner {cfg['owner']} · hub {cfg['hub']}")
     print(f"Dogecoin node height: {node_height(cfg)}")
     node, idx = node_height(cfg), index_height(cfg)
@@ -948,6 +1057,10 @@ def cmd_share(a):
             o["kinds"] = [] if a.jobs == "none" else sorted({x.strip().lower() for x in a.jobs.split(",") if x.strip()})
             if o["kinds"] and not docker_ok():
                 print("Note: jobs run inside Docker, and Docker isn't running here yet.")
+        if a.media is not None:
+            o["media"] = a.media == "yes"
+            if o["media"] and not cfg.get("media"):
+                print("Note: set the media role up too: dnode.py media --help")
         if a.on_battery is not None:
             o["on_battery"] = a.on_battery == "yes"
         if a.min_battery is not None:
@@ -1030,7 +1143,14 @@ def main():
     c.add_argument("--bandwidth", type=int, help="GB a day"); c.add_argument("--hours", help="22-7, or always")
     c.add_argument("--on-battery", choices=("yes", "no")); c.add_argument("--min-battery", type=int)
     c.add_argument("--jobs", help="job types to accept, separated by commas, or all, or none")
+    c.add_argument("--media", choices=("yes", "no"), help="carry ÐMedia live calls (unpaid; trusted nodes only)")
     c.add_argument("--off", action="store_true", help="share nothing")
+    m = sub.add_parser("media", help="set up the ÐMedia node this agent runs when sharing --media yes")
+    m.add_argument("--dmedia", help="folder with the ÐMedia code"); m.add_argument("--anchor", default="", help="wss://…/v1/node")
+    m.add_argument("--anchor-key", help="the anchor's public key"); m.add_argument("--public-ip")
+    m.add_argument("--port-base", type=int, default=40000); m.add_argument("--workers", type=int, default=2)
+    m.add_argument("--region"); m.add_argument("--turn-urls"); m.add_argument("--turn-secret-file")
+    m.add_argument("--off", action="store_true", help="remove the media role")
     s = sub.add_parser("core-ready"); s.add_argument("--conf", required=True)
     s = sub.add_parser("set")
     for k in ("conf", "datadir", "indexer", "dawg"):
@@ -1038,7 +1158,7 @@ def main():
     s.add_argument("--no-indexer", choices=("yes", "no"))
     a = ap.parse_args()
     {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "core-ready": cmd_core_ready, "share": cmd_share, "rebuild": cmd_rebuild,
-     "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw}[a.cmd](a)
+     "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw, "media": cmd_media}[a.cmd](a)
 
 
 if __name__ == "__main__":
