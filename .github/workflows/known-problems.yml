@@ -31,4 +31,8 @@ jobs:
               if m:
                   d = json.load(urllib.request.urlopen(f"https://pypi.org/pypi/{m[1]}/{m[2]}/json"))
                   print("HASH", m[1], m[2], *[u["digests"]["sha256"] for u in d["urls"]])
+          d = json.load(urllib.request.urlopen("https://pypi.org/pypi/pillow/json"))
+          for v, fs in d["releases"].items():
+              if v.split(".")[0] in ("12", "13", "14") and fs:
+                  print("PIL", v, fs[0]["requires_python"], fs[0]["yanked"], fs[0]["upload_time"], *[f["digests"]["sha256"] for f in fs])
           PY
