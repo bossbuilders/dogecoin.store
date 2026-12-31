@@ -642,6 +642,13 @@ class Node:
             if m == "getblockchaininfo":
                 b = self.blocks[-1]
                 return {"chain": "main", "blocks": b.height, "bestblockhash": b.hash[::-1].hex()}
+            if m == "sendrawtransaction":
+                raw = bytes.fromhex(p[0])
+                t = next((t for t in getattr(self, "pending", []) if t.raw == raw), None)
+                if t is None:
+                    raise LookupError("TX decode failed")
+                self.mempool.append(t)
+                return t.txid[::-1].hex()
             if m == "getrawmempool":
                 if self.no_mempool:
                     raise LookupError("getrawmempool")
