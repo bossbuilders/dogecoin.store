@@ -36,7 +36,7 @@ signature, base64, header byte 27–34.
 ## 3. Genesis
 
 A world starts from one genesis record (`"op":"genesis"`), inscribed by the operator in phase 5 and read from a file
-until then (`world/genesis/`). It fixes, for good:
+until then (`world/genesis/`; during the beta the store publishes it at `/network/world/genesis.json`). It fixes, for good:
 
 | Field | Meaning |
 | --- | --- |
@@ -131,6 +131,14 @@ Blocks in order, every one, starting at `start_height`, each as one JSON line:
 
 `ins` is a new inscription (`outs` are the outputs of its transactions, section 6); `mv` is an inscription changing
 holder. Items are in the order of the block's transactions. A missing block stops the engine rather than guess.
+
+ÐAWG 0.7 serves exactly this (`--world-from <start_height>`, `/api/v1/world/block/<height>`), following ord-dogecoin's
+rules for what a Doginal is and where it sits. Items are in the order Doginals are placed: transaction by transaction,
+and those sent to the miner after the rest, with the block's first transaction. A Doginal made and moved in the same
+block is one `ins` (with its first holder) followed by an `mv`. `to` is the holder's address, or
+`script-<hex>` for an unusual script, or empty when it went to a miner who didn't collect it. A record's `outs` are the
+outputs of the transaction its first part spends, then of each part in order. Inscriptions with any other content type,
+or over 30,000 bytes, come without content (`data` empty): only their holder matters to the world.
 
 ## 8. State and state roots
 

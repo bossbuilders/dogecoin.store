@@ -3,10 +3,11 @@ import * as W from './core.js';
 import * as V from './vault.js';
 import * as A from './asset.js';
 import * as T from './tokens.js';
+import * as WO from './world.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'tinvite', 'treasury', 'token'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'tinvite', 'treasury', 'token', 'world'];
 let keys = null, idle = 0, pending = null, adding = false;
 
 function show(v) { for (const x of views) $('#v-' + x).classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
@@ -133,6 +134,7 @@ async function home() {
     }
   } catch (e) { msg(e.message, true); }
   T.refresh().catch(() => {});                                                // after the coins: that's when a disagreement would show
+  WO.refresh().catch(() => {});
   loadDoginals();
 }
 $('#h-refresh').addEventListener('click', home);
@@ -723,7 +725,7 @@ $('#in-text').addEventListener('input', () => {
 async function sendChain(job) {
   for (;;) {
     try {
-      const r = await V.inscribe(job.hexes, myAddrs(), job.sent || 0, job.notice ? { notice: job.notice } : job.token ? {} : { began_before: true });
+      const r = await V.inscribe(job.hexes, myAddrs(), job.sent || 0, job.notice ? { notice: job.notice } : (job.token || job.world) ? {} : { began_before: true });
       (r.txids || []).forEach((t, i) => V.labelTx(t, i === r.txids.length - 1 ? `Inscribed ${job.name || 'a Dogecoin asset'}` : 'Inscription (part)'));
       V.note((n) => { delete n.inscribing; if (job.part != null && n.asset && n.asset.ids.length === job.part) n.asset.ids.push(r.id); });
       return r.id;
@@ -1567,6 +1569,7 @@ $('#tr2-propose').addEventListener('click', (e) => busy(e.target, async () => {
   await openTreasury(t.id); msg(t.m > 1 ? `Proposed and signed. It needs ${t.m - 1} more signature${t.m > 2 ? 's' : ''}.` : 'Proposed and signed. Send it when ready.');
 }));
 
+WO.setup({ keys: () => keys, show, home, msg, doge, busy, sendChain, insTo, own: myAddrs });
 T.setup({ keys: () => keys, show, home, msg, doge, busy, insPrice, sendChain, checkAddress, own: myAddrs,
   sent: (id) => { $('#d-txid').textContent = id; $('#d-link').href = V.explorer(id); show('done'); } });
 start();

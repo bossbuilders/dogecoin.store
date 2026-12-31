@@ -120,6 +120,9 @@ export const doginals = (address) => api(`/wallet/api/doginals?address=${encodeU
 export const indexer = () => api('/wallet/api/indexer');
 export const myNodes = (body) => api('/wallet/api/mynodes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 export const tokens = (address) => api(`/wallet/api/tokens?address=${encodeURIComponent(address)}`);
+// DogeWorld (beta): the world's starting record, and questions to the nodes that run the world.
+export const worldGenesis = () => api('/wallet/api/world/genesis');
+export const world = (path) => api(`/wallet/api/world/${path}`);
 export const listing = (id) => api(`/wallet/api/listing/${encodeURIComponent(id)}`);
 const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 export const publishListing = (body) => post('/wallet/api/listings', body);

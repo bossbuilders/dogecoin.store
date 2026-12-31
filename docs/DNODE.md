@@ -83,6 +83,29 @@ node in BlockCypher's place: it asks `/network/api/v1/wallet/utxos?from=nodes` (
 with `?from=blockcypher`, and sends through `POST /network/api/v1/wallet/pushtx` (nodes alone). These answer only
 while the store's first setting is on. BossOS `WALLET_DATA_HUB` sets the relay address, `off` to never ask it.
 
+## DogeWorld on the chain (beta, off until the admin publishes it)
+
+The world runs from Dogecoin itself: ÐAWG keeps the world's feed from its start block (`--world-from`), the world engine
+(`dworld follow`, `world/`) runs it, and the agent answers the store's questions about it (`/world/v1/...`).
+
+1. **Admin → DogeWorld on chain**: the issuer (a ÐWallet kept offline for this), the fee address, the start block (at
+   least 30 blocks ahead) and the fees. Save, check, publish. Published means fixed: every node's state depends on it.
+2. **On a node** (ÐAWG must be the indexer), before the start block:
+
+       curl -fsSL https://dogecoin.store/network/install.sh | bash -s -- --indexer dawg --world yes
+
+   It downloads the starting record, refuses if ÐAWG has already read the start block, builds the engine from the same
+   pinned source as ÐAWG and runs it as the `world` service on 127.0.0.1:8095. Check: `curl -s http://127.0.0.1:8095/world/v1/status`.
+   `--world no` stops it (data kept). A changed starting record is refused rather than replaced.
+3. **ÐWallet → DogeWorld**: players become citizens and register enterprises; each action is signed by the wallet's key
+   and inscribed with its world fee paid to the fee address in the same transaction. The issuer's own wallet also shows
+   the issuer's tools (collection list, charters, places). The store sends world actions without its inscription price
+   only when they are the wallet's own signed actions (or the issuer's signed records), and refuses any other payment to
+   the world's fee address.
+
+During the beta one trusted node answers alone; anyone can recheck every day from the chain (`dworld <genesis> <blocks>`,
+`world/tests/reference.py`). DOGExecutive cards count only if inscribed after the start block.
+
 ## How it works
 - **Agent** (`deploy/node/dnode.py`, standard library only): long-polls the hub over HTTPS (outgoing only, no
   open ports) and answers only `/output/…`, `/inscription/…`, `/content/…` and `/blockcount` from the local indexer.

@@ -130,6 +130,10 @@ pub struct Index {
     events: Vec<Event>,
     moves: Vec<Move>,
     names: bool, // false: this folder was begun before ÐAWG kept names, so its list would be incomplete
+    // The world feed (DogeWorld, docs/protocol/DAWG-1.md §7): from this block on, every Doginal placed, in order.
+    world_from: Option<u32>,
+    wblock: Vec<(u64, bool, Option<Owner>)>, // this block's placements: number, new, holder
+    wfeed: Vec<(u32, u32, u64, bool, Option<Owner>)>, // not on disk yet: height, place in the block, ...
     block_num: u64, // the first number this block can give out
     // Undo notes for the block being read:
     note: Option<Vec<u8>>,
@@ -208,7 +212,14 @@ pub fn on_coin(db: &Db, at: &Hash, vout: u32) -> Result<Vec<(u64, Rec)>, String>
 }
 
 impl Index {
+    #[cfg(test)]
     pub fn open(path: &str, first_height: u32) -> Result<Index, String> {
+        Index::open_with(path, first_height, None)
+    }
+
+    /// `world_from`: keep the world feed from this block on. Once set it stays; it can only be set for a block this folder
+    /// hasn't read yet, so the feed is never missing a block.
+    pub fn open_with(path: &str, first_height: u32, world_from: Option<u32>) -> Result<Index, String> {
         let db = Db::open(path, true)?;
         db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-400000; PRAGMA wal_autocheckpoint=20000;
             CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v INTEGER NOT NULL);
@@ -220,7 +231,9 @@ impl Index {
             CREATE TABLE IF NOT EXISTS coins(h INTEGER NOT NULL, vout INTEGER NOT NULL, num INTEGER NOT NULL, PRIMARY KEY(h, vout, num)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS partials(txid BLOB PRIMARY KEY, first BLOB NOT NULL, left BLOB NOT NULL, parts INTEGER NOT NULL, body INTEGER NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS tokens(k BLOB PRIMARY KEY, v BLOB NOT NULL) WITHOUT ROWID;
-            CREATE TABLE IF NOT EXISTS undo(height INTEGER PRIMARY KEY, notes BLOB NOT NULL, tokens BLOB NOT NULL);")?;
+            CREATE TABLE IF NOT EXISTS undo(height INTEGER PRIMARY KEY, notes BLOB NOT NULL, tokens BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS wfeed(height INTEGER NOT NULL, seq INTEGER NOT NULL, num INTEGER NOT NULL, new INTEGER NOT NULL, owner BLOB NOT NULL,
+                PRIMARY KEY(height, seq)) WITHOUT ROWID;")?;
         db.exec(&format!("INSERT OR IGNORE INTO meta VALUES('schema',{SCHEMA}),('first_height',{first_height}),('next',0)"))?;
         if db.int("SELECT v FROM meta WHERE k='schema'", &[])? != Some(SCHEMA) {
             return Err("this database was made by a different ÐAWG version. Delete its data folder to start again".into());
@@ -231,9 +244,22 @@ impl Index {
         let next_num = db.int("SELECT v FROM meta WHERE k='next'", &[])?.unwrap_or(0) as u64;
         let mut ix = Index {
             height: None, hash: [0; 32], first_height, next_num, saved_num: next_num, filter: Filter::new(0), recs: HashMap::new(), saved_at: HashMap::new(),
-            coins: HashMap::new(), partials: HashMap::new(), blocks: vec![], undo: vec![], kv: Kv::default(), events: vec![], moves: vec![], names: false, block_num: 0, note: None, noted: Default::default(), db,
+            coins: HashMap::new(), partials: HashMap::new(), blocks: vec![], undo: vec![], kv: Kv::default(), events: vec![], moves: vec![], names: false, block_num: 0, note: None, noted: Default::default(),
+            world_from: None, wblock: vec![], wfeed: vec![], db,
         };
         ix.load_tip()?;
+        let had = ix.db.int("SELECT v FROM meta WHERE k='world_from'", &[])?.map(|v| v as u32);
+        match (had, world_from) {
+            (Some(a), Some(b)) if a != b => return Err(format!("this folder keeps the DogeWorld feed from block {a}, not {b}. A different start needs a new data folder")),
+            (None, Some(b)) => {
+                if ix.height.is_some_and(|h| h >= b) {
+                    return Err(format!("ÐAWG has already read block {b}, so the DogeWorld feed can't start there. Choose a later start block, or index again from the start"));
+                }
+                ix.db.exec(&format!("INSERT INTO meta VALUES('world_from',{b})"))?;
+            }
+            _ => {}
+        }
+        ix.world_from = had.or(world_from);
         if ix.height.is_none() {
             ix.db.exec("INSERT OR IGNORE INTO meta VALUES('names',1)")?;
         }
@@ -379,6 +405,8 @@ impl Index {
 
     #[allow(clippy::too_many_arguments)]
     fn place(&mut self, f: Flot, to: Option<Owner>, now: Option<Owner>, height: u32, at: Hash, vout: u32, off: u64, value: u64, lost: bool) -> Result<(), String> {
+        let world = self.world_from.is_some_and(|w| height >= w);
+        let fresh = f.num.is_none(); // made here, not moved: a Doginal made and moved in the same block is "new" only once
         let (num, mut r) = match (f.num, f.fresh) {
             (Some(n), _) => {
                 let r = self.rec(n)?;
@@ -406,6 +434,9 @@ impl Index {
             }
             _ => unreachable!(),
         };
+        if world {
+            self.wblock.push((num, fresh, now)); // None when it went to a miner who didn't collect it
+        }
         (r.at, r.vout, r.off, r.value, r.lost) = (at, vout, off, value, lost);
         self.set_rec(num, Some(r))
     }
@@ -425,6 +456,7 @@ impl Index {
         self.kv.start_block(keep_undo);
         self.events.clear();
         self.moves.clear();
+        self.wblock.clear();
         self.block_num = self.next_num;
         let mut to_fee: Vec<(usize, Flot)> = vec![];
         for i in 1..b.txs.len() {
@@ -466,6 +498,9 @@ impl Index {
         }
         if let Some(n) = self.note.take() {
             self.undo.push((height, n, self.kv.notes.take().unwrap_or_default()));
+        }
+        for (seq, (n, new, o)) in std::mem::take(&mut self.wblock).into_iter().enumerate() {
+            self.wfeed.push((height, seq as u32, n, new, o));
         }
         look.remember(b);
         self.blocks.push((height, b.hash, b.time));
@@ -586,7 +621,7 @@ impl Index {
 
     /// Writes everything pending in one step: after a crash or power cut the database is at the old point or the new one.
     pub fn flush(&mut self) -> Result<(), String> {
-        if self.blocks.is_empty() && self.recs.is_empty() && self.partials.is_empty() {
+        if self.blocks.is_empty() && self.recs.is_empty() && self.partials.is_empty() && self.wfeed.is_empty() {
             return Ok(());
         }
         self.db.exec("BEGIN IMMEDIATE")?;
@@ -604,6 +639,7 @@ impl Index {
         self.partials.clear();
         self.blocks.clear();
         self.undo.clear();
+        self.wfeed.clear();
         self.kv.over.clear();
         self.saved_num = self.next_num;
         Ok(())
@@ -663,6 +699,10 @@ impl Index {
                     Some(p) => put.run(&[V::B(id), V::B(&p.first), V::B(&p.left.to_le_bytes()), V::I(p.parts as i64), V::I(p.body as i64)])?,
                     None => rm.run(&[V::B(id)])?,
                 }
+            }
+            let mut s = db.prep("INSERT INTO wfeed VALUES(?,?,?,?,?)")?;
+            for (h, q, n, new, o) in &self.wfeed {
+                s.run(&[V::I(*h as i64), V::I(*q as i64), V::I(*n as i64), V::I(*new as i64), V::B(o.as_ref().map_or(&[][..], |o| &o[..]))])?;
             }
             let mut s = db.prep("INSERT INTO blocks VALUES(?,?,?)")?;
             for (h, x, t) in &self.blocks {
@@ -732,6 +772,7 @@ impl Index {
             self.db.prep("DELETE FROM doginals WHERE num>=?")?.run(&[V::I(next_num as i64)])?;
             self.db.prep("DELETE FROM blocks WHERE height=?")?.run(&[V::I(h as i64)])?;
             self.db.prep("DELETE FROM undo WHERE height=?")?.run(&[V::I(h as i64)])?;
+            self.db.prep("DELETE FROM wfeed WHERE height=?")?.run(&[V::I(h as i64)])?;
             self.write()
         })();
         if let Err(e) = r {

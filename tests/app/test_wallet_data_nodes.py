@@ -170,9 +170,13 @@ def test_paths_are_allowed_everywhere():
     hub = re.search(r"export const PATH_RE = /(.*)/;", (root / "deploy/network/hub.mjs").read_text())[1].replace("\\/", "/")
     agent = re.search(r'PATH_RE = re.compile\(r"(.*)"\)', (root / "deploy/node/dnode.py").read_text())[1]
     assert PATH_RE.pattern == hub == agent
-    for ok in (f"/api/v1/address/{A}/utxos", f"/api/v1/address/{A}/history?limit=50", "/api/v1/address-index", "/pushtx/" + "ab" * 100):
+    ins = "ab" * 32 + "i0"
+    for ok in (f"/api/v1/address/{A}/utxos", f"/api/v1/address/{A}/history?limit=50", "/api/v1/address-index", "/pushtx/" + "ab" * 100,
+               "/world/v1/status", f"/world/v1/address/{A}", f"/world/v1/rejected/{ins}", "/world/v1/state/exec/000001", f"/world/v1/state/ent/{ins}",
+               "/world/v1/days?from=3", "/world/v1/places", "/world/v1/enterprises"):
         assert PATH_RE.match(ok), ok
-    for bad in (f"/api/v1/address/{A}/delete", "/pushtx/zz" * 80, "/pushtx/ab", f"/api/v1/address/{A}/utxos?limit=1&x=2"):
+    for bad in (f"/api/v1/address/{A}/delete", "/pushtx/zz" * 80, "/pushtx/ab", f"/api/v1/address/{A}/utxos?limit=1&x=2",
+                "/world/v1/state/../meta", "/world/v1/state/other/x", "/world/v1/days?from=1&x=2", "/world/v1/move", "/world/v2/status"):
         assert not PATH_RE.match(bad), bad
 
 
@@ -236,3 +240,36 @@ def test_og_wallet_can_ask_blockcypher_alone(app, client, net):
     app.config["FAKE_CHAIN_DOWN"] = True
     assert client.get(f"/network/api/v1/wallet/utxos?address={A}&from=blockcypher").status_code == 503
     assert client.get(f"/network/api/v1/wallet/utxos?address={A}&from=elsewhere").status_code == 400
+
+
+def test_the_agent_passes_world_questions_to_its_own_follower(tmp_path, monkeypatch):
+    """DogeWorld: the agent asks the world follower on its own computer, and only when its owner runs one."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from test_network import _agent
+    mod, cfg, srv = _agent(tmp_path, monkeypatch, {})
+    seen = []
+
+    class W(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            seen.append(self.path)
+            b = json.dumps({"service": "dworld", "height": 7}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b)
+    w = HTTPServer(("127.0.0.1", 0), W)
+    threading.Thread(target=w.serve_forever, daemon=True).start()
+    sent = []
+    monkeypatch.setattr(mod, "call", lambda cfg, base, path, body, timeout=0: sent.append(body) or (200, {}))
+    cfg = {**cfg, "hub": "https://hub.example"}
+    try:
+        mod.answer(cfg, {"id": 1, "path": "/world/v1/status"})
+        assert sent[-1]["status"] == 404 and seen == []                         # no follower set up here
+        mod.answer({**cfg, "world": f"http://127.0.0.1:{w.server_port}"}, {"id": 2, "path": "/world/v1/status"})
+        assert sent[-1]["status"] == 200 and json.loads(base64.b64decode(sent[-1]["body"]))["height"] == 7 and seen == ["/world/v1/status"]
+        mod.answer({**cfg, "world": f"http://127.0.0.1:{w.server_port}"}, {"id": 3, "path": "/world/v1/state/../../etc"})
+        assert sent[-1]["status"] == 400 and len(seen) == 1                      # never a question it doesn't know
+    finally:
+        srv.shutdown()
+        w.shutdown()

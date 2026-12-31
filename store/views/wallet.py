@@ -369,13 +369,21 @@ def api_inscribe():
         v0 = txs[k]["vin"][0]
         if v0["txid"] != ids[k - 1] or v0["vout"] != 0 or W.address_of_script(txs[k - 1]["vout"][0]["script"]) is None:
             return jsonify(ok=False, error="That isn't an inscription."), 400
+    from .. import world
     fee_to = actionfees.address()
-    fee_paid = 0
+    g = world.genesis()
+    world_to = g["fee_address"] if g else None
+    fee_paid = world_paid = 0
     for k, t in enumerate(txs):                     # only the chain's own coins, change to this wallet, and the platform fee
         for i, o in enumerate(t["vout"]):
             a = W.address_of_script(o["script"])
             if fee_to and k == 0 and i > 0 and a == fee_to:
                 fee_paid += o["value"]
+                if a == world_to:
+                    world_paid += o["value"]
+                continue
+            if world_to and k == 0 and i > 0 and a == world_to:     # DogeWorld: the world's fee, in the inscription's own transaction
+                world_paid += o["value"]
                 continue
             if not (a in own or (i == 0 and a and a.startswith(("9", "A")))):
                 return jsonify(ok=False, error="An inscription can only pay this wallet."), 400
@@ -392,7 +400,15 @@ def api_inscribe():
             return jsonify(ok=False, error="That isn't an inscription."), 400
         # Begun before there was one price and a warning: the wallet says so, and it pays what it was told then.
         old = body.get("began_before") is True
-        least = actionfees.fee_koinu("inscribe") if old and fee_to else actionfees.inscribe_least(ctype, data, sum(len(b) for b in raw.values()))
+        kind = world.inscription_kind(ctype, data, own) if g else None
+        if world_paid and not (kind and kind[0] == "act"):
+            return jsonify(ok=False, refused=True, error="Only DogeWorld actions pay the world's fee address. Nothing was sent."), 400
+        if kind:                                    # a world action pays the world's fee instead of the store's price
+            least, old = 0, True
+            if world_paid < kind[1]:
+                return jsonify(ok=False, refused=True, error="These world actions need their fee paid to the world. Nothing was sent. Reload ÐWallet and try again."), 400
+        else:
+            least = actionfees.fee_koinu("inscribe") if old and fee_to else actionfees.inscribe_least(ctype, data, sum(len(b) for b in raw.values()))
         if fee_paid < least:
             return jsonify(ok=False, refused=True, error="The price of an inscription has changed. Nothing was sent. Reload ÐWallet and try again."), 400
         notice = body.get("notice") if isinstance(body.get("notice"), dict) else {}
@@ -402,7 +418,7 @@ def api_inscribe():
         elif version != actionfees.INSCRIBE_NOTICE or lang not in ("fr", "en"):
             return jsonify(ok=False, refused=True, error="Read and tick the warning first. Nothing was sent. If you don't see it, reload ÐWallet."), 400
         execute("INSERT OR IGNORE INTO inscriptions(id, address, notice, notice_lang, content_type, bytes, fee_koinu, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                (iid, own[0], version, lang, ctype[:100], len(data), fee_paid, now()))
+                (iid, own[0], version, lang, ctype[:100], len(data), fee_paid + world_paid, now()))
     sent = start
     try:
         for h in hexes[start:]:
@@ -415,7 +431,7 @@ def api_inscribe():
                               if waiting else "The network didn't take every part yet. Your wallet will finish it: press Continue."),
                        detail=str(e)[:300]), 502
     execute("UPDATE inscriptions SET sent_at=? WHERE id=? AND sent_at IS NULL", (now(), iid))
-    audit("wallet.inscribe", "wallet", ids[-1], parts=len(hexes), fee_koinu=fee_paid)
+    audit("wallet.inscribe", "wallet", ids[-1], parts=len(hexes), fee_koinu=fee_paid, world_fee_koinu=world_paid)
     return jsonify(ok=True, sent=sent, txids=ids, id=ids[-1] + "i0")
 
 
@@ -865,3 +881,39 @@ def api_treasury_act(tid, action):
     except (treasury.TreasuryError, W.WalletError) as e:
         return jsonify(ok=False, error=str(e)), 400
     return jsonify(ok=True, **treasury.public(t))
+
+
+# ---------- DogeWorld (beta) ----------
+@bp.get("/api/world/genesis")
+def api_world_genesis():
+    """The world's starting record (fee address, fees, issuer), so ÐWallet can build and pay for world actions."""
+    from .. import world
+    g = world.genesis()
+    if not _open() or not g:
+        return jsonify(ok=False, error="DogeWorld isn't open yet."), 404
+    return jsonify(ok=True, genesis=g, sha256=world.record()["sha256"])
+
+
+@bp.get("/api/world/<path:rest>")
+def api_world(rest):
+    """ÐWallet's questions to the nodes that run DogeWorld (the same as /network/api/v1/world/, on the wallet's host)."""
+    from .. import world
+    from ..network import PATH_RE
+    if not _open() or world.published() is None or not settings.get("network_enabled"):
+        return jsonify(ok=False, error="DogeWorld isn't open yet."), 404
+    path = "/world/v1/" + rest + (("?" + request.query_string.decode()) if request.query_string else "")
+    if not PATH_RE.match(path):
+        return jsonify(ok=False, error="Not a DogeWorld question."), 400
+    rate_limit("world_relay")
+    got = world.ask(path)
+    if got is None:
+        return jsonify(ok=False, error="No node that runs DogeWorld answered. Try again in a minute."), 503
+    try:
+        d = json.loads(got[2])
+    except ValueError:
+        return jsonify(ok=False, error="A node gave an odd answer."), 502
+    if got[0] != 200:
+        return jsonify(ok=False, error=(d.get("error") if isinstance(d, dict) else None) or "The node couldn't answer."), got[0]
+    resp = jsonify(ok=True, **d) if isinstance(d, dict) else jsonify(ok=True, list=d)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
