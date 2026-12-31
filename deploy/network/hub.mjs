@@ -14,7 +14,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-export const PATH_RE = /^\/(output\/[0-9a-f]{64}:\d{1,5}|inscription\/[0-9a-f]{64}i\d{1,6}|content\/[0-9a-f]{64}i\d{1,6}|api\/v1\/(?:drc20\/(?:addresses|transfers)|dunes\/addresses)\/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|status|block\/\d{1,9}|txchain\/[0-9a-f]{64}|blockcount)$/;
+export const PATH_RE = /^\/(output\/[0-9a-f]{64}:\d{1,5}|inscription\/[0-9a-f]{64}i\d{1,6}|content\/[0-9a-f]{64}i\d{1,6}|api\/v1\/(?:drc20\/(?:addresses|transfers)|dunes\/addresses)\/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api\/v1\/address\/[1-9A-HJ-NP-Za-km-z]{25,40}\/(?:utxos|history)(?:\?limit=\d{1,4})?|api\/v1\/address-index|pushtx\/[0-9a-f]{120,200000}|status|block\/\d{1,9}|txchain\/[0-9a-f]{64}|blockcount)$/;
 const b64u = (buf) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 export function checkToken(token, secret, nowSec = Math.floor(Date.now() / 1000)) {
@@ -107,7 +107,7 @@ export function createHub({ secret, storeUrl = 'http://127.0.0.1:5080', pollMs =
 
     if (url === '/internal/ask' || (remote && url === '/network/hub/internal/ask')) {
       if (!local && !remote) return send(res, 404, { ok: false });
-      let raw; try { raw = await readBody(req, 64 * 1024); } catch { return send(res, 413, { ok: false }); }
+      let raw; try { raw = await readBody(req, 320 * 1024); } catch { return send(res, 413, { ok: false }); }   // a signed transaction to send can be up to 100 KB
       const sig = String(req.headers['x-hub-signature'] || '');
       const want = crypto.createHmac('sha256', secret).update(raw).digest('hex');
       if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return send(res, 403, { ok: false });

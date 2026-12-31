@@ -162,7 +162,7 @@ def test_dawg_only(box):
     script = (box.dn / "run-dawg.sh").read_text()
     assert "hunter2" not in script
     box.start()
-    assert (box.drive / "old data/args").read_text() == f"run --conf {box.conf_file} --data {box.drive}/old data --port {box.dport}"
+    assert (box.drive / "old data/args").read_text() == f"run --conf {box.conf_file} --data {box.drive}/old data --port {box.dport} --addresses no"
     s = box.status()
     assert "Indexer height: 41" in s and "on trial" in s
     # again, with nothing said: same choice, same places, and no needless restart
@@ -172,6 +172,21 @@ def test_dawg_only(box):
     # a new version is put in place and restarted
     p = box.dn.parent / "fake-dawg"; p.write_text(p.read_text() + "# newer\n")
     assert "Restarted ÐAWG" in box.run() and "restart dnode-dawg" in box.calls()
+
+
+def test_address_index_and_sending(box):
+    box.run("--conf", box.conf_file, "--indexer", "dawg", "--dawg-data", box.drive / "old data")
+    assert "--addresses no" in (box.dn / "run-dawg.sh").read_text() and not box.cfg().get("send_tx")
+    out = box.run("--addresses", "yes", "--send-tx", "yes")
+    assert "--addresses yes" in (box.dn / "run-dawg.sh").read_text() and "address index" in out
+    assert "Restarted ÐAWG" in out                                              # new options: restarted with them
+    assert box.cfg()["send_tx"] is True
+    out = box.run()                                                             # again, nothing said: the choices stay
+    assert "--addresses yes" in (box.dn / "run-dawg.sh").read_text() and box.cfg()["send_tx"] is True
+    assert "restart dnode-dawg" not in box.calls()                              # and no needless restart
+    box.run("--addresses", "no", "--send-tx", "no")
+    assert "--addresses no" in (box.dn / "run-dawg.sh").read_text() and box.cfg()["send_tx"] is False
+    assert "takes yes or no" in box.run("--addresses", "maybe", ok=False)
 
 
 def test_both_side_by_side(box):

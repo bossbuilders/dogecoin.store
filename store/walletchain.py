@@ -29,8 +29,98 @@ def _get(url, **params):
     return r.json()
 
 
+# ---------- where wallets get coins and history: BlockCypher, Ðnodes (ÐAWG's address index), in the order set ----------
+def _node_json(path):
+    """A node's answer as JSON, or None. Only used when the owner switched wallet data from nodes on."""
+    from . import settings
+    if not settings.get("network_wallet_data") or not settings.get("network_enabled"):
+        return None
+    try:
+        from . import network
+        got = network.ask_wallet(path)
+        return json.loads(got[2]) if got and got[0] == 200 else None
+    except Exception:
+        current_app.logger.exception("asking nodes for %s", path)
+        return None
+
+
+def _node_utxos(address):
+    d = _node_json(f"/api/v1/address/{address}/utxos?limit=2000")
+    if not isinstance(d, dict) or d.get("address") != address or d.get("more") or d.get("mempool") is not True or not isinstance(d.get("utxos"), list):
+        return None                      # incomplete, or couldn't see waiting payments: not good enough to pay from
+    out = []
+    for u in d["utxos"]:
+        if not (isinstance(u.get("txid"), str) and len(u["txid"]) == 64 and isinstance(u.get("vout"), int) and isinstance(u.get("value"), int) and u["value"] >= 0):
+            return None
+        out.append({"txid": u["txid"], "vout": u["vout"], "koinu": u["value"], "confirmations": int(u.get("confirmations") or 0)})
+    return out
+
+
+def _node_history(address, limit):
+    import datetime
+    d = _node_json(f"/api/v1/address/{address}/history?limit={min(max(limit, 1), 500)}")
+    if not isinstance(d, dict) or d.get("address") != address or not isinstance(d.get("history"), list):
+        return None
+    out = []
+    for x in d["history"]:
+        if not (isinstance(x.get("txid"), str) and isinstance(x.get("delta"), int)):
+            return None
+        t = x.get("time")
+        out.append({"txid": x["txid"], "delta_koinu": x["delta"], "confirmations": int(x.get("confirmations") or 0),
+                    "time": datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if isinstance(t, int) else None})
+    return out
+
+
+_checks = {"n": 0}
+
+
+def _nodes_first():
+    from . import settings
+    return bool(settings.get("network_wallet_data") and settings.get("network_wallet_first"))
+
+
+def _second_look(address, from_node):
+    """Now and then, compare a node's coins with BlockCypher's (only coins both should know: 3+ confirmations)."""
+    _checks["n"] += 1
+    if _checks["n"] % 10:
+        return True
+    try:
+        bc = _bc_utxos(address)
+    except ChainError:
+        return True
+    settled = lambda us: sorted((u["txid"], u["vout"], u["koinu"]) for u in us if u["confirmations"] >= 3)  # noqa: E731
+    if settled(bc) != settled(from_node):
+        current_app.logger.error("a node and BlockCypher list different coins for %s", address)
+        try:
+            from . import network
+            network._set_state("wallet_disagree", None)
+        except Exception:
+            pass
+        return False
+    return True
+
+
 def utxos(address):
-    """[{txid, vout, koinu, confirmations}] for one address."""
+    """[{txid, vout, koinu, confirmations}] for one address: BlockCypher or Ðnodes, in the order the owner set."""
+    if current_app.config["CHAIN_ADAPTERS"] == "fake" and not current_app.config.get("FAKE_NODE_WALLET"):
+        if current_app.config.get("FAKE_CHAIN_DOWN"):
+            raise ChainError("fake chain down")
+        return [dict(u) for u in current_app.config.setdefault("FAKE_UTXOS", {}).get(address, [])]
+    if _nodes_first():
+        got = _node_utxos(address)
+        if got is not None and _second_look(address, got):
+            return got
+        return _bc_utxos(address)
+    try:
+        return _bc_utxos(address)
+    except ChainError:
+        got = _node_utxos(address)
+        if got is None:
+            raise
+        return got
+
+
+def _bc_utxos(address):
     if current_app.config["CHAIN_ADAPTERS"] == "fake":
         if current_app.config.get("FAKE_CHAIN_DOWN"):
             raise ChainError("fake chain down")
@@ -51,6 +141,25 @@ def utxos(address):
 def history(address, limit=50):
     """Recent transactions touching one address: [{txid, delta_koinu, confirmations, time}] (newest first).
     delta = what this address received minus what it spent in that transaction."""
+    if current_app.config["CHAIN_ADAPTERS"] == "fake" and not current_app.config.get("FAKE_NODE_WALLET"):
+        if current_app.config.get("FAKE_CHAIN_DOWN"):
+            raise ChainError("fake chain down")
+        return [dict(t) for t in current_app.config.setdefault("FAKE_HISTORY", {}).get(address, [])]
+    if _nodes_first():
+        got = _node_history(address, limit)
+        if got is not None:
+            return got
+        return _bc_history(address, limit)
+    try:
+        return _bc_history(address, limit)
+    except ChainError:
+        got = _node_history(address, limit)
+        if got is None:
+            raise
+        return got
+
+
+def _bc_history(address, limit=50):
     if current_app.config["CHAIN_ADAPTERS"] == "fake":
         if current_app.config.get("FAKE_CHAIN_DOWN"):
             raise ChainError("fake chain down")
@@ -316,7 +425,7 @@ def content(iid):
 def broadcast(raw_hex):
     """Send a signed transaction. Returns the txid. Uses the store's own node when one is configured."""
     c = current_app.config
-    if c["CHAIN_ADAPTERS"] == "fake":
+    if c["CHAIN_ADAPTERS"] == "fake" and not c.get("FAKE_NODE_WALLET"):
         if c.get("FAKE_CHAIN_DOWN"):
             raise ChainError("fake chain down")
         c.setdefault("FAKE_BROADCASTS", []).append(raw_hex)
@@ -328,6 +437,45 @@ def broadcast(raw_hex):
             return DogecoinRPC()._call("sendrawtransaction", [raw_hex])
         except ChainError as e:
             errors.append(str(e))
+    from . import settings
+    via_nodes = settings.get("network_wallet_data") and settings.get("network_enabled")
+    if via_nodes and settings.get("network_wallet_first"):
+        got = _node_push(raw_hex)
+        if got:
+            return got
+    try:
+        return _bc_push(raw_hex, errors)
+    except ChainError:
+        if via_nodes and not settings.get("network_wallet_first"):
+            got = _node_push(raw_hex)
+            if got:
+                return got
+        raise
+
+
+def _node_push(raw_hex):
+    """A node's txid, or None. A node's Dogecoin Core refusing it (spent coins, too low a fee) is final: no point asking
+    elsewhere."""
+    try:
+        from . import network
+        got = network.push(raw_hex)
+    except Exception:
+        current_app.logger.exception("sending through nodes")
+        return None
+    if got and got[0] == "sent":
+        return got[1]
+    if got and got[0] == "refused":
+        raise ChainError(f"the Dogecoin network refused it: {got[1]}")
+    return None
+
+
+def _bc_push(raw_hex, errors):
+    c = current_app.config
+    if c["CHAIN_ADAPTERS"] == "fake":
+        if c.get("FAKE_CHAIN_DOWN"):
+            raise ChainError("fake chain down")
+        c.setdefault("FAKE_BROADCASTS", []).append(raw_hex)
+        return c.get("FAKE_TXID", "f" * 64)
     params = {"token": c["BLOCKCYPHER_TOKEN"]} if c.get("BLOCKCYPHER_TOKEN") else {}
     try:
         r = requests.post(f"{BC}/txs/push", params=params, json={"tx": raw_hex}, timeout=c["CHAIN_TIMEOUT"] + 7)

@@ -876,4 +876,6 @@ def network_nodes():
                            rewards=network.split_pool(pool_koinu) if pool_koinu else network.reward_table(),
                            pool=pool, stats=network.stats(), enabled=network.enabled(), payouts=payouts,
                            tip=network.chain_tip(), index_lag=network.index_lag, index_ready=network.index_ready, kind_allowed=network.kind_allowed,
-                           hub_ready=bool(current_app.config.get("NETWORK_HUB_SECRET")))
+                           hub_ready=bool(current_app.config.get("NETWORK_HUB_SECRET")),
+                           wallet_data=settings.get("network_wallet_data"), wallet_first=settings.get("network_wallet_first"),
+                           wallet_disagree=network._state("wallet_disagree"))
