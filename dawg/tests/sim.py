@@ -581,6 +581,7 @@ def random_block(rng, height, prev, coins, hot, opens, count, salt=0, dunes=None
 class Node:
     def __init__(self):
         self.lock, self.blocks, self.first, self.calls, self.lie = threading.RLock(), [], 0, {}, None
+        self.mempool, self.no_mempool = [], False          # transactions no block holds yet
         node = self
 
         class H(BaseHTTPRequestHandler):
@@ -641,6 +642,17 @@ class Node:
             if m == "getblockchaininfo":
                 b = self.blocks[-1]
                 return {"chain": "main", "blocks": b.height, "bestblockhash": b.hash[::-1].hex()}
+            if m == "sendrawtransaction":
+                raw = bytes.fromhex(p[0])
+                t = next((t for t in getattr(self, "pending", []) if t.raw == raw), None)
+                if t is None:
+                    raise LookupError("TX decode failed")
+                self.mempool.append(t)
+                return t.txid[::-1].hex()
+            if m == "getrawmempool":
+                if self.no_mempool:
+                    raise LookupError("getrawmempool")
+                return [t.txid[::-1].hex() for t in self.mempool]
             if m == "getblockhash":
                 i = p[0] - self.first
                 if not 0 <= i < len(self.blocks):
@@ -652,6 +664,9 @@ class Node:
                 if not b:
                     raise LookupError("Block not found")
                 return b.raw.hex() if m == "getblock" else {"height": b.height, "time": b.time, "confirmations": self.blocks[-1].height - b.height + 1}
+            if m == "getrawtransaction" and h not in self.txs and any(t.txid == h for t in self.mempool):
+                t = next(t for t in self.mempool if t.txid == h)
+                return t.raw.hex() if not p[1] else {"hex": t.raw.hex()}
             if m == "getrawtransaction":
                 if h not in self.txs:
                     raise LookupError("No such transaction")

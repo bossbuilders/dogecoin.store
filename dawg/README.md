@@ -99,3 +99,18 @@ If the network replaces blocks, ÐAWG undoes up to 2,000 of them. After a power 
 ```bash
 python3 -m pytest tests -q                 # DAWG_SEEDS=150 for many more random chains
 ```
+
+## Address index (0.6.0, optional)
+
+`dawg run … --addresses yes` also keeps every address's unspent coins and history, so wallets can ask this computer
+for balances instead of a block explorer. It reads from block 0 into its own file (`addresses.sqlite`), apart from the
+Doginal index, so turning it on never touches the Doginals already read. Expect a day or more to catch up and tens of
+GB; `--address-history-from BLOCK` keeps history only from that block (unspent coins are always complete) and
+`--address-memory MB` (default 1500) sets how much it keeps in memory between saves.
+
+- `GET /api/v1/address-index`: how far it is, and whether Core's waiting transactions are being read.
+- `GET /api/v1/address/<address>/utxos?limit=2000`: unspent coins, waiting ones included (height null).
+- `GET /api/v1/address/<address>/history?limit=50`: what the address gained or lost in each transaction, newest first.
+
+Both answer only when the index is at Core's newest block (or one behind) and Core's waiting transactions were read
+in the last 30 seconds; `behind=ok` asks anyway. Old pay-to-public-key coins are shown under the key's D… address.

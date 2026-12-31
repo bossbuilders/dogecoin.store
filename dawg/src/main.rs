@@ -1,4 +1,5 @@
 //! ÐAWG: a small Doginals indexer. See README.md.
+mod addrs;
 mod chain;
 mod compare;
 mod db;
@@ -6,6 +7,7 @@ mod envelope;
 mod files;
 mod index;
 mod json;
+mod mempool;
 mod names;
 mod notes;
 mod rpc;
@@ -26,6 +28,9 @@ use std::time::{Duration, Instant};
 const HELP: &str = "ÐAWG, a small Doginals indexer
 
   dawg run --conf /path/to/dogecoin.conf --data /path/to/folder [--port 8090] [--threads 2] [--stop-at BLOCK] [--blocks FOLDER] [--notes yes|no]
+           [--addresses yes|no] [--address-history-from BLOCK] [--address-memory MB]
+      --addresses yes also keeps every address's unspent coins and history (from block 0, in its own file), so wallets
+      can ask this computer for balances. It takes a day or more to catch up and tens of GB.
       Reads blocks from your own Dogecoin Core and answers questions on this computer only.
   dawg compare --data /path/to/folder [--ord http://127.0.0.1:8080] [--sample 500] [--conf /path/to/dogecoin.conf]
       Checks ÐAWG's answers against an ord-dogecoin indexer. Reads only; changes nothing.
@@ -180,7 +185,46 @@ fn run(a: &Args) -> Result<(), String> {
     // Holding the port also stops a second ÐAWG from using the same database by mistake.
     let l = std::net::TcpListener::bind(("127.0.0.1", port as u16)).map_err(|e| format!("port {port} on this computer: {e}. Is ÐAWG already running?"))?;
     let mut ix = Index::open(&path, first)?;
-    let sh = Arc::new(server::Shared { db: path.clone(), conf: conf.clone(), core_tip: AtomicU32::new(0) });
+    let with_addrs = a.0.get("addresses").is_some_and(|v| v == "yes");
+    let addr_path = format!("{dir}/addresses.sqlite");
+    let mempool = with_addrs.then(|| Arc::new(mempool::Mempool::default()));
+    if let Some(m) = &mempool {
+        let (m, c) = (m.clone(), conf.clone());
+        std::thread::spawn(move || m.follow(c, Duration::from_millis(3000)));
+    }
+    let sh = Arc::new(server::Shared { db: path.clone(), conf: conf.clone(), core_tip: AtomicU32::new(0),
+                                        addrs: with_addrs.then(|| addr_path.clone()), mempool });
+    if with_addrs {
+        let hist_from = a.num("address-history-from", 0)?;
+        let memory_mb = a.num("address-memory", 1500)?.clamp(100, 64_000);
+        let addr_first = a.num("address-first-height", 0)?; // for tests; on the real chain always block 0
+        let mut ad = addrs::Addrs::open(&addr_path, hist_from, addr_first)?;
+        let (c, sh3, blocks_dir) = (conf.clone(), sh.clone(), a.0.get("blocks").map_or_else(|| conf.blocks.clone(), |b| b.into()));
+        log(&format!("address index on; next block {}", ad.next_height()));
+        std::thread::spawn(move || {
+            let mut rpc = Rpc::new(&c);
+            let mut files = Files::open(&blocks_dir);
+            let mut waiting = String::new();
+            loop {
+                match advance_addrs(&mut ad, &mut rpc, &mut files, &c, &sh3, threads, stop_at, memory_mb) {
+                    Ok(true) => waiting.clear(),
+                    Ok(false) => std::thread::sleep(Duration::from_millis(2000)),
+                    Err(e) => {
+                        if e != waiting {
+                            log(&format!("address index: {e}"));
+                            waiting = e;
+                        }
+                        drop(ad);
+                        std::thread::sleep(Duration::from_secs(5));
+                        ad = match addrs::Addrs::open(&addr_path, hist_from, addr_first) {
+                            Ok(x) => x,
+                            Err(e) => { log(&format!("address index stopped: {e}")); return; }
+                        };
+                    }
+                }
+            }
+        });
+    }
     let s2 = sh.clone();
     std::thread::spawn(move || server::serve(l, s2));
     log(&format!("ÐAWG {} ready on 127.0.0.1:{port}; {} Doginals so far, next block {}", env!("CARGO_PKG_VERSION"), ix.total(), ix.next_height()));
@@ -293,6 +337,71 @@ fn advance(ix: &mut Index, rpc: &mut Rpc, look: &mut FromCore, files: &mut Optio
     if to - from > 10 {
         log(&format!("saved up to block {} · {} Doginals", ix.height.unwrap_or(0), ix.total()));
     }
+    Ok(true)
+}
+
+/// The address index's own reading loop: the same steps as `advance`, from block 0, with no Doginal rules.
+#[allow(clippy::too_many_arguments)]
+fn advance_addrs(ad: &mut addrs::Addrs, rpc: &mut Rpc, files: &mut Option<Files>, conf: &Conf, sh: &server::Shared, threads: u32, stop_at: u32, memory_mb: u32) -> Result<bool, String> {
+    let e = |e: E| e.to_string();
+    let (tip, tip_hash) = rpc.tip().map_err(e)?;
+    sh.core_tip.store(tip.max(sh.core_tip.load(Ordering::Relaxed)), Ordering::Relaxed);
+    if let Some(h) = ad.height {
+        if h > tip {
+            return Ok(false);
+        }
+        let on = if h == tip { tip_hash } else { rpc.block_hash(h).map_err(e)? };
+        if on != ad.hash {
+            log(&format!("address index: the network replaced block {h}; taking it back"));
+            ad.undo_block()?;
+            return Ok(true);
+        }
+    }
+    let from = ad.next_height();
+    let to = tip.min(stop_at).min(from.saturating_add(AT_ONCE * 5 - 1));
+    if from > to {
+        return Ok(false);
+    }
+    let mut spots = None;
+    if let Some(f) = files.as_mut().filter(|_| to - from >= FROM_DISK && (ad.height.is_some() || from > 0)) {
+        let have = if ad.height.is_some() { ad.hash } else { rpc.block_hash(from - 1).map_err(e)? };
+        let time = rpc.call("getblockheader", &format!("[\"{}\",true]", chain::hex_rev(&have))).map_err(e)?.get("time").int().unwrap_or(0) as u32;
+        let last = if to == tip { tip_hash } else { rpc.block_hash(to).map_err(e)? };
+        spots = f.route(&have, time, &last, to - from + 1, &|_| {})?.map(Arc::new);
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let by = threads.min(to - from + 1);
+    let lines: Vec<_> = (0..by).map(|i| {
+        let source = match (&spots, &files) {
+            (Some(s), Some(f)) => Source::Disk { reader: Reader::new(f), spots: s.clone(), first: from, core: Rpc::new(conf) },
+            _ => Source::Core(Rpc::new(conf)),
+        };
+        fetcher(source, from + i, to, by, stop.clone())
+    }).collect();
+    // about 160 bytes a coin kept in memory
+    let max_pending = (memory_mb as usize) * 1_000_000 / 160;
+    let (mut saved, mut told, mut last) = (Instant::now(), Instant::now(), from);
+    let r = (|| {
+        for h in from..=to {
+            let b = lines[((h - from) % by) as usize].recv().map_err(|_| "a block helper stopped")??;
+            if ad.height.is_some() && b.prev != ad.hash {
+                break;
+            }
+            ad.apply(&b, h, h as u64 + UNDO as u64 > tip as u64).map_err(|e| format!("block {h}: {e}"))?;
+            if ad.pending() > max_pending || saved.elapsed() > Duration::from_secs(120) {
+                ad.flush()?;
+                saved = Instant::now();
+            }
+            if told.elapsed() > Duration::from_secs(60) {
+                let speed = (h - last) as f64 / told.elapsed().as_secs_f64();
+                log(&format!("address index: block {h} of {tip} · {speed:.0} blocks a second"));
+                (told, last) = (Instant::now(), h);
+            }
+        }
+        ad.flush()
+    })();
+    stop.store(true, Ordering::Relaxed);
+    r?;
     Ok(true)
 }
 
