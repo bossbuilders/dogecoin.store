@@ -1,0 +1,122 @@
+{
+ "p": "dawg",
+ "v": 1,
+ "op": "genesis",
+ "world": "testworld",
+ "issuer": "DL2vZBSR91yZLQiPhQpnghf4j4an4YyrMj",
+ "fee_address": "DKdWEpKbBod1RA9TcrvpN5SNKMiMi8xkxW",
+ "start_height": 100,
+ "day_blocks": 10,
+ "fees": {
+  "default": 1000000,
+  "citizen.register": 100000000,
+  "ent.register": 1000000
+ },
+ "industries": [
+  {
+   "code": "FOOD",
+   "name": "ÐFood"
+  },
+  {
+   "code": "TECH",
+   "name": "ÐTech"
+  },
+  {
+   "code": "RIDE",
+   "name": "ÐRide"
+  },
+  {
+   "code": "COMMERCE",
+   "name": "ÐCommerce"
+  },
+  {
+   "code": "PROPERTY",
+   "name": "ÐProperty"
+  },
+  {
+   "code": "ENERGY",
+   "name": "ÐEnergy"
+  },
+  {
+   "code": "MEDIA",
+   "name": "ÐMedia"
+  },
+  {
+   "code": "FINANCE",
+   "name": "ÐFinance"
+  },
+  {
+   "code": "EDUCATION",
+   "name": "ÐEducation"
+  },
+  {
+   "code": "HEALTHCARE",
+   "name": "ÐHealthcare"
+  },
+  {
+   "code": "MANUFACTURING",
+   "name": "ÐManufacturing"
+  },
+  {
+   "code": "AGRICULTURE",
+   "name": "ÐAgriculture"
+  },
+  {
+   "code": "CONSTRUCTION",
+   "name": "ÐConstruction"
+  },
+  {
+   "code": "TOURISM",
+   "name": "ÐTourism"
+  },
+  {
+   "code": "LOGISTICS",
+   "name": "ÐLogistics"
+  },
+  {
+   "code": "MINING",
+   "name": "ÐMining"
+  },
+  {
+   "code": "WATER",
+   "name": "ÐWater"
+  },
+  {
+   "code": "TELECOM",
+   "name": "ÐTelecom"
+  },
+  {
+   "code": "RESEARCH",
+   "name": "ÐResearch"
+  },
+  {
+   "code": "ENTERTAINMENT",
+   "name": "ÐEntertainment"
+  }
+ ],
+ "geography": [
+  {
+   "level": "world",
+   "id": "testworld",
+   "name": "Test World"
+  },
+  {
+   "level": "nation",
+   "id": "genesis",
+   "parent": "testworld",
+   "name": "Genesis"
+  },
+  {
+   "level": "region",
+   "id": "genesis-coast",
+   "parent": "genesis",
+   "name": "Genesis Coast"
+  },
+  {
+   "level": "city",
+   "id": "doge-city",
+   "parent": "genesis-coast",
+   "name": "Doge City"
+  }
+ ]
+}

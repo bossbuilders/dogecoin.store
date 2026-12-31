@@ -5,6 +5,7 @@ the wallet lives on its own host (STORE_WALLET_HOST, e.g. wallet.dogecoin.store)
 can reach it. Shop pages talk to it through a popup (connect) that only answers the store's own origins.
 """
 import hashlib
+import json
 import hmac
 
 from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for)
@@ -185,14 +186,7 @@ def api_coins():
         coins = walletchain.utxos(address)
     except ChainError as e:
         return jsonify(ok=False, error="Couldn't reach the Dogecoin network. Try again in a minute.", detail=str(e)[:200]), 503
-    for c in coins[:120]:
-        on = walletchain.output_info(c["txid"], c["vout"])
-        c["inscriptions"] = None if on is None else bool(on["ids"])
-        c["dunes"] = None if on is None or on["dunes"] is None else bool(on["dunes"])
-        if on is None and walletchain.disputed(c["txid"], c["vout"]):
-            c["disputed"] = True
-    for c in coins[120:]:
-        c["inscriptions"] = c["dunes"] = None
+    walletchain.mark(coins)
     return jsonify(ok=True, address=address, coins=coins, limits=W.limits(), sent_today=W.sent_today(address))
 
 
@@ -230,7 +224,7 @@ def api_tokens():
     if not _tokens_open():
         return jsonify(ok=False, error="Tokens aren't open in ÐWallet yet."), 403
     address = (request.args.get("address") or "").strip()
-    if not is_p2pkh(address):
+    if not is_address(address):     # shared wallets (P2SH) hold Doginals and tokens too
         return jsonify(ok=False, error="Not a Dogecoin address."), 400
     rate_limit("wallet_coins")
     got = tokens.of(address)
@@ -245,7 +239,7 @@ def api_doginals():
     if not _open():
         return jsonify(ok=False, error="The wallet isn't open yet."), 403
     address = (request.args.get("address") or "").strip()
-    if not is_p2pkh(address):
+    if not is_address(address):     # shared wallets (P2SH) hold Doginals and tokens too
         return jsonify(ok=False, error="Not a Dogecoin address."), 400
     rate_limit("wallet_coins")
     try:
@@ -619,8 +613,73 @@ def api_treasuries():
     if not _open():
         return jsonify(ok=False, error="The wallet isn't open yet."), 403
     pubs = request.args.get("pubs", "").split(",")
-    return jsonify(ok=True, items=[{"id": t["id"], "name": t["name"], "address": t["address"], "m": t["m"], "n": t["n"]}
-                                   for t in treasury.of_pubs(pubs)])
+    return jsonify(ok=True, items=[{"id": t["id"], "name": t["name"], "address": t["address"], "m": t["m"], "n": t["n"],
+                                    "purpose": t["purpose"], "moved": bool(t["moved_to"])} for t in treasury.of_pubs(pubs)])
+
+
+@bp.get("/api/paytags/<tag>")
+def api_paytag(tag):
+    from .. import paytags
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_coins")
+    row = paytags.get(tag)
+    if not row or not row["active"]:
+        return jsonify(ok=False, error="No one has that ÐTag."), 404
+    return jsonify(ok=True, **paytags.public(row))
+
+
+@bp.get("/api/paytags")
+def api_paytags_of():
+    from .. import paytags
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    address = (request.args.get("address") or "").strip()
+    if not is_address(address):
+        return jsonify(ok=False, error="Not a Dogecoin address."), 400
+    return jsonify(ok=True, items=paytags.of_address(address))
+
+
+@bp.post("/api/paytags/<action>")
+def api_paytag_act(action):
+    from .. import paytags
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_treasury")
+    body = request.get_json(silent=True) or {}
+    try:
+        if action == "claim":
+            r = paytags.claim(body)
+            audit("wallet.paytag.claim", "paytag", r["tag"])
+            return jsonify(ok=True, **r)
+        if action == "release":
+            paytags.release(body)
+            return jsonify(ok=True)
+    except (paytags.TagError, treasury.TreasuryError) as e:
+        return jsonify(ok=False, error=str(e)), 400
+    abort(404)
+
+
+@bp.post("/api/seller-payout")
+def api_seller_payout():
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_treasury")
+    body = request.get_json(silent=True) or {}
+    try:
+        shops = treasury.seller_payout(body)
+    except treasury.TreasuryError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    audit("seller.payout_address", "seller", ",".join(shops), address=body.get("address"))
+    return jsonify(ok=True, shops=shops)
+
+
+@bp.get("/api/treasuries/waiting")
+def api_treasuries_waiting():
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_coins")
+    return jsonify(ok=True, items=treasury.waiting(request.args.get("pubs", "").split(",")))
 
 
 @bp.post("/api/treasuries")
@@ -643,6 +702,132 @@ def api_treasury(tid):
     return jsonify(ok=True, **treasury.public(_treasury_or_404(tid)))
 
 
+@bp.post("/api/treasury-invites")
+def api_treasury_invite():
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_treasury")
+    try:
+        iid = treasury.invite(request.get_json(silent=True) or {})
+    except treasury.TreasuryError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    audit("wallet.treasury.invite", "treasury_invite", iid)
+    return jsonify(ok=True, **treasury.public_invite(treasury.get_invite(iid)))
+
+
+@bp.get("/api/treasury-invites/<iid>")
+def api_treasury_invite_get(iid):
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    inv = treasury.get_invite(iid)
+    if not inv:
+        abort(404)
+    return jsonify(ok=True, **treasury.public_invite(inv))
+
+
+@bp.post("/api/treasury-invites/<iid>/<action>")
+def api_treasury_invite_act(iid, action):
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_treasury")
+    inv, body = treasury.get_invite(iid), request.get_json(silent=True) or {}
+    if not inv or action not in ("join", "leave", "finish"):
+        abort(404)
+    try:
+        if action == "join":
+            treasury.join(inv, body)
+        elif action == "leave":
+            treasury.leave(inv, body)
+        else:
+            tid = treasury.finish(inv, body)
+            audit("wallet.treasury.create", "treasury", tid, invite=iid)
+    except treasury.TreasuryError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, **treasury.public_invite(treasury.get_invite(iid)))
+
+
+# ---------- shared wallets: a view-only page and a statement (for a partner or an accountant) ----------
+def _statement(t):
+    """Every payment in or out of the shared wallet, newest first, with what the members wrote for it."""
+    import datetime
+    sent = {p["txid"]: p for p in query("SELECT * FROM treasury_proposals WHERE treasury_id=? AND status='sent'", (t["id"],))}
+    names = {m["pub"]: m["name"] for m in query("SELECT pub, name FROM treasury_members WHERE treasury_id=?", (t["id"],))}
+    try:
+        hist = walletchain.history(t["address"], limit=200)
+    except ChainError:
+        hist = None
+    rows = []
+    for h in hist or []:
+        p = sent.get(h["txid"])
+        pays = json.loads(p["pays"]) if p else []
+        when = h.get("time") or ""
+        try:
+            when = datetime.datetime.fromisoformat(str(when).replace("Z", "+00:00")).strftime("%Y-%m-%d %H:%M UTC") if when else ""
+        except ValueError:
+            when = str(when)[:20]
+        signers = [names.get(r["pub"]) or r["pub"][:10] for r in query("SELECT pub FROM treasury_sigs WHERE proposal_id=?", (p["id"],))] if p else []
+        k = int(h["delta_koinu"])
+        rows.append({"date": when or "unconfirmed", "txid": h["txid"], "koinu_s": str(k), "amount": money.doge_str(abs(k)),
+                     "fee": money.doge_str(p["fee_koinu"]) if p else "", "to": ", ".join(x["address"] for x in pays),
+                     "memo": p["memo"] if p else "", "kind": p["kind"] if p else ("in" if k >= 0 else "out"), "signed_by": ", ".join(signers),
+                     "confirmations": h.get("confirmations", 0)})
+    return rows, hist is not None
+
+
+@bp.get("/shared/<tid>")
+def shared_view(tid):
+    if not _open():
+        abort(404)
+    t = _treasury_or_404(tid)
+    rows, ok = _statement(t)
+    balance, holds = None, []
+    try:
+        coins = walletchain.mark(walletchain.utxos(t["address"]))
+        balance = money.doge_str(sum(int(c["koinu"]) for c in coins))
+        ins = sum(1 for c in coins if c["inscriptions"] is True)
+        dunes = sum(1 for c in coins if c["dunes"] is True)
+        if ins:
+            holds.append(f"{ins} coin{'s' if ins > 1 else ''} with a Doginal")
+        if dunes:
+            holds.append(f"{dunes} coin{'s' if dunes > 1 else ''} with Dunes")
+    except ChainError:
+        pass
+    nxt = treasury.follow(t)
+    purpose = {"business": "Business", "dao": "DAO / group fund", "executive": "DOGExecutive", "escrow": "Deal (escrow)"}.get(t["purpose"], "Shared wallet")
+    resp = current_app.make_response(render_template("wallet/shared_view.html", t=t, rows=rows, balance=balance, holds=holds, csrf=csrf_token(),
+                                                     members=query("SELECT pub, name FROM treasury_members WHERE treasury_id=?", (t["id"],)),
+                                                     moved=nxt["id"] if nxt and nxt["id"] != t["id"] else None, purpose=purpose))
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
+@bp.get("/shared/<tid>/statement.csv")
+def shared_statement(tid):
+    import csv
+    import io
+    if not _open():
+        abort(404)
+    t = _treasury_or_404(tid)
+    rows, ok = _statement(t)
+    if not ok:
+        return jsonify(ok=False, error="Couldn't reach the Dogecoin network. Try again in a minute."), 503
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["date", "txid", "direction", "amount_doge", "network_fee_doge", "paid_to", "memo", "kind", "signed_by", "confirmations"])
+    for r in rows:
+        cells = [r["date"], r["txid"], "out" if r["koinu_s"].startswith("-") else "in", ("-" if r["koinu_s"].startswith("-") else "") + r["amount"],
+                 r["fee"], r["to"], r["memo"], r["kind"], r["signed_by"], r["confirmations"]]
+        # A spreadsheet must never run a member's memo as a formula.
+        w.writerow(["'" + c if isinstance(c, str) and c[:1] in ("=", "+", "-", "@", "\t", "\r") and not c.lstrip("-").replace(".", "", 1).isdigit() else c for c in cells])
+    resp = current_app.make_response(out.getvalue())
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "-" for ch in t["name"])[:40] or "shared-wallet"
+    resp.headers["Content-Type"] = "text/csv; charset=utf-8"
+    resp.headers["Content-Disposition"] = f'attachment; filename="{safe}-statement.csv"'
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @bp.post("/api/treasuries/<tid>/<action>")
 def api_treasury_act(tid, action):
     if not _open():
@@ -653,6 +838,10 @@ def api_treasury_act(tid, action):
         if action == "propose":
             pid = treasury.propose(t, body)
             audit("wallet.treasury.propose", "treasury", tid, proposal=pid)
+        elif action == "plan":
+            treasury.plan(t, body)
+        elif action == "unplan":
+            treasury.unplan(t, body)
         else:
             p = treasury.proposal(t, body.get("proposal") or 0)
             if not p:

@@ -255,3 +255,11 @@ export const treasuries = (pubs) => api(`/wallet/api/treasuries?pubs=${encodeURI
 export const treasury = (id) => api(`/wallet/api/treasuries/${encodeURIComponent(id)}`);
 export const createTreasury = (body) => post('/wallet/api/treasuries', body);
 export const treasuryAct = (id, action, body) => post(`/wallet/api/treasuries/${encodeURIComponent(id)}/${action}`, body);
+export const treasuryInvite = (body) => post('/wallet/api/treasury-invites', body);
+export const paytag = (tag) => api(`/wallet/api/paytags/${encodeURIComponent(tag.replace(/^@/, '').toLowerCase())}`);
+export const paytagsOf = (address) => api(`/wallet/api/paytags?address=${encodeURIComponent(address)}`);
+export const paytagAct = (action, body) => post(`/wallet/api/paytags/${action}`, body);
+export const sellerPayout = (body) => post('/wallet/api/seller-payout', body);
+export const waiting = (pubs) => api(`/wallet/api/treasuries/waiting?pubs=${encodeURIComponent(pubs.join(','))}`);
+export const invite = (id) => api(`/wallet/api/treasury-invites/${encodeURIComponent(id)}`);
+export const inviteAct = (id, action, body) => post(`/wallet/api/treasury-invites/${encodeURIComponent(id)}/${action}`, body);

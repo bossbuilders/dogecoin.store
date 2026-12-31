@@ -442,3 +442,71 @@ test('nodes pass on everything the wallet makes, small coins included', async ()
   travels((await W.buildPrep({ key: a, utxos: p2 })).hex, p2, 0, 'prep coins');
   travels((await W.buildPayment({ key: a, utxos: p2, to: [{ address: c.address, koinu: W.DUST }], opReturn: 'DSF:abc' })).hex, p2, 0, 'a payment with a message');
 });
+
+test('ÐAWG Protocol: world actions and issuer records are signed over the canonical form', async () => {
+  const k = await W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + 9), true));
+  const a = await W.signWorldAction(k, 'citizen.register', { name: 'Alice' }, 1, 1_800_000_000);
+  const { sig, ...body } = a;
+  assert.equal(body.by, k.address);
+  assert.ok(await W.verifyMessage(k.address, 'DOGE-ACTION:v1\n' + W.canon(body), sig));
+  assert.ok(!(await W.verifyMessage(k.address, 'DOGE-ACTION:v1\n' + W.canon({ ...body, name: 'Bob' }), sig)));
+  await assert.rejects(W.signWorldAction(k, 'x', {}, 0));
+  const r = await W.signIssuerRecord(k, { p: 'dawg', v: 1, op: 'key', world: 'w', new: k.address });
+  assert.ok(await W.verifyMessage(k.address, 'DAWG-1\n' + W.canon({ p: 'dawg', v: 1, op: 'key', world: 'w', new: k.address }), r.sig));
+  const batch = JSON.parse(W.actionBatch([a, a]));
+  assert.equal(batch.op, 'act');
+  assert.equal(W.actionFees({ default: 1_000_000, 'citizen.register': 100_000_000 }, batch.acts), 200_000_000n);
+});
+
+test('shared wallets: 1 to 15 people, a backup key, older OG Wallet scripts, moving everything', async () => {
+  const ks = await Promise.all(Array.from({ length: 16 }, () => W.generateKey()));
+  const pubs = ks.map((k) => W.hex(k.pub));
+  assert.equal(W.readMultisig(W.sharedScript({ m: 1, pubs: pubs.slice(0, 1) })).n, 1);
+  assert.equal(W.readMultisig(W.sharedScript({ m: 15, pubs: pubs.slice(0, 15) })).n, 15);
+  assert.throws(() => W.sharedScript({ m: 1, pubs }), /1 to 15/);
+  assert.throws(() => W.sharedScript({ m: 2, pubs: [pubs[0], pubs[0], pubs[1]] }), /twice/);
+  const rec = { pub: pubs[15], after: 5_300_000 };
+  const r13 = W.sharedScript({ m: 7, pubs: pubs.slice(0, 13), recovery: rec });
+  assert.ok(r13.length <= 520);
+  assert.deepEqual(W.readMultisig(r13).recovery, rec);
+  assert.throws(() => W.sharedScript({ m: 7, pubs: pubs.slice(0, 14), recovery: rec }), /1 to 13/);
+  assert.throws(() => W.sharedScript({ m: 1, pubs: pubs.slice(0, 2), recovery: { pub: pubs[0], after: 9 } }), /backup key must not/);
+  const sorted = [...pubs.slice(0, 3)].sort(), unsorted = [sorted[2], sorted[0], sorted[1]];
+  const legacy = W.concat([0x52], ...unsorted.map((p) => W.concat([33], W.unhex(p))), [0x53, 0xae]);
+  assert.equal(W.readMultisig(legacy).legacy, true);
+  assert.equal(W.readMultisig(W.multisigScript(unsorted, 2)).legacy, false);
+  assert.throws(() => W.readMultisig(W.concat(r13.slice(0, -1), [0x00])), /Not a shared/);
+  const r = W.multisigScript(pubs.slice(0, 3), 2), here = await W.multisigAddress(r);
+  const coins = [{ txid: 'aa'.repeat(32), vout: 0, koinu: 100_000n, inscriptions: true, dunes: false }];
+  await assert.rejects(W.buildMigration({ redeem: r, utxos: coins, toAddress: here }), /different address/);
+  await assert.rejects(W.buildMigration({ redeem: r, utxos: coins, toAddress: ks[0].address }), /plain coins/);
+  await assert.rejects(W.buildMigration({ redeem: r, utxos: [{ ...coins[0], disputed: true }], toAddress: ks[0].address }), /disagree/);
+});
+
+test('a shared wallet acts in DogeWorld: each member signs the same body', async () => {
+  const ks = await Promise.all([W.generateKey(), W.generateKey(), W.generateKey()]);
+  const r = W.sharedScript({ m: 2, pubs: ks.map((k) => W.hex(k.pub)) });
+  let a = await W.sharedWorldAction(r, 'ent.wallet', { charter: 'ab'.repeat(32) + 'i0', wallet: await W.multisigAddress(r) }, 1, 1_800_000_000);
+  assert.equal(a.by, await W.multisigAddress(r));
+  a = await W.signAsMember(a, ks[0]); a = await W.signAsMember(a, ks[2]);
+  assert.deepEqual(Object.keys(a.sigs).sort(), [W.hex(ks[0].pub), W.hex(ks[2].pub)].sort());
+  const { sigs, ...plain } = a;
+  for (const k of [ks[0], ks[2]]) assert.ok(await W.verifyMessage(k.address, W.actionMessage(plain), sigs[W.hex(k.pub)]));
+  await assert.rejects(W.signAsMember(a, await W.generateKey()), /isn’t one of/);
+});
+
+test('pay by name: a ÐTag only counts with its owner’s signature', async () => {
+  const a = await W.generateKey(), b = await W.generateKey(), c = await W.generateKey();
+  const row = { tag: 'doge-bakery', address: a.address, redeem: null, sigs: { [a.address]: await W.signMessage(a, W.paytagClaim('doge-bakery', a.address)) } };
+  assert.ok(await W.checkPaytag(row, '@Doge-Bakery'));
+  assert.ok(!(await W.checkPaytag(row, '@doge-bakerz')));                                   // another name
+  assert.ok(!(await W.checkPaytag({ ...row, address: b.address, sigs: { [b.address]: row.sigs[a.address] } }, '@doge-bakery')));
+  assert.ok(!(await W.checkPaytag({ ...row, sigs: { [a.address]: 'not base64!' } }, '@doge-bakery')));
+  const r = W.hex(W.sharedScript({ m: 2, pubs: [a, b, c].map((k) => W.hex(k.pub)) })), addr = await W.multisigAddress(r);
+  const sig = async (k) => W.signMessage(k, W.paytagClaim('farm', addr, r));
+  const one = { tag: 'farm', address: addr, redeem: r, sigs: { [W.hex(a.pub)]: await sig(a) } };
+  assert.ok(!(await W.checkPaytag(one, '@farm')));                                           // 1 of 2
+  const two = { ...one, sigs: { ...one.sigs, [W.hex(c.pub)]: await sig(c) } };
+  assert.ok(await W.checkPaytag(two, '@farm'));
+  assert.ok(!(await W.checkPaytag({ ...two, address: a.address }, '@farm')));                 // script isn't that address's
+});

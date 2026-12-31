@@ -70,3 +70,5 @@ body.dsw-hidden .amt,body.dsw-hidden #cf-sum dd,body.dsw-hidden .dsw-tx-a{filter
 body.dsw-hidden #tk-about dd,body.dsw-hidden #tk-sum dd{filter:blur(.45em);user-select:none}
 #tk-name{overflow-wrap:anywhere;font-size:clamp(1.4rem,7vw,2rem)}
 #tk-back{margin-top:.6rem}
+
+#in-dest:empty { display: none; }

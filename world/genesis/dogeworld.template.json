@@ -1,0 +1,98 @@
+{
+ "p": "dawg",
+ "v": 1,
+ "op": "genesis",
+ "world": "dogeworld",
+ "issuer": "SET-BEFORE-LAUNCH: the issuer address (offline key, 2-of-3 recommended)",
+ "fee_address": "SET-BEFORE-LAUNCH: the platform's fee address",
+ "start_height": "SET-BEFORE-LAUNCH: the first block the world reads",
+ "day_blocks": 1440,
+ "fees": {
+  "default": 1000000,
+  "citizen.register": 100000000,
+  "ent.register": 1000000
+ },
+ "industries": [
+  {
+   "code": "FOOD",
+   "name": "ÐFood"
+  },
+  {
+   "code": "TECH",
+   "name": "ÐTech"
+  },
+  {
+   "code": "RIDE",
+   "name": "ÐRide"
+  },
+  {
+   "code": "COMMERCE",
+   "name": "ÐCommerce"
+  },
+  {
+   "code": "PROPERTY",
+   "name": "ÐProperty"
+  },
+  {
+   "code": "ENERGY",
+   "name": "ÐEnergy"
+  },
+  {
+   "code": "MEDIA",
+   "name": "ÐMedia"
+  },
+  {
+   "code": "FINANCE",
+   "name": "ÐFinance"
+  },
+  {
+   "code": "EDUCATION",
+   "name": "ÐEducation"
+  },
+  {
+   "code": "HEALTHCARE",
+   "name": "ÐHealthcare"
+  },
+  {
+   "code": "MANUFACTURING",
+   "name": "ÐManufacturing"
+  },
+  {
+   "code": "AGRICULTURE",
+   "name": "ÐAgriculture"
+  },
+  {
+   "code": "CONSTRUCTION",
+   "name": "ÐConstruction"
+  },
+  {
+   "code": "TOURISM",
+   "name": "ÐTourism"
+  },
+  {
+   "code": "LOGISTICS",
+   "name": "ÐLogistics"
+  },
+  {
+   "code": "MINING",
+   "name": "ÐMining"
+  },
+  {
+   "code": "WATER",
+   "name": "ÐWater"
+  },
+  {
+   "code": "TELECOM",
+   "name": "ÐTelecom"
+  },
+  {
+   "code": "RESEARCH",
+   "name": "ÐResearch"
+  },
+  {
+   "code": "ENTERTAINMENT",
+   "name": "ÐEntertainment"
+  }
+ ],
+ "geography": "FILL FROM scripts/world_genesis.py (geography)"
+}

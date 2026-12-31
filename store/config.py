@@ -103,6 +103,7 @@ class Config:
     RATE_LIMITS = {
         "login": (10, 300),          # 10 per 5 min per IP
         "network_pair": (20, 3600),
+        "indexer_relay": (600, 600),
         "drop_save": (60, 3600),
         "wallet_inscribe": (600, 600),
         "network_claim": (240, 3600),
@@ -126,6 +127,7 @@ class Config:
         "wallet_coins": (120, 600),
         "wallet_send": (20, 600),
         "wallet_treasury": (120, 600),
+        "shared_relay": (2000, 600),     # OG Wallet's relay: every BossOS user arrives from BossOS's one server address
     }
 
     @classmethod
