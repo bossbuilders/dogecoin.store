@@ -6,7 +6,7 @@ import * as T from './tokens.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'treasury', 'token'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'tinvite', 'treasury', 'token'];
 let keys = null, idle = 0, pending = null, adding = false;
 
 function show(v) { for (const x of views) $('#v-' + x).classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
@@ -200,6 +200,8 @@ function afterUnlock() {
   if (st) return openStudio(st[1], st[2]);
   const t = location.hash.match(/^#trade=(new|[\w-]{6,40})$/);
   if (t) return openTrade(t[1] === 'new' ? null : t[1]);
+  const j = location.hash.match(/^#join=([\w-]{10,30})$/);
+  if (j) return openInvite(j[1]).catch((e) => { msg(e.message, true); show('home'); home(); });
   show('home'); home();
   openPayLink();
 }
@@ -1175,55 +1177,191 @@ async function listTreasuries() {
   const r = await V.treasuries([W.hex(keys.spend.pub)]), ul = $('#h-tlist'); ul.textContent = '';
   for (const t of r.items) {
     const li = document.createElement('li'); const b = document.createElement('button'); b.type = 'button'; b.className = 'linkbtn';
-    b.textContent = `${t.name} · ${t.m} of ${t.n}`; b.addEventListener('click', () => openTreasury(t.id)); li.appendChild(b); ul.appendChild(li);
+    b.textContent = `${t.name} · ${t.m} of ${t.n}${t.moved ? ' · moved' : ''}`; b.addEventListener('click', () => openTreasury(t.id)); li.appendChild(b); ul.appendChild(li);
   }
 }
-$('#h-tkey').addEventListener('click', () => $('#h-tkey-box').classList.toggle('hidden'));
-function tOtherRow() {
-  const d = document.createElement('div'); d.className = 'field dsw-tn';
-  d.innerHTML = '<label>Person’s name and key</label><input class="tn-n" maxlength="40" placeholder="Name"><input class="tn-k" spellcheck="false" autocomplete="off" placeholder="Key for shared wallets (66 characters)">';
-  d.querySelector('.tn-k').addEventListener('input', tPreview); $('#tn-others').appendChild(d); tM();
+// New shared wallet: an invite each person joins from their own wallet. tEditOf = the wallet being changed, if any.
+let tEditOf = null, iCurrent = null;
+const PURPOSE = { business: 'Business', dao: 'DAO / group fund', executive: 'DOGExecutive', escrow: 'Deal (escrow)', shared: 'Shared wallet' };
+function fillSelect(sel, from, to, pick, label = (k) => String(k)) {
+  const el = $(sel), cur = Number(el.value) || pick; el.textContent = '';
+  for (let k = from; k <= to; k++) { const o = document.createElement('option'); o.value = k; o.textContent = label(k); el.appendChild(o); }
+  el.value = String(Math.min(Math.max(cur, from), to));
 }
-function tKeys() { return [W.hex(keys.spend.pub), ...[...document.querySelectorAll('#tn-others .tn-k')].map((i) => i.value.trim().toLowerCase()).filter(Boolean)]; }
-function tM() {
-  const n = 1 + document.querySelectorAll('#tn-others .tn-k').length, sel = $('#tn-m'), cur = Number(sel.value) || 2; sel.textContent = '';
-  for (let m = 1; m <= n; m++) { const o = document.createElement('option'); o.value = m; o.textContent = `${m} of ${n}`; sel.appendChild(o); }
-  sel.value = String(Math.min(Math.max(cur, 2), n)); tPreview();
+function tnRules() {
+  const n = Number($('#tn-n').value) || 1;
+  fillSelect('#tn-m', 1, n, Math.min(2, n), (k) => `${k} of ${n}`);
+  const m = Number($('#tn-m').value);
+  fillSelect('#tn-em', m, n, m, (k) => (k === m ? `${k} of ${n} (same as payments)` : `${k} of ${n}`));
 }
-async function tPreview() {
-  try { const r = W.multisigScript(tKeys(), Number($('#tn-m').value)); $('#tn-preview').textContent = 'Address: ' + await W.multisigAddress(r); }
-  catch (e) { $('#tn-preview').textContent = tKeys().length > 1 ? e.message : ''; }
-}
-$('#tn-m').addEventListener('change', tPreview);
-$('#h-tnew').addEventListener('click', () => {
+function openNewShared(parent = null) {
   if (!keys.spend.compressed) return msg('This wallet’s key is an older (uncompressed) kind that shared wallets can’t use. Make a new account for it.', true);
-  $('#tn-me').textContent = W.hex(keys.spend.pub); $('#tn-others').textContent = ''; $('#tn-name').value = '';
-  tOtherRow(); tOtherRow(); show('tnew');
-});
-$('#tn-more').addEventListener('click', tOtherRow);
-$('#tn-back').addEventListener('click', () => { show('home'); home(); });
+  tEditOf = parent;
+  $('#tn-title').textContent = parent ? `Change “${parent.name}”` : 'New shared wallet';
+  $('#tn-edit-note').classList.toggle('hidden', !parent);
+  if (parent) $('#tn-edit-note').textContent = `Everyone in the new form joins again by invite, even people who stay. When everyone has joined, ${parent.edit_m} of ${parent.n} current members sign to move everything to it. People who leave don’t need to sign.`;
+  $('#tn-name').value = parent ? parent.name : ''; $('#tn-purpose').value = parent ? parent.purpose : 'business';
+  $('#tn-bk').value = parent?.recovery?.pub || ''; $('#tn-bd').value = '';
+  fillSelect('#tn-n', 1, W.SHARED_MAX, parent ? parent.n : 3);
+  tnRules(); if (parent) { $('#tn-m').value = String(parent.m); tnRules(); $('#tn-em').value = String(parent.edit_m); }
+  show('tnew');
+}
+$('#tn-n').addEventListener('change', tnRules); $('#tn-m').addEventListener('change', tnRules);
+$('#h-tkey').addEventListener('click', () => $('#h-tkey-box').classList.toggle('hidden'));
+$('#h-tnew').addEventListener('click', () => openNewShared());
+$('#tn-back').addEventListener('click', () => { if (tEditOf) openTreasury(tEditOf.id); else { show('home'); home(); } });
 $('#tn-go').addEventListener('click', (e) => busy(e.target, async () => {
-  const redeem = W.hex(W.multisigScript(tKeys(), Number($('#tn-m').value)));
-  const names = {}; for (const d of document.querySelectorAll('#tn-others .dsw-tn')) { const k = d.querySelector('.tn-k').value.trim().toLowerCase(); if (k) names[k] = d.querySelector('.tn-n').value.trim(); }
-  names[W.hex(keys.spend.pub)] = V.account().name;
-  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.create', redeem });
-  const r = await V.createTreasury({ redeem, pub: W.hex(keys.spend.pub), ts, sig, name: $('#tn-name').value.trim(), names });
-  openTreasury(r.id);
+  const n = Number($('#tn-n').value), m = Number($('#tn-m').value), em = Number($('#tn-em').value);
+  const bk = $('#tn-bk').value.trim().toLowerCase(), bd = $('#tn-bd').value;
+  let recovery = null;
+  if (bk || bd) {
+    if (!bk || !bd) throw new Error('A backup key needs both the key and the date it becomes usable.');
+    const after = Math.floor(new Date(bd + 'T00:00:00Z').getTime() / 1000);
+    if (!(after > Date.now() / 1000 + 86400)) throw new Error('Pick a date in the future for the backup key.');
+    if (n > W.SHARED_MAX_WITH_RECOVERY) throw new Error(`With a backup key, a shared wallet has at most ${W.SHARED_MAX_WITH_RECOVERY} people.`);
+    if (bk === W.hex(keys.spend.pub)) throw new Error('The backup key must be someone else’s, or a key kept apart: not your own member key.');
+    W.sharedScript({ m: 1, pubs: [W.hex(keys.spend.pub)], recovery: { pub: bk, after } });   // checks the key
+    recovery = { pub: bk, after };
+  }
+  const terms = { name: $('#tn-name').value.trim() || (tEditOf ? tEditOf.name : 'Shared wallet'), purpose: $('#tn-purpose').value, m, n,
+    edit_m: em === m ? null : em, recovery, parent: tEditOf ? tEditOf.id : null };
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.invite', ...terms });
+  const r = await V.treasuryInvite({ ...terms, pub: W.hex(keys.spend.pub), ts, sig, member_name: V.account().name });
+  location.hash = 'join=' + r.id;
+  await openInvite(r.id);
 }));
+
+// The invite: who joined, the link to send, and the address every wallet works out for itself.
+async function openInvite(id) {
+  const inv = await V.invite(id); iCurrent = inv;
+  show('tinvite');
+  const me = W.hex(keys.spend.pub), mine = inv.members.some((x) => x.pub === me);
+  $('#ti-name').textContent = inv.name;
+  $('#ti-rule').textContent = `${PURPOSE[inv.purpose] || 'Shared wallet'} · ${inv.n} ${inv.n === 1 ? 'person' : 'people'} · payments need ${inv.m} of ${inv.n}` +
+    (inv.edit_m && inv.edit_m !== inv.m ? ` · changes need ${inv.edit_m} of ${inv.n}` : '') +
+    (inv.recovery ? ` · backup key usable from ${new Date(inv.recovery.after * 1000).toISOString().slice(0, 10)}` : '') +
+    (inv.parent ? ' · this is a change to an existing shared wallet' : '');
+  const link = `${location.origin}/wallet/#join=${inv.id}`;
+  $('#ti-link').textContent = link;
+  try { const q = qrcode(0, 'M'); q.addData(link); q.make(); $('#ti-qr').src = q.createDataURL(5, 2); } catch { /* QR optional */ }
+  $('#ti-count').textContent = `Joined: ${inv.members.length} of ${inv.n}`;
+  const ul = $('#ti-members'); ul.textContent = '';
+  for (const x of inv.members) { const li = document.createElement('li'); li.textContent = `${x.name || 'Member'}${x.pub === me ? ' (you)' : ''} · ${x.pub.slice(0, 10)}…`; ul.appendChild(li); }
+  let address = null;
+  if (inv.members.length === inv.n) {
+    // Never take the server's word for the address: rebuild it from the keys that joined.
+    const r = W.sharedScript({ m: inv.m, pubs: inv.members.map((x) => x.pub), recovery: inv.recovery });
+    address = await W.multisigAddress(r);
+    if (W.hex(r) !== inv.redeem || address !== inv.address) throw new Error('The store’s address for this wallet doesn’t match the keys. Don’t use it, and tell us.');
+  }
+  $('#ti-addr').textContent = address ? `Address: ${address}` : '';
+  const open = !inv.treasury && inv.expires_at > Date.now() / 1000;
+  $('#ti-name-box').classList.toggle('hidden', !open || mine);
+  $('#ti-join').classList.toggle('hidden', !open || mine || inv.members.length >= inv.n);
+  $('#ti-finish').classList.toggle('hidden', !open || !mine || !address);
+  $('#ti-leave').classList.toggle('hidden', !open || !mine || inv.created_by === me);
+  if (inv.treasury) { $('#ti-addr').textContent += ' · made.'; }
+}
+$('#ti-join').addEventListener('click', (e) => busy(e.target, async () => {
+  if (!keys.spend.compressed) throw new Error('This wallet’s key is an older kind that shared wallets can’t use. Make a new account for it.');
+  const pub = W.hex(keys.spend.pub);
+  if (!confirm(`Join “${iCurrent.name}” with this wallet’s key? Payments from it will need ${iCurrent.m} of ${iCurrent.n} signatures.`)) return;
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.join', invite: iCurrent.id, pub });
+  await V.inviteAct(iCurrent.id, 'join', { pub, ts, sig, name: $('#ti-myname').value.trim() || V.account().name });
+  await openInvite(iCurrent.id); msg('Joined.');
+}));
+$('#ti-leave').addEventListener('click', (e) => busy(e.target, async () => {
+  const pub = W.hex(keys.spend.pub);
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.leave', invite: iCurrent.id, pub });
+  await V.inviteAct(iCurrent.id, 'leave', { pub, ts, sig }); await openInvite(iCurrent.id);
+}));
+$('#ti-finish').addEventListener('click', (e) => busy(e.target, async () => {
+  const pub = W.hex(keys.spend.pub);
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.finish', invite: iCurrent.id, address: iCurrent.address });
+  const r = await V.inviteAct(iCurrent.id, 'finish', { pub, ts, sig });
+  history.replaceState(null, '', location.pathname);
+  if (iCurrent.parent) { msg('The new form is made. Now the current members sign to move everything to it.'); return openTreasury(iCurrent.parent); }
+  openTreasury(r.treasury);
+}));
+$('#ti-refresh').addEventListener('click', (e) => busy(e.target, () => openInvite(iCurrent.id)));
+$('#ti-back').addEventListener('click', () => { history.replaceState(null, '', location.pathname); show('home'); home(); });
 $('#tr2-back').addEventListener('click', () => { tCurrent = null; show('home'); home(); });
 $('#tr2-refresh').addEventListener('click', (e) => busy(e.target, () => openTreasury(tCurrent.id)));
 async function openTreasury(id) {
   const t = await V.treasury(id); tCurrent = t;
   show('treasury');
   $('#tr2-name').textContent = t.name; $('#tr2-addr').textContent = t.address;
-  $('#tr2-rule').textContent = `Payments need ${t.m} of ${t.n} signatures.`;
+  // Check the server's description against the script itself before showing it.
+  const info = W.readMultisig(t.redeem);
+  if (await W.multisigAddress(t.redeem) !== t.address || info.m !== t.m || info.n !== t.n) throw new Error('This shared wallet’s details don’t match its script. Don’t use it, and tell us.');
+  t.recovery = info.recovery;
+  const me = W.hex(keys.spend.pub), member = info.pubs.includes(me), isBackup = info.recovery?.pub === me;
+  $('#tr2-rule').textContent = `${PURPOSE[t.purpose] || 'Shared wallet'} · payments need ${t.m} of ${t.n}` + (t.edit_m !== t.m ? ` · changes need ${t.edit_m} of ${t.n}` : '') + (info.legacy ? ' · made by an older OG Wallet' : '');
   const ml = $('#tr2-members'); ml.textContent = '';
-  for (const m of t.members) { const li = document.createElement('li'); li.textContent = `${m.name || 'Member'}${m.pub === W.hex(keys.spend.pub) ? ' (you)' : ''} · ${m.pub.slice(0, 10)}…`; ml.appendChild(li); }
+  for (const m of t.members) { const li = document.createElement('li'); li.textContent = `${m.name || 'Member'}${m.pub === me ? ' (you)' : ''} · ${m.pub.slice(0, 10)}…`; ml.appendChild(li); }
+  const unlock = info.recovery ? (info.recovery.after >= 500_000_000 ? new Date(info.recovery.after * 1000).toISOString().slice(0, 10) : `block ${info.recovery.after.toLocaleString()}`) : '';
+  $('#tr2-backup').textContent = info.recovery ? `Backup key ${info.recovery.pub.slice(0, 10)}…${isBackup ? ' (you)' : ''} can move everything from ${unlock}. Change the wallet before then to push the date back.` : 'No backup key.';
+  $('#tr2-moved').classList.toggle('hidden', !t.moved_to);
+  $('#tr2-moved').textContent = t.moved_to ? 'This shared wallet has moved to its new form. Anything still sent here can be moved by its old members.' : '';
+  $('#tr2-edit').classList.toggle('hidden', !member || !!t.moved_to);
+  $('#tr2-pay').classList.toggle('hidden', !member || !!t.moved_to);
+  $('#tr2-recover').classList.toggle('hidden', !isBackup);
+  $('#tr2-next').classList.toggle('hidden', !t.next || !member);
+  if (t.next) $('#tr2-next-text').textContent = `“${t.next.name}”: ${t.next.m} of ${t.next.n}, at ${t.next.address}. Moving everything needs ${t.edit_m} of ${t.n} current members to sign.`;
   const c = await V.coins(t.address); t.coins = c.coins;
   const total = c.coins.reduce((a, x) => a + BigInt(x.koinu), 0n);
   $('#tr2-bal').textContent = doge(total); showFiat('#tr2-fiat', total);
+  await renderAssets(t);
   await renderProposals(t);
 }
+// Everything the shared wallet holds: DOGE, Doginals, DRC-20, Dunes.
+async function renderAssets(t) {
+  const ul = $('#tr2-assets'); ul.textContent = '';
+  const line = (text, cls = '') => { const li = document.createElement('li'); li.textContent = text; if (cls) li.className = cls; ul.appendChild(li); };
+  const plain = t.coins.filter(W.spendable).reduce((a, x) => a + BigInt(x.koinu), 0n);
+  line(`${doge(plain)} spendable`);
+  const kept = t.coins.filter((x) => !W.spendable(x));
+  if (kept.length) line(`${kept.length} coin${kept.length > 1 ? 's' : ''} set aside because ${kept.length > 1 ? 'they' : 'it'} may hold a Doginal or tokens`, 'muted');
+  try {
+    const d = await V.doginals(t.address);
+    if (d.doginals.length) line(`${d.doginals.length} Doginal${d.doginals.length > 1 ? 's' : ''}`);
+  } catch { line('Doginals: can’t check right now', 'muted'); }
+  try {
+    const k = await V.tokens(t.address);
+    for (const b of k.drc20 || []) line(`${W.fromUnits(BigInt(b.total), b.decimals)} ${b.ticker} (DRC-20)`);
+    const dunes = new Map();
+    for (const c of k.dune_coins || []) for (const x of c.dunes) { const o = dunes.get(x.id) || { name: x.dune, decimals: x.decimals, amount: 0n }; o.amount += BigInt(x.amount); dunes.set(x.id, o); }
+    for (const o of dunes.values()) line(`${W.fromUnits(o.amount, o.decimals)} ${o.name} (Dunes)`);
+    t.drc20 = (k.drc20 || []).length;
+  } catch { t.drc20 = null; line('Tokens: can’t check right now', 'muted'); }
+}
+$('#tr2-edit').addEventListener('click', () => openNewShared(tCurrent));
+$('#tr2-move').addEventListener('click', (e) => busy(e.target, async () => {
+  const t = tCurrent;
+  if (t.drc20 && !confirm('This wallet holds DRC-20 tokens. They belong to the address, so a move doesn’t carry them: send them to the new address first, or they stay here (still controlled by the current members). Continue anyway?')) return;
+  const built = await W.buildMigration({ redeem: t.redeem, utxos: t.coins, toAddress: t.next.address });
+  if (!confirm(`Move everything from “${t.name}” to its new form?\n\n${t.next.address}\n${built.moved} coin(s) with Doginals or tokens, each kept on its own coin, and ${doge(built.plain)} DOGE.\nNetwork fee: ${doge(built.fee)}`)) return;
+  const me = W.hex(keys.spend.pub);
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.propose', treasury: t.address, unsigned: built.hex, kind: 'move' });
+  const r = await V.treasuryAct(t.id, 'propose', { unsigned: built.hex, pub: me, ts, sig, kind: 'move', fee_koinu: String(built.fee), memo: `Move to ${t.next.name}` });
+  const p = r.proposals[0];
+  await V.treasuryAct(t.id, 'sign', { proposal: p.id, pub: me, sigs: await W.signMultisig(p.unsigned, t.redeem, keys.spend) });
+  await openTreasury(t.id); msg(`Proposed and signed. It needs ${t.edit_m - 1} more member signature${t.edit_m > 2 ? 's' : ''}.`);
+}));
+$('#tr2-recover').addEventListener('click', (e) => busy(e.target, async () => {
+  const t = tCurrent, r = t.recovery, now = Math.floor(Date.now() / 1000);
+  if (r.after >= 500_000_000 && r.after > now - 7200) throw new Error('The backup key isn’t usable yet (Dogecoin counts time a little behind the clock).');
+  const built = await W.buildMigration({ redeem: t.redeem, utxos: t.coins, toAddress: keys.vault?.address || keys.spend.address, recover: true });
+  if (!confirm(`Use the backup key to move everything from “${t.name}” to your ${keys.vault ? 'vault' : 'wallet'}?\nNetwork fee: ${doge(built.fee)}`)) return;
+  const me = W.hex(keys.spend.pub);
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.propose', treasury: t.address, unsigned: built.hex, kind: 'recover' });
+  const pr = (await V.treasuryAct(t.id, 'propose', { unsigned: built.hex, pub: me, ts, sig, kind: 'recover', fee_koinu: String(built.fee), memo: 'Backup key' })).proposals[0];
+  const sigs = await W.signMultisig(pr.unsigned, t.redeem, keys.spend);
+  await V.treasuryAct(t.id, 'sign', { proposal: pr.id, pub: me, sigs });
+  const fin = await W.finishMultisig(pr.unsigned, t.redeem, { [me]: sigs });
+  await V.treasuryAct(t.id, 'send', { proposal: pr.id, hex: fin.hex });
+  await openTreasury(t.id); msg('Sent with the backup key.');
+}));
 // What a proposal really does, read from the transaction itself (not from the server's summary).
 async function readProposal(t, p) {
   const tx = W.parseTx(p.unsigned), byOut = new Map(t.coins.map((c) => [`${c.txid}:${c.vout}`, BigInt(c.koinu)]));
@@ -1242,14 +1380,14 @@ async function renderProposals(t) {
     const info = await readProposal(t, p).catch(() => null);
     const n = Object.keys(p.sigs).length;
     const head = document.createElement('b');
-    head.textContent = info ? info.pays.map((x) => `${doge(x.koinu)} → ${x.address}`).join(', ') : 'Unreadable payment';
+    head.textContent = (p.kind === 'move' ? 'Move everything: ' : p.kind === 'recover' ? 'Backup key: ' : '') + (info ? info.pays.map((x) => `${doge(x.koinu)} → ${x.address}`).join(', ') : 'Unreadable payment');
     const sub = document.createElement('span'); sub.className = 'small muted';
-    sub.textContent = ` ${p.memo ? '“' + p.memo + '” · ' : ''}${p.status === 'open' ? `${n} of ${t.m} signatures` : p.status}${info && info.fee != null ? ` · fee ${doge(info.fee)}` : ''}`;
+    sub.textContent = ` ${p.memo ? '“' + p.memo + '” · ' : ''}${p.status === 'open' ? `${n} of ${p.needs || t.m} signatures` : p.status}${info && info.fee != null ? ` · fee ${doge(info.fee)}` : ''}`;
     li.append(head, document.createElement('br'), sub);
     if (p.status === 'open') {
       const row = document.createElement('div'); row.className = 'dsw-actions';
       if (!p.sigs[me]) row.appendChild(btn('Sign', () => signProposal(t, p, info)));
-      if (n >= t.m) row.appendChild(btn('Send', () => sendProposal(t, p)));
+      if (n >= (p.needs || t.m)) row.appendChild(btn('Send', () => sendProposal(t, p)));
       row.appendChild(btn('Cancel', async () => {
         if (!confirm('Cancel this proposed payment?')) return;
         const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.cancel', treasury: t.address, proposal: p.id });
@@ -1258,7 +1396,7 @@ async function renderProposals(t) {
       li.appendChild(row);
       if (info && info.unknown) { const w = document.createElement('p'); w.className = 'small dsw-warn'; w.textContent = 'Some coins in this payment are already spent or unknown. It may fail; propose it again.'; li.appendChild(w); }
       if (info && info.fee != null && info.fee > W.KOINU) { const w = document.createElement('p'); w.className = 'small dsw-warn bad'; w.textContent = `Warning: this payment's network fee is ${doge(info.fee)}, far above normal. Don't sign it unless you're sure.`; li.appendChild(w); }
-    } else if (p.txid) { const a = document.createElement('a'); a.href = V.explorer(p.txid); a.target = '_blank'; a.rel = 'noopener'; a.className = 'small'; a.textContent = 'View payment'; li.appendChild(a); }
+    } else if (p.txid) { const a = document.createElement('a'); a.href = V.explorer(p.txid); a.target = '_blank'; a.rel = 'noopener'; a.className = 'small'; a.textContent = 'View payment'; li.append(' ', a); }
     ul.appendChild(li);
   }
 }
@@ -1268,6 +1406,7 @@ function btn(text, fn, ghost = false) {
 }
 async function signProposal(t, p, info) {
   if (!info) throw new Error('Can’t read this payment.');
+  if (p.kind === 'move' && (!t.next || info.pays.some((x) => x.address !== t.next.address))) throw new Error('This move doesn’t go to the shared wallet’s new form. Don’t sign it.');
   if (info.unknown) throw new Error('This payment uses coins the shared wallet no longer has. Ask for a new proposal.');
   const lines = info.pays.map((x) => `${doge(x.koinu)}${fiatText(x.koinu, ' ≈ ')} to ${x.address}`).join('\n');
   if (!confirm(`Sign this payment from “${t.name}”?\n\n${lines}\nNetwork fee: ${doge(info.fee)}`)) return;

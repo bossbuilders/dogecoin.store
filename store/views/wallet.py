@@ -230,7 +230,7 @@ def api_tokens():
     if not _tokens_open():
         return jsonify(ok=False, error="Tokens aren't open in ÐWallet yet."), 403
     address = (request.args.get("address") or "").strip()
-    if not is_p2pkh(address):
+    if not is_address(address):     # shared wallets (P2SH) hold Doginals and tokens too
         return jsonify(ok=False, error="Not a Dogecoin address."), 400
     rate_limit("wallet_coins")
     got = tokens.of(address)
@@ -245,7 +245,7 @@ def api_doginals():
     if not _open():
         return jsonify(ok=False, error="The wallet isn't open yet."), 403
     address = (request.args.get("address") or "").strip()
-    if not is_p2pkh(address):
+    if not is_address(address):     # shared wallets (P2SH) hold Doginals and tokens too
         return jsonify(ok=False, error="Not a Dogecoin address."), 400
     rate_limit("wallet_coins")
     try:
@@ -619,8 +619,8 @@ def api_treasuries():
     if not _open():
         return jsonify(ok=False, error="The wallet isn't open yet."), 403
     pubs = request.args.get("pubs", "").split(",")
-    return jsonify(ok=True, items=[{"id": t["id"], "name": t["name"], "address": t["address"], "m": t["m"], "n": t["n"]}
-                                   for t in treasury.of_pubs(pubs)])
+    return jsonify(ok=True, items=[{"id": t["id"], "name": t["name"], "address": t["address"], "m": t["m"], "n": t["n"],
+                                    "purpose": t["purpose"], "moved": bool(t["moved_to"])} for t in treasury.of_pubs(pubs)])
 
 
 @bp.post("/api/treasuries")
@@ -641,6 +641,50 @@ def api_treasury(tid):
     if not _open():
         return jsonify(ok=False, error="The wallet isn't open yet."), 403
     return jsonify(ok=True, **treasury.public(_treasury_or_404(tid)))
+
+
+@bp.post("/api/treasury-invites")
+def api_treasury_invite():
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_treasury")
+    try:
+        iid = treasury.invite(request.get_json(silent=True) or {})
+    except treasury.TreasuryError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    audit("wallet.treasury.invite", "treasury_invite", iid)
+    return jsonify(ok=True, **treasury.public_invite(treasury.get_invite(iid)))
+
+
+@bp.get("/api/treasury-invites/<iid>")
+def api_treasury_invite_get(iid):
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    inv = treasury.get_invite(iid)
+    if not inv:
+        abort(404)
+    return jsonify(ok=True, **treasury.public_invite(inv))
+
+
+@bp.post("/api/treasury-invites/<iid>/<action>")
+def api_treasury_invite_act(iid, action):
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_treasury")
+    inv, body = treasury.get_invite(iid), request.get_json(silent=True) or {}
+    if not inv or action not in ("join", "leave", "finish"):
+        abort(404)
+    try:
+        if action == "join":
+            treasury.join(inv, body)
+        elif action == "leave":
+            treasury.leave(inv, body)
+        else:
+            tid = treasury.finish(inv, body)
+            audit("wallet.treasury.create", "treasury", tid, invite=iid)
+    except treasury.TreasuryError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, **treasury.public_invite(treasury.get_invite(iid)))
 
 
 @bp.post("/api/treasuries/<tid>/<action>")
