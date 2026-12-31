@@ -88,11 +88,16 @@ const pubOf = (k) => W.hex(k.pub);
 const S = W.sharedScript({ m: 2, pubs: [pubOf(A), pubOf(B), pubOf(C)] }), S2 = W.sharedScript({ m: 2, pubs: [pubOf(A), pubOf(B), pubOf(D)] });
 const SB = W.sharedScript({ m: 1, pubs: [pubOf(D)], recovery: { pub: pubOf(K9), after: 5_300_000 } });
 const sAddr = await W.multisigAddress(S), s2Addr = await W.multisigAddress(S2), sbAddr = await W.multisigAddress(SB);
-const byShared = async (redeem, keys, a, extra = {}) => {
-  const body = { ...a, by: await W.multisigAddress(redeem), redeem: W.hex(redeem), ...extra };
-  const msg = W.actionMessage(body), sigs = {};
-  for (const k of keys) sigs[pubOf(k)] = await W.signMessage(k, msg);
-  return { ...body, sigs };
+// ÐWallet's own helpers: sharedWorldAction, then signAsMember by each member (an outsider's signature is added by hand)
+const byShared = async (redeem, keys, a) => {
+  const { action, nonce, ts, ...fields } = a;
+  let body = await W.sharedWorldAction(redeem, action, fields, nonce, ts);
+  const plain = { ...body };
+  for (const k of keys) {
+    body = W.readMultisig(redeem).pubs.includes(pubOf(k)) ? await W.signAsMember(body, k)
+      : { ...body, sigs: { ...(body.sigs || {}), [pubOf(k)]: await W.signMessage(k, W.actionMessage(plain)) } };
+  }
+  return body;
 };
 const sb = [];
 const sblock = (h, items) => sb.push({ h, hash: tx(100 + h - 100), t: T + (h - 100) * 60, items });

@@ -500,6 +500,19 @@ export async function signIssuerRecord(key, rec) {
   return { ...rec, sig: await signMessage(key, 'DAWG-1\n' + canon(rec)) };
 }
 export const actionBatch = (acts) => JSON.stringify({ p: 'dawg', v: 1, op: 'act', acts });
+// A world action by a shared wallet (a business, DAO or DOGExecutive acting as itself): every member signs the same
+// body, which includes the wallet's script; the engine counts it once M different members have signed.
+export async function sharedWorldAction(redeem, action, fields, nonce, ts = Math.floor(Date.now() / 1000)) {
+  const r = typeof redeem === 'string' ? unhex(redeem) : redeem;
+  readMultisig(r);
+  return { ...fields, action, by: await multisigAddress(r), nonce, redeem: hex(r), ts };
+}
+export async function signAsMember(body, key) {
+  const { pubs } = readMultisig(body.redeem), me = hex(key.pub);
+  if (!pubs.includes(me)) throw new Error('This key isn’t one of the shared wallet’s members.');
+  const { sigs = {}, ...plain } = body;
+  return { ...plain, sigs: { ...sigs, [me]: await signMessage(key, actionMessage(plain)) } };
+}
 export function actionFees(fees, acts) {
   return acts.reduce((t, a) => t + BigInt(fees[a.action] ?? fees.default), 0n);
 }

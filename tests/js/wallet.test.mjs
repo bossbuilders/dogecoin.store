@@ -482,3 +482,15 @@ test('shared wallets: 1 to 15 people, a backup key, older OG Wallet scripts, mov
   await assert.rejects(W.buildMigration({ redeem: r, utxos: coins, toAddress: ks[0].address }), /plain coins/);
   await assert.rejects(W.buildMigration({ redeem: r, utxos: [{ ...coins[0], disputed: true }], toAddress: ks[0].address }), /disagree/);
 });
+
+test('a shared wallet acts in DogeWorld: each member signs the same body', async () => {
+  const ks = await Promise.all([W.generateKey(), W.generateKey(), W.generateKey()]);
+  const r = W.sharedScript({ m: 2, pubs: ks.map((k) => W.hex(k.pub)) });
+  let a = await W.sharedWorldAction(r, 'ent.wallet', { charter: 'ab'.repeat(32) + 'i0', wallet: await W.multisigAddress(r) }, 1, 1_800_000_000);
+  assert.equal(a.by, await W.multisigAddress(r));
+  a = await W.signAsMember(a, ks[0]); a = await W.signAsMember(a, ks[2]);
+  assert.deepEqual(Object.keys(a.sigs).sort(), [W.hex(ks[0].pub), W.hex(ks[2].pub)].sort());
+  const { sigs, ...plain } = a;
+  for (const k of [ks[0], ks[2]]) assert.ok(await W.verifyMessage(k.address, W.actionMessage(plain), sigs[W.hex(k.pub)]));
+  await assert.rejects(W.signAsMember(a, await W.generateKey()), /isn’t one of/);
+});
