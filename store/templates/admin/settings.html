@@ -15,11 +15,18 @@
 </form>
 <div class="panel">
   <h2>Platform fees</h2>
-  {% if fee_to %}<p class="help">Fees go to <code>{{ fee_to }}</code>, paid by players straight from their ÐWallet. Inscription fees are inside each inscription and show on the chain, not here.</p>
+  {% if fee_to %}<p class="help">Fees go to <code>{{ fee_to }}</code>, paid by players straight from their ÐWallet. Inscription fees are listed further down.</p>
   {% else %}<p class="help">Fees are off: set a platform fee address (or a marketplace fee address) above.</p>{% endif %}
   {% if fees %}<table class="table"><thead><tr><th>When</th><th>What</th><th>Player</th><th>DOGE</th><th>Transaction</th></tr></thead><tbody>
   {% for f in fees %}<tr><td>{{ f.paid_at|when if f.paid_at else '' }}</td><td>{{ f.kind }}</td><td><code>{{ (f.wallet_address or '')[:10] }}…</code></td><td>{{ f.fee_koinu|doge }}</td><td><code>{{ (f.txid or '')[:12] }}…</code></td></tr>{% endfor %}
   </tbody></table>{% else %}<p class="help">No fees paid yet.</p>{% endif %}
+</div>
+<div class="panel">
+  <h2>Inscriptions</h2>
+  <p class="help">The last 50 made through ÐWallet. "Agreed to" is the version of the warning they ticked before sending. The files themselves aren't kept here.</p>
+  {% if made %}<table class="table"><thead><tr><th>When</th><th>Inscription</th><th>Wallet</th><th>Type</th><th>Size</th><th>Your part</th><th>Agreed to</th><th>Sent</th></tr></thead><tbody>
+  {% for i in made %}<tr><td>{{ i.created_at|when }}</td><td><code title="{{ i.id }}">{{ i.id[:12] }}…</code></td><td><code>{{ i.address[:10] }}…</code></td><td>{{ i.content_type }}</td><td>{{ '%.1f'|format(i.bytes / 1000) }} KB</td><td>Ð {{ i.fee_koinu|doge }}</td><td>{{ i.notice ~ ' (' ~ i.notice_lang ~ ')' if i.notice else '—' }}</td><td>{{ 'Yes' if i.sent_at else 'Not finished' }}</td></tr>{% endfor %}
+  </tbody></table>{% else %}<p class="help">None yet.</p>{% endif %}
 </div>
 <div class="panel">
   <h2>ÐWallet test link</h2>

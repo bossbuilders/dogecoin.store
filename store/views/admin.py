@@ -643,7 +643,7 @@ def settings_page():
     wallet_test = (f"https://{h}" if h else request.host_url.rstrip("/")) + "/wallet/?preview=" + preview_code()
     from .. import actionfees
     return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings(), wallet_test=wallet_test,
-                           fees=actionfees.collected(50), fee_to=actionfees.address())
+                           fees=actionfees.collected(50), fee_to=actionfees.address(), made=actionfees.inscriptions(50))
 
 
 def shipping_page(seller, endpoint):

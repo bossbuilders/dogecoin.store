@@ -100,7 +100,7 @@ def _fill(text):
         if m[1] == "market_fee":
             return f"{settings.get('market_fee_bps') / 100:g}"
         return str(settings.get(m[1]))
-    return re.sub(r"\{([a-z_]+)\}", value, text)
+    return re.sub(r"\{([a-z_0-9]+)\}", value, text)
 
 
 def read(a):

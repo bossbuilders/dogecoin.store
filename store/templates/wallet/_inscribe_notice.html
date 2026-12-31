@@ -1,0 +1,28 @@
+{# What people agree to before each inscription. Changing a word here needs a new INSCRIBE_NOTICE version in store/actionfees.py:
+   the record of each inscription says which version was ticked. A test checks this. #}
+<div class="dsw-card dsw-warn" id="in-notice">
+  <div class="dsw-row"><button class="btn sm ghost" type="button" data-in-lang="fr" lang="fr">Français</button><button class="btn sm ghost" type="button" data-in-lang="en">English</button></div>
+  <div id="in-notice-fr" lang="fr" class="hidden">
+    <b>Avant d’inscrire</b>
+    <ul class="small">
+      <li><b>C’est permanent.</b> Personne ne peut le modifier ni le supprimer, pas même nous.</li>
+      <li><b>C’est public.</b> N’y mettez pas de renseignements personnels, de mots de passe ni de clés.</li>
+      <li><b>Vous devez avoir le droit de le publier.</b> Aucun contenu illégal, ni aucune œuvre dont vous n’avez pas les droits.</li>
+      <li><b>Les frais ne sont pas remboursables</b> une fois l’envoi fait.</li>
+      <li><b>Cela pourrait ne jamais rien valoir.</b> Nous ne promettons aucune valeur de revente.</li>
+      <li class="hidden" data-in-private><b>Un fichier chiffré reste public pour toujours.</b> Si le code est divulgué, n’importe qui peut le lire.</li>
+    </ul>
+  </div>
+  <div id="in-notice-en">
+    <b>Before you inscribe</b>
+    <ul class="small">
+      <li><b>It’s permanent.</b> Nobody can edit or delete it, including us.</li>
+      <li><b>It’s public.</b> Don’t include private details, passwords or keys.</li>
+      <li><b>It must be yours to publish.</b> No illegal content, and no work you don’t have the rights to.</li>
+      <li><b>Fees aren’t refundable</b> once it’s sent.</li>
+      <li><b>It may never be worth anything.</b> We don’t promise a resale value.</li>
+      <li class="hidden" data-in-private><b>Encrypted files stay public forever.</b> If the code leaks, anyone can read it.</li>
+    </ul>
+  </div>
+  <label class="check"><input type="checkbox" id="in-agree"> <span id="in-agree-t" data-fr="Je comprends, et j’ai le droit de publier ceci." data-en="I understand, and I have the right to publish this.">I understand, and I have the right to publish this.</span></label>
+</div>

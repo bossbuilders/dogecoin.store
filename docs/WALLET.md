@@ -99,7 +99,16 @@ The core already signs marketplace listings (SIGHASH_SINGLE|ANYONECANPAY); the m
 ## Inscribing Dogecoin assets (Doginals) and platform fees
 
 - ÐWallet calls an inscription a **Dogecoin asset (a Doginal)**. Files can be up to **500 KB**. Anything over about 30 KB takes more than 25 chained transactions. Dogecoin nodes accept at most 25 unconfirmed transactions in a row, so ÐWallet sends 24, waits for a block, and carries on by itself (it retries every minute). Keep the tab open until it finishes.
-- **Platform fee:** each inscription pays the "Fee per inscription" (default Ð1) to the platform fee address. The fee is an extra output in the inscription's first transaction, so it's a single approval with no separate payment. The server refuses to broadcast an inscription chain that leaves the fee out.
+- **One price per inscription**, by file size, set in Admin (`inscribe_30_doge` to `inscribe_500_doge`: Ð1.50, 2.50, 5 and 8). The network's cost and the asset's
+  own Ð0.001 come out of it; what's left goes to the platform fee address as an extra output of the first transaction. One approval, and the store never
+  holds the money. If the network ever costs more than the price, the store gets nothing and the customer sees the network's cost. The server
+  refuses to begin an inscription that pays clearly too little; it can't know the wallet's exact cost, so it leaves about 10% room.
+- **Files over 500 KB and private files** still pay the network's cost plus "fee per part" (`fee_inscribe_doge`, Ð1) for each part and the manifest.
+- **Small first and last steps** pay more than the usual rate (`relayFee`). Since Core 1.14.6, nodes ask 0.01 DOGE extra for each output under
+  0.01 DOGE, and every step makes one. Without it those steps wouldn't be passed on.
+- **Warning:** the Inscribe button works only after the box under the warning is ticked (French or English, `_inscribe_notice.html`). The server refuses a
+  new inscription without the current version (`INSCRIBE_NOTICE`), and writes down the inscription's id, wallet, version, language, type, size and fee
+  (table `inscriptions`, Admin → Payments and settings). Change the wording, change the version. DRC-20 transfers don't need it.
 - **Other paid actions** (founding a DogeWorld city, building on a plot, placing an item) work like this. The store answers with a payment request. ÐWallet pays it with `OP_RETURN DSF:<token>`, and the store matches that payment when ÐWallet broadcasts it. Then the action runs with the details saved when the fee was requested. Each fee pays for one action only, and only for the player who asked for it. Removing an item is free.
 - **Admin:** Payments and settings has fields for "Platform fee address" and each fee in DOGE (0 turns that fee off). If the platform fee address is blank, the marketplace fee address is used. If both are blank, every fee is off. Paid fees are listed on the same page. The store never holds anyone's coins; fees go straight to the fee address.
 

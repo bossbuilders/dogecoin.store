@@ -369,3 +369,27 @@ test('moving to a new key puts loose Dunes on their own coin', async () => {
   const p = await W.buildSweep({ coins: [dog, { txid: rnd(), vout: 0, koinu: '900000000', inscriptions: false, dunes: false, address: a.address }, dune], keyOf: () => a, toSpend: s.address, toVault: v.address });
   assert.equal(W.parseTx(p.hex).vin[0].txid, dune.txid);
 });
+
+test('inscribing at one price: the customer pays it exactly, the network takes its cost, the store gets the rest', async () => {
+  const k = await W.generateKey(), store = (await W.generateKey()).address, prices = [[30000, '150000000'], [100000, '250000000']];
+  assert.deepEqual([1, 30000, 30001, 100000, 100001].map((n) => W.flatPrice(prices, n)), [150000000n, 150000000n, 250000000n, 250000000n, null]);
+  assert.equal(W.flatPrice([], 5), null);
+  const data = new Uint8Array(30000).fill(3), storeFee = { address: store, flat: 150000000n };
+  const coin = (v, i) => ({ txid: String(i + 1).padStart(64, '0'), vout: 0, koinu: String(v), inscriptions: false });
+  const q = W.inscriptionQuote({ contentType: 'image/png', data, storeFee });
+  const r = await W.buildInscription({ key: k, utxos: [coin(100n * W.KOINU, 0)], to: k.address, contentType: 'image/png', data, storeFee });
+  assert.deepEqual([q.total, q.fee, q.platformFee, q.txCount], [r.total, r.fee, r.platformFee, r.txCount]);
+  assert.equal(r.total, 150000000n);
+  // just enough works, a koinu less doesn't, and what's left is never a coin too small to travel
+  const tight = await W.buildInscription({ key: k, utxos: [coin(150000000n + W.DUST, 0)], to: k.address, contentType: 'image/png', data, storeFee });
+  assert.equal(W.parseTx(tight.hexes.at(-1)).vout[1].value, W.DUST);
+  await assert.rejects(W.buildInscription({ key: k, utxos: [coin(150000000n + W.DUST - 1n, 0)], to: k.address, contentType: 'image/png', data, storeFee }), /Not enough/);
+  // the network costs more than the price: the store gets nothing, and the quote says what it really costs
+  const low = { address: store, flat: 10000000n }, lq = W.inscriptionQuote({ contentType: 'image/png', data, storeFee: low });
+  const lr = await W.buildInscription({ key: k, utxos: [coin(100n * W.KOINU, 0)], to: k.address, contentType: 'image/png', data, storeFee: low });
+  assert.ok(lr.platformFee === 0n && lr.total === lq.total && lr.total > 30000000n && W.parseTx(lr.hexes[0]).vout.length === 2);
+});
+
+test('the time to inscribe: small files take a block, big ones wait for more, one after another', () => {
+  assert.deepEqual([[2], [24], [2, 2, 2], [25], [71], [71, 71], [349]].map(W.inscribeMinutes), [1, 1, 1, 3, 5, 8, 24]);
+});

@@ -10,6 +10,8 @@ from test_drops import SPEC, _clean, _save, _setup, CREATOR
 KOINU = 100_000_000
 FIX = json.load(open(__file__.replace("app/test_paid_actions.py", "fixtures/inscription_chain_fee.json")))
 
+NOTICE = {"version": "2026-12-30", "lang": "en"}
+
 
 def _settings(app, **kv):
     with app.app_context():
@@ -37,21 +39,15 @@ def _open_wallet(app):
     _settings(app, wallet_enabled=True)
 
 
-def test_inscription_must_include_the_platform_fee(app, client):
+def test_an_inscription_begun_before_the_flat_prices_still_finishes(app, client):
     _open_wallet(app)
-    post = lambda hexes: client.post("/wallet/api/inscribe", json={"hexes": hexes, "own": [FIX["spend"], FIX["vault"]]},
-                                     headers={"X-CSRF-Token": csrf(client)})
-    assert post(FIX["without_fee"]).status_code == 200           # no fee address set: fees are off
     _settings(app, fee_address=FIX["fee_address"])
-    r = post(FIX["without_fee"])
-    assert r.status_code == 400 and "platform fee" in r.json["error"] and r.json["fee_koinu"] == str(KOINU)
-    assert post(FIX["with_fee"]).status_code == 200
-    page = client.get("/wallet/").data.decode()
-    assert f'data-ins-fee="{KOINU}"' in page and FIX["fee_address"] in page and "Inscribe a Dogecoin asset" in page
-    _settings(app, fee_inscribe_doge="2")                       # admin raised it: 1 DOGE no longer enough
-    assert post(FIX["with_fee"]).status_code == 400
-    _settings(app, fee_inscribe_doge="0")
-    assert post(FIX["without_fee"]).status_code == 200
+    post = lambda hexes, **kw: client.post("/wallet/api/inscribe", json={"hexes": hexes, "own": [FIX["spend"], FIX["vault"]], **kw},
+                                           headers={"X-CSRF-Token": csrf(client)})
+    r = post(FIX["with_fee"], notice=NOTICE)                     # as a new one, the old DOGE 1 isn't enough
+    assert r.status_code == 400 and r.json["refused"] and "Nothing was sent" in r.json["error"]
+    assert post(FIX["without_fee"], began_before=True).status_code == 400
+    assert post(FIX["with_fee"], began_before=True).status_code == 200
 
 
 def test_big_files_wait_for_blocks(app, client, monkeypatch):
@@ -65,7 +61,7 @@ def test_big_files_wait_for_blocks(app, client, monkeypatch):
             from store.chain import ChainError
             raise ChainError("too-long-mempool-chain, too many unconfirmed ancestors [limit: 25]")
     monkeypatch.setattr(WV.walletchain, "broadcast", flaky)
-    r = client.post("/wallet/api/inscribe", json={"hexes": FIX["without_fee"], "own": [FIX["spend"], FIX["vault"]]},
+    r = client.post("/wallet/api/inscribe", json={"hexes": FIX["without_fee"], "own": [FIX["spend"], FIX["vault"]], "notice": NOTICE},
                     headers={"X-CSRF-Token": csrf(client)})
     assert r.status_code == 502 and r.json["waiting"] is True and r.json["sent"] == 2
     r = client.post("/wallet/api/inscribe", json={"hexes": FIX["without_fee"], "own": [FIX["spend"], FIX["vault"]], "start": 2},

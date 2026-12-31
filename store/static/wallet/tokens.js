@@ -10,7 +10,7 @@ export const units = (n, dec) => { const [a, b] = W.fromUnits(n, dec).split('.')
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 let app = null, state = null, held = [], open = null, ready = null;
-// app: { keys(), show(view), home(), msg(text, isError), doge(koinu), busy(button, fn), insFee(), sendChain(job), checkAddress(to), sent(txid) }
+// app: { keys(), show(view), home(), msg(text, isError), doge(koinu), busy(button, fn), insPrice(size), sendChain(job), checkAddress(to), sent(txid) }
 export function setup(a) {
   app = a;
   $('#tk-back').addEventListener('click', () => { open = ready = null; app.show('home'); app.home(); });
@@ -165,7 +165,7 @@ async function reviewDrc20(to, n) {
     if (busy.length) throw new Error(`Another ${r.name} send is still waiting for its block. Try again after that.`);
   }
   const c = await V.coins(spend.address), data = W.drc20Transfer(r.name, amt);
-  const b = await W.buildInscription({ key: spend, utxos: c.coins, to: r.key.address, contentType: 'text/plain;charset=utf-8', data, storeFee: app.insFee() });
+  const b = await W.buildInscription({ key: spend, utxos: c.coins, to: r.key.address, contentType: 'text/plain;charset=utf-8', data, storeFee: app.insPrice(data.length) });
   if (W.hex(W.readInscription(b.hexes).data) !== W.hex(data)) throw new Error('Self-check failed. Nothing was sent.');
   const step2 = W.feeFor(W.estimateSize(2, [new Uint8Array(25), new Uint8Array(25)])), left = V.summarize(c.coins).free - b.total;
   if (left < step2) throw new Error(`You need about ${app.doge(b.total + step2)} for both steps.`);
@@ -174,13 +174,13 @@ async function reviewDrc20(to, n) {
     const id = b.id;
     ready = null;
     plan(id, { ticker: r.name, amount: n.toString(), shown, to, from: r.key.address, at: Date.now() });
-    V.note((x) => { x.inscribing = { hexes: b.hexes, sent: 0, id, name: `${shown} ${r.name} to send` }; });
+    V.note((x) => { x.inscribing = { hexes: b.hexes, sent: 0, id, name: `${shown} ${r.name} to send`, token: true }; });
     try { await app.sendChain(V.notes().inscribing); } catch (e) { app.msg(`${e.message} Use “Finish the last inscription” on the home screen.`, true); return; }
     app.show('home'); await app.home();
     app.msg('Step 1 is done. Once it’s in a block (a minute or two), press “Send now” under Tokens. Nothing has left your wallet yet.');
   };
   const rows = [['You send', `${shown} ${r.name}`], ['To', to], ['Step 1: set aside', app.doge(b.total)]];
-  if (b.platformFee) rows.push(['Included platform fee', app.doge(b.platformFee)]);
+  if (b.platformFee) rows.push(['Included for Dogecoin.Store', app.doge(b.platformFee)]);
   return [...rows, ['Step 2: send', app.doge(step2)], ['Total cost (about)', app.doge(b.total + step2)]];
 }
 
