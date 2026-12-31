@@ -100,7 +100,7 @@
     <div class="dsw-card"><div class="dsw-row"><b>Activity</b><button class="btn sm ghost" id="h-history" type="button">See all</button></div>
       <ul class="dsw-tx" id="h-tx"></ul></div>
     <div class="dsw-card"><div class="dsw-row"><b>Shared wallets</b><button class="btn sm" id="h-tnew" type="button">New</button></div>
-      <span class="small muted">Wallets that need 2 of 3 people to sign, for business and DOGExecutive funds.</span>
+      <span class="small muted">For a business, a DAO, a DOGExecutive or a deal: 1 to 15 people, payments need the number of signatures you choose.</span>
       <ul class="dsw-list" id="h-tlist"></ul>
       <button class="linkbtn" id="h-tkey" type="button">My key for shared wallets</button>
       <div class="dsw-addr hidden" id="h-tkey-box"><code id="h-tkey-v"></code><button class="btn sm ghost" type="button" data-copy="h-tkey-v">Copy</button></div></div>
@@ -383,16 +383,40 @@
   </section>
 
   <section id="v-tnew" class="hidden">
-    <h1>New shared wallet</h1>
-    <p class="small muted">Everyone shares their “key for shared wallets” from their own ÐWallet (Home → Shared wallets). Nobody shares a private key. Payments need the number of signatures you choose.</p>
-    <div class="field"><label for="tn-name">Name</label><input id="tn-name" maxlength="60" placeholder="DOGExecutive treasury"></div>
-    <div class="field"><label>You</label><code id="tn-me" class="small"></code></div>
-    <div id="tn-others"></div>
-    <button class="btn sm ghost" id="tn-more" type="button">+ Add a person</button>
+    <h1 id="tn-title">New shared wallet</h1>
+    <p class="small muted">You send an invite. Each person joins from their own wallet (ÐWallet or OG Wallet), which proves the key is theirs. Nobody ever sees anyone else’s private key, and the store never holds the money.</p>
+    <p class="small dsw-warn hidden" id="tn-edit-note"></p>
+    <div class="field"><label for="tn-name">Name</label><input id="tn-name" maxlength="60" placeholder="Ðoge Bakery"></div>
+    <div class="field"><label for="tn-purpose">For</label><select id="tn-purpose">
+      <option value="business">A business</option><option value="dao">A DAO or group fund</option><option value="executive">A DOGExecutive</option>
+      <option value="escrow">A deal between people (escrow)</option><option value="shared">Something else</option></select></div>
+    <div class="field"><label for="tn-n">People (you included)</label><select id="tn-n"></select></div>
     <div class="field"><label for="tn-m">Signatures needed for a payment</label><select id="tn-m"></select></div>
-    <p class="small" id="tn-preview"></p>
-    <button class="btn block" id="tn-go" type="button">Create shared wallet</button>
+    <div class="field"><label for="tn-em">Signatures needed to change people or rules</label><select id="tn-em"></select>
+      <span class="small muted">Checked by ÐWallet, OG Wallet and DogeWorld. Dogecoin itself only checks the payment rule.</span></div>
+    <details class="field"><summary>Backup key (optional)</summary>
+      <p class="small muted">If the members can no longer sign, this one key can move everything after the date you set. Before that date it can do nothing. Renew (change the wallet) before then to push the date back.</p>
+      <label for="tn-bk">Backup key (66 characters, from “My key for shared wallets”)</label><input id="tn-bk" spellcheck="false" autocomplete="off">
+      <label for="tn-bd">Usable from</label><input id="tn-bd" type="date"></details>
+    <button class="btn block" id="tn-go" type="button">Create invite</button>
     <button class="btn ghost block" id="tn-back" type="button">Cancel</button>
+  </section>
+
+  <section id="v-tinvite" class="hidden">
+    <h1 id="ti-name">Invite</h1>
+    <p class="small muted" id="ti-rule"></p>
+    <div class="dsw-card"><b>Invite link</b><span class="small muted">Send it to each person. It works for 14 days.</span>
+      <div class="dsw-addr"><code id="ti-link"></code><button class="btn sm ghost" type="button" data-copy="ti-link">Copy</button></div>
+      <span class="small muted">For someone using OG Wallet: <code id="ti-link2"></code></span>
+      <img id="ti-qr" alt="Invite QR code" class="dsw-qr"></div>
+    <div class="dsw-card"><b id="ti-count">Joined</b><ul class="dsw-list small" id="ti-members"></ul></div>
+    <p class="small" id="ti-addr"></p>
+    <div class="field hidden" id="ti-name-box"><label for="ti-myname">Your name in this wallet</label><input id="ti-myname" maxlength="40"></div>
+    <button class="btn block hidden" id="ti-join" type="button">Join with this wallet</button>
+    <button class="btn block hidden" id="ti-finish" type="button">Finish: make the shared wallet</button>
+    <button class="btn ghost block hidden" id="ti-leave" type="button">Leave this invite</button>
+    <button class="btn ghost block" id="ti-refresh" type="button">Refresh</button>
+    <button class="btn ghost block" id="ti-back" type="button">Back</button>
   </section>
 
   <section id="v-treasury" class="hidden">
@@ -400,8 +424,15 @@
     <p class="small muted" id="tr2-rule"></p>
     <div class="dsw-card dsw-bal"><span class="muted small">Balance</span><b id="tr2-bal" class="amt">…</b><span class="small muted amt" id="tr2-fiat"></span>
       <div class="dsw-addr"><code id="tr2-addr"></code><button class="btn sm ghost" type="button" data-copy="tr2-addr">Copy</button></div></div>
-    <div class="dsw-card"><b>Members</b><ul class="dsw-list small" id="tr2-members"></ul></div>
-    <div class="dsw-card"><b>Propose a payment</b>
+    <p class="small dsw-warn hidden" id="tr2-moved"></p>
+    <div class="dsw-card hidden" id="tr2-next"><b>New form ready</b><p class="small" id="tr2-next-text"></p>
+      <button class="btn" id="tr2-move" type="button">Propose moving everything</button></div>
+    <div class="dsw-card"><b>Holds</b><ul class="dsw-list small" id="tr2-assets"></ul></div>
+    <div class="dsw-card"><b>Members</b><ul class="dsw-list small" id="tr2-members"></ul>
+      <p class="small muted" id="tr2-backup"></p>
+      <button class="btn sm ghost" id="tr2-edit" type="button">Change people or rules</button>
+      <button class="btn sm ghost hidden" id="tr2-recover" type="button">Use the backup key</button></div>
+    <div class="dsw-card" id="tr2-pay"><b>Propose a payment</b>
       <div class="field"><label for="tr2-to">To (Dogecoin address)</label><input id="tr2-to" autocomplete="off" spellcheck="false"></div>
       <div class="field"><label for="tr2-amt">Amount (DOGE)</label><input id="tr2-amt" inputmode="decimal" autocomplete="off"></div>
       <div class="field"><label for="tr2-memo">What it's for</label><input id="tr2-memo" maxlength="140"></div>

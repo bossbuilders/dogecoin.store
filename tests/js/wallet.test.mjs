@@ -456,4 +456,27 @@ test('ÐAWG Protocol: world actions and issuer records are signed over the canon
   const batch = JSON.parse(W.actionBatch([a, a]));
   assert.equal(batch.op, 'act');
   assert.equal(W.actionFees({ default: 1_000_000, 'citizen.register': 100_000_000 }, batch.acts), 200_000_000n);
+test('shared wallets: 1 to 15 people, a backup key, older OG Wallet scripts, moving everything', async () => {
+  const ks = await Promise.all(Array.from({ length: 16 }, () => W.generateKey()));
+  const pubs = ks.map((k) => W.hex(k.pub));
+  assert.equal(W.readMultisig(W.sharedScript({ m: 1, pubs: pubs.slice(0, 1) })).n, 1);
+  assert.equal(W.readMultisig(W.sharedScript({ m: 15, pubs: pubs.slice(0, 15) })).n, 15);
+  assert.throws(() => W.sharedScript({ m: 1, pubs }), /1 to 15/);
+  assert.throws(() => W.sharedScript({ m: 2, pubs: [pubs[0], pubs[0], pubs[1]] }), /twice/);
+  const rec = { pub: pubs[15], after: 5_300_000 };
+  const r13 = W.sharedScript({ m: 7, pubs: pubs.slice(0, 13), recovery: rec });
+  assert.ok(r13.length <= 520);
+  assert.deepEqual(W.readMultisig(r13).recovery, rec);
+  assert.throws(() => W.sharedScript({ m: 7, pubs: pubs.slice(0, 14), recovery: rec }), /1 to 13/);
+  assert.throws(() => W.sharedScript({ m: 1, pubs: pubs.slice(0, 2), recovery: { pub: pubs[0], after: 9 } }), /backup key must not/);
+  const sorted = [...pubs.slice(0, 3)].sort(), unsorted = [sorted[2], sorted[0], sorted[1]];
+  const legacy = W.concat([0x52], ...unsorted.map((p) => W.concat([33], W.unhex(p))), [0x53, 0xae]);
+  assert.equal(W.readMultisig(legacy).legacy, true);
+  assert.equal(W.readMultisig(W.multisigScript(unsorted, 2)).legacy, false);
+  assert.throws(() => W.readMultisig(W.concat(r13.slice(0, -1), [0x00])), /Not a shared/);
+  const r = W.multisigScript(pubs.slice(0, 3), 2), here = await W.multisigAddress(r);
+  const coins = [{ txid: 'aa'.repeat(32), vout: 0, koinu: 100_000n, inscriptions: true, dunes: false }];
+  await assert.rejects(W.buildMigration({ redeem: r, utxos: coins, toAddress: here }), /different address/);
+  await assert.rejects(W.buildMigration({ redeem: r, utxos: coins, toAddress: ks[0].address }), /plain coins/);
+  await assert.rejects(W.buildMigration({ redeem: r, utxos: [{ ...coins[0], disputed: true }], toAddress: ks[0].address }), /disagree/);
 });

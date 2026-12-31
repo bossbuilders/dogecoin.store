@@ -748,44 +748,120 @@ export async function buildDuneSend({ holdKey, coins, id, amount, to, payKey, pa
   return { hex: raw, txid: await txid(unhex(raw)), fee: inside + fees - need - (left >= DUST ? left : 0n), coins: use.length };
 }
 
-// ---------- multisig treasuries (M of N, P2SH, legacy) ----------
-// Public keys are sorted (BIP67) so every member builds the same address from the same keys in any order.
-export function multisigScript(pubsHex, m) {
-  const pubs = [...new Set(pubsHex.map((p) => p.toLowerCase()))].sort();
-  if (pubs.length < 2 || pubs.length > 15) throw new Error('A shared wallet needs 2 to 15 keys.');
-  if (!(m >= 1 && m <= pubs.length)) throw new Error('Signatures needed must be between 1 and the number of keys.');
-  for (const p of pubs) { if (!/^(02|03)[0-9a-f]{64}$/.test(p)) throw new Error('Each key must be a compressed public key (66 hex characters).'); secp.Point.fromHex(p); }
-  return concat([0x50 + m], ...pubs.map((p) => push(unhex(p))), [0x50 + pubs.length, 0xae]);
+// ---------- shared wallets (M of N, P2SH, legacy) ----------
+// One standard for ÐWallet and OG Wallet (docs/protocol/SHARED-WALLETS.md):
+//   plain:     OP_m <keys sorted, BIP67> OP_n CHECKMULTISIG                       1 to 15 keys
+//   recovery:  IF OP_m <keys> OP_n CHECKMULTISIG ELSE <after> CLTV DROP <backup key> CHECKSIG ENDIF    1 to 13 keys
+// The backup key can move the coins alone once `after` (a block height, or a time from 500,000,000) has passed.
+// Members keep it from ever being used by renewing (an edit) before then. Older BossOS treasuries, whose keys
+// weren't sorted, are read and spent as they are (`legacy: true`); new ones are always sorted.
+export const SHARED_MAX = 15, SHARED_MAX_WITH_RECOVERY = 13;
+const LOCK_TIME_MIN = 1;
+function checkPub(p) {
+  if (!/^(02|03)[0-9a-f]{64}$/.test(p)) throw new Error('Each key must be a compressed public key (66 hex characters).');
+  secp.Point.fromHex(p);
 }
-export function readMultisig(redeem) {
-  const r = typeof redeem === 'string' ? unhex(redeem) : redeem;
-  const m = r[0] - 0x50, n = r[r.length - 2] - 0x50, pubs = [];
-  let o = 1; while (o < r.length - 2) { const l = r[o]; pubs.push(hex(r.slice(o + 1, o + 1 + l))); o += 1 + l; }
-  if (r[r.length - 1] !== 0xae || pubs.length !== n || m < 1 || m > n) throw new Error('Not a multisig script.');
+function scriptNum(n) {                                 // minimal CScriptNum, positive
+  if (!Number.isSafeInteger(n) || n < LOCK_TIME_MIN || n > 0xffffffff) throw new Error('That unlock time isn’t valid.');
+  const out = []; let v = n;
+  while (v > 0) { out.push(v & 0xff); v = Math.floor(v / 256); }
+  if (out[out.length - 1] & 0x80) out.push(0);
+  return Uint8Array.from(out);
+}
+function readNum(b) { let v = 0; for (let i = b.length - 1; i >= 0; i--) v = v * 256 + b[i]; return v; }
+export function sharedScript({ m, pubs: pubsHex, recovery = null }) {
+  const pubs = [...new Set(pubsHex.map((p) => String(p).toLowerCase()))].sort();
+  const most = recovery ? SHARED_MAX_WITH_RECOVERY : SHARED_MAX;
+  if (pubs.length < 1 || pubs.length > most) throw new Error(`A shared wallet has 1 to ${most} people${recovery ? ' when it has a backup key' : ''}.`);
+  if (pubs.length !== pubsHex.length) throw new Error('The same key is in the list twice.');
+  if (!(Number.isInteger(m) && m >= 1 && m <= pubs.length)) throw new Error('Signatures needed must be between 1 and the number of people.');
+  pubs.forEach(checkPub);
+  const multi = concat([0x50 + m], ...pubs.map((p) => push(unhex(p))), [0x50 + pubs.length, 0xae]);
+  if (!recovery) return multi;
+  const rp = String(recovery.pub || '').toLowerCase(); checkPub(rp);
+  if (pubs.includes(rp)) throw new Error('The backup key must not be one of the members’ keys.');
+  return concat([0x63], multi, [0x67], push(scriptNum(recovery.after)), [0xb1, 0x75], push(unhex(rp)), [0xac, 0x68]);
+}
+export function multisigScript(pubsHex, m) { return sharedScript({ m, pubs: pubsHex }); }
+function readMulti(r, o, end) {
+  const m = r[o] - 0x50, n = r[end - 2] - 0x50, pubs = [];
+  let k = o + 1; while (k < end - 2) { const l = r[k]; if (l !== 33 && l !== 65) throw new Error('Not a shared-wallet script.'); pubs.push(hex(r.slice(k + 1, k + 1 + l))); k += 1 + l; }
+  if (k !== end - 2 || r[end - 1] !== 0xae || pubs.length !== n || !(m >= 1 && m <= n && n <= 16)) throw new Error('Not a shared-wallet script.');
   return { m, n, pubs };
 }
+// { m, n, pubs, recovery: {pub, after} | null, legacy } for any shared wallet ÐWallet or OG Wallet made.
+export function readMultisig(redeem) {
+  const r = typeof redeem === 'string' ? unhex(redeem) : redeem;
+  if (r.length > 520) throw new Error('Not a shared-wallet script.');
+  let base, recovery = null;
+  if (r[0] === 0x63) {
+    let k = 2; while (k < r.length && r[k] === 33) k += 34;   // OP_IF, OP_m, then the members' keys
+    if (r[k + 1] !== 0xae || r[k + 2] !== 0x67) throw new Error('Not a shared-wallet script.');
+    const at = k + 2;
+    base = readMulti(r, 1, at);
+    let o = at + 1; const nl = r[o]; if (!(nl >= 1 && nl <= 5)) throw new Error('Not a shared-wallet script.');
+    const after = readNum(r.slice(o + 1, o + 1 + nl)); o += 1 + nl;
+    if (r[o] !== 0xb1 || r[o + 1] !== 0x75 || r[o + 2] !== 33 || r[o + 36] !== 0xac || r[o + 37] !== 0x68 || o + 38 !== r.length) throw new Error('Not a shared-wallet script.');
+    recovery = { pub: hex(r.slice(o + 3, o + 36)), after };
+    if (hex(sharedScript({ m: base.m, pubs: base.pubs, recovery })) !== hex(r)) throw new Error('Not a shared-wallet script.');
+  } else base = readMulti(r, 0, r.length);
+  const legacy = recovery ? false : base.pubs.some((p, i) => i && p < base.pubs[i - 1]) || base.pubs.some((p) => p.length !== 66);
+  return { ...base, recovery, legacy };
+}
 export async function multisigAddress(redeem) { return b58check(concat([NET.p2sh], await hash160(typeof redeem === 'string' ? unhex(redeem) : redeem))); }
-const msInputSize = (m, n) => 41 + 1 + m * 74 + 3 + 3 + n * 34;
+// Input size when signed: M signatures (or the one backup signature), a branch byte with a backup key, the script.
+function msInputSize(r, recover = false) {
+  const { m } = readMultisig(r), len = r.length + (r.length < 0x4c ? 1 : r.length <= 0xff ? 2 : 3);
+  const sigs = recover ? 74 : 1 + m * 74, branch = readMultisig(r).recovery ? 1 : 0;
+  const script = sigs + branch + len;
+  return 41 + (script < 0xfd ? 1 : 3) + script;
+}
+const asRedeem = (redeem) => (typeof redeem === 'string' ? unhex(redeem) : redeem);
 // Unsigned payment from the shared wallet; change returns to the shared address.
-export async function buildMultisigPayment({ redeem, utxos, to, feePerKb = FEE_PER_KB }) {
-  const { m, n } = readMultisig(redeem), self = await multisigAddress(redeem);
+// recover: the backup key moves the coins (needs the unlock time to have passed).
+export async function buildMultisigPayment({ redeem, utxos, to, feePerKb = FEE_PER_KB, recover = false, locktime = 0 }) {
+  const r = asRedeem(redeem), info = readMultisig(r), self = await multisigAddress(r);
+  if (recover && !info.recovery) throw new Error('This shared wallet has no backup key.');
   const outs = [];
   for (const t of to) { const v = BigInt(t.koinu); if (v < DUST) throw new Error('Amounts under 0.01 DOGE can’t be sent'); outs.push({ value: v, script: await scriptFor(t.address) }); }
   const need = outs.reduce((a, o) => a + o.value, 0n), change = await scriptFor(self);
   const coins = utxos.filter(spendable).map((u) => ({ ...u, v: BigInt(u.koinu) })).sort((a, b) => (b.v > a.v ? 1 : b.v < a.v ? -1 : 0));
   const picked = []; let have = 0n, fee = 0n;
-  const size = (k) => 10 + k * msInputSize(m, n) + [...outs.map((o) => o.script), change].reduce((a, s) => a + 9 + s.length, 0);
+  const size = (k) => 10 + k * msInputSize(r, recover) + [...outs.map((o) => o.script), change].reduce((a, s) => a + 9 + s.length, 0);
   for (const c of coins) { picked.push(c); have += c.v; fee = feeFor(size(picked.length), feePerKb); if (have >= need + fee) break; }
   if (have < need + fee) throw new Error('The shared wallet doesn’t have enough spendable DOGE.');
   let left = have - need - fee; const vout = [...outs];
   if (left >= DUST) vout.push({ value: left, script: change }); else { fee += left; left = 0n; }
-  const tx = { version: 1, locktime: 0, vin: picked.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0), sequence: 0xffffffff })), vout };
+  const lock = recover ? info.recovery.after : locktime;
+  const tx = { version: 1, locktime: lock, vin: picked.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0), sequence: recover || locktime ? 0xfffffffe : 0xffffffff })), vout };
   return { hex: hex(serialize(tx)), fee, sent: need, inputs: picked.length };
 }
-// One member's signatures: one per input, hex DER + sighash byte.
+// Everything in the shared wallet moves to `toAddress` (an edit: new people or a new rule). Coins that hold, or may
+// hold, a Doginal or Dunes come first, each paid to an output of exactly its own size, so every Doginal lands on its
+// own coin at the new address and Dunes go to the first output, which is also the new address. Plain DOGE pays the fee.
+export async function buildMigration({ redeem, utxos, toAddress, feePerKb = FEE_PER_KB, recover = false }) {
+  const r = asRedeem(redeem), info = readMultisig(r), dest = await scriptFor(toAddress);
+  if (toAddress === await multisigAddress(r)) throw new Error('The new shared wallet must have a different address.');
+  if (recover && !info.recovery) throw new Error('This shared wallet has no backup key.');
+  if (utxos.some((u) => u.disputed)) throw new Error('Indexers disagree about one of the coins. Try again later.');
+  const keep = utxos.filter((u) => !spendable(u) || BigInt(u.koinu) < DUST || u.inscriptions !== false || u.dunes !== false);
+  const plain = utxos.filter((u) => !keep.includes(u));
+  if (!utxos.length) throw new Error('The shared wallet is empty: there is nothing to move.');
+  const ins = [...keep, ...plain], vout = keep.map((u) => ({ value: BigInt(u.koinu), script: dest }));
+  const plainSum = plain.reduce((a, u) => a + BigInt(u.koinu), 0n);
+  const size = 10 + ins.length * msInputSize(r, recover) + (vout.length + 1) * (9 + dest.length);
+  const fee = feeFor(size, feePerKb);
+  if (plainSum < fee + DUST) throw new Error(`Moving needs at least ${fmt(fee + DUST)} DOGE of plain coins in the shared wallet for the network fee. Add some, then try again.`);
+  vout.push({ value: plainSum - fee, script: dest });
+  const lock = recover ? info.recovery.after : 0;
+  const tx = { version: 1, locktime: lock, vin: ins.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0), sequence: recover ? 0xfffffffe : 0xffffffff })), vout };
+  return { hex: hex(serialize(tx)), fee, moved: keep.length, plain: plainSum - fee, inputs: ins.length };
+}
+const fmt = (k) => { const s = String(k).padStart(9, '0'); return (s.slice(0, -8) + '.' + s.slice(-8)).replace(/\.?0+$/, ''); };
+// One member's (or the backup key's) signatures: one per input, hex DER + sighash byte.
 export async function signMultisig(unsignedHex, redeem, key) {
-  const r = typeof redeem === 'string' ? unhex(redeem) : redeem, tx = parseTx(unsignedHex);
-  if (!readMultisig(r).pubs.includes(hex(key.pub))) throw new Error('This key isn’t one of the shared wallet’s keys.');
+  const r = asRedeem(redeem), tx = parseTx(unsignedHex), info = readMultisig(r), me = hex(key.pub);
+  if (!info.pubs.includes(me) && info.recovery?.pub !== me) throw new Error('This key isn’t one of the shared wallet’s keys.');
   const sigs = [];
   for (let i = 0; i < tx.vin.length; i++) {
     const h = await sighash(tx, i, r);
@@ -794,7 +870,7 @@ export async function signMultisig(unsignedHex, redeem, key) {
   return sigs;
 }
 export async function checkMultisigSigs(unsignedHex, redeem, pub, sigs) {
-  const r = typeof redeem === 'string' ? unhex(redeem) : redeem, tx = parseTx(unsignedHex);
+  const r = asRedeem(redeem), tx = parseTx(unsignedHex);
   if (!Array.isArray(sigs) || sigs.length !== tx.vin.length) return false;
   for (let i = 0; i < tx.vin.length; i++) {
     const s = unhex(sigs[i]); if (s[s.length - 1] !== SIGHASH.ALL) return false;
@@ -803,13 +879,19 @@ export async function checkMultisigSigs(unsignedHex, redeem, pub, sigs) {
   return true;
 }
 // sigsByPub: { pubHex: [sig per input] }. Uses the first M valid signers in the script's key order.
+// With a backup key: the members' branch adds OP_1; the backup key alone signs with OP_0 once the time has passed.
 export async function finishMultisig(unsignedHex, redeem, sigsByPub) {
-  const r = typeof redeem === 'string' ? unhex(redeem) : redeem, { m, pubs } = readMultisig(r), tx = parseTx(unsignedHex);
-  const ok = [];
-  for (const p of pubs) if (sigsByPub[p] && await checkMultisigSigs(unsignedHex, r, p, sigsByPub[p])) ok.push(p);
-  if (ok.length < m) throw new Error(`Needs ${m} signatures; ${ok.length} so far.`);
-  const use = ok.slice(0, m);
-  tx.vin.forEach((x, i) => { x.script = concat([0x00], ...use.map((p) => push(unhex(sigsByPub[p][i]))), push(r)); });
+  const r = asRedeem(redeem), { m, pubs, recovery } = readMultisig(r), tx = parseTx(unsignedHex);
+  if (recovery && sigsByPub[recovery.pub] && await checkMultisigSigs(unsignedHex, r, recovery.pub, sigsByPub[recovery.pub])) {
+    if (tx.locktime < recovery.after || tx.vin.some((x) => x.sequence === 0xffffffff)) throw new Error('A backup-key payment must carry the unlock time.');
+    tx.vin.forEach((x, i) => { x.script = concat(push(unhex(sigsByPub[recovery.pub][i])), [0x00], push(r)); });
+  } else {
+    const ok = [];
+    for (const p of pubs) if (sigsByPub[p] && await checkMultisigSigs(unsignedHex, r, p, sigsByPub[p])) ok.push(p);
+    if (ok.length < m) throw new Error(`Needs ${m} signature${m > 1 ? 's' : ''}; ${ok.length} so far.`);
+    const use = ok.slice(0, m);
+    tx.vin.forEach((x, i) => { x.script = concat([0x00], ...use.map((p) => push(unhex(sigsByPub[p][i]))), recovery ? [0x51] : [], push(r)); });
+  }
   const raw = serialize(tx);
   return { hex: hex(raw), txid: await txid(raw) };
 }

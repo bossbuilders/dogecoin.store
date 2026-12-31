@@ -342,3 +342,18 @@ def broadcast(raw_hex):
         return d["tx"]["hash"]
     errors.append(str(d.get("error") or f"HTTP {r.status_code}")[:300])
     raise ChainError("; ".join(errors))
+
+
+def mark(coins):
+    """Say on each coin whether it holds a Doginal (`inscriptions`) or Dunes (`dunes`): True, False or None (nobody
+    could tell). The first 120 are asked about; the rest are "don't know"."""
+    for c in coins[:120]:
+        on = output_info(c["txid"], c["vout"])
+        c["inscriptions"] = None if on is None else bool(on["ids"])
+        c["dunes"] = None if on is None or on["dunes"] is None else bool(on["dunes"])
+        if on is None and disputed(c["txid"], c["vout"]):
+            c["disputed"] = True
+    for c in coins[120:]:
+        c["inscriptions"] = c["dunes"] = None
+    return coins
+

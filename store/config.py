@@ -127,6 +127,7 @@ class Config:
         "wallet_coins": (120, 600),
         "wallet_send": (20, 600),
         "wallet_treasury": (120, 600),
+        "shared_relay": (2000, 600),     # OG Wallet's relay: every BossOS user arrives from BossOS's one server address
     }
 
     @classmethod
