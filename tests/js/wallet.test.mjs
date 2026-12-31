@@ -384,6 +384,9 @@ test('inscribing at one price: the customer pays it exactly, the network takes i
   const tight = await W.buildInscription({ key: k, utxos: [coin(150000000n + W.DUST, 0)], to: k.address, contentType: 'image/png', data, storeFee });
   assert.equal(W.parseTx(tight.hexes.at(-1)).vout[1].value, W.DUST);
   await assert.rejects(W.buildInscription({ key: k, utxos: [coin(150000000n + W.DUST - 1n, 0)], to: k.address, contentType: 'image/png', data, storeFee }), /Not enough/);
+  // one coin covers the price but not the change: the wallet takes a second one instead of giving up
+  const two = await W.buildInscription({ key: k, utxos: [coin(150000001n, 0), coin(5n * W.DUST, 1)], to: k.address, contentType: 'image/png', data, storeFee });
+  assert.ok(two.total === 150000000n && W.parseTx(two.hexes[0]).vin.length === 2);
   // the network costs more than the price: the store gets nothing, and the quote says what it really costs
   const low = { address: store, flat: 10000000n }, lq = W.inscriptionQuote({ contentType: 'image/png', data, storeFee: low });
   const lr = await W.buildInscription({ key: k, utxos: [coin(100n * W.KOINU, 0)], to: k.address, contentType: 'image/png', data, storeFee: low });
