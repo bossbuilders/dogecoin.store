@@ -226,6 +226,24 @@ fn to_be(a: &U) -> [u8; 32] {
 }
 
 /// The public key (serialized as the signer chose: compressed or not) behind a 65-byte compact signature of `z`.
+/// Is this a compressed public key of a point on the curve (02/03 + x, with x below p and x^3 + 7 a square)?
+pub fn is_compressed_point(k: &[u8]) -> bool {
+    if k.len() != 33 || (k[0] != 2 && k[0] != 3) {
+        return false;
+    }
+    let x = from_be(&k[1..33]);
+    if ge(&x, &P) {
+        return false;
+    }
+    let alpha = FP.add(&FP.mul(&FP.mul(&x, &x), &x), &[7, 0, 0, 0]);
+    let exp = {
+        let (p1, _) = add(&P, &ONE);
+        [p1[0] >> 2 | p1[1] << 62, p1[1] >> 2 | p1[2] << 62, p1[2] >> 2 | p1[3] << 62, p1[3] >> 2]
+    };
+    let beta = FP.pow(&alpha, &exp);
+    FP.mul(&beta, &beta) == alpha
+}
+
 pub fn recover(z: &[u8; 32], sig: &[u8]) -> Option<Vec<u8>> {
     if sig.len() != 65 || !(27..=34).contains(&sig[0]) {
         return None;

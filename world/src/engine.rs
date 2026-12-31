@@ -89,6 +89,7 @@ pub struct Executive {
     pub collection: String,
     pub record: Value, // what the collection list says about it: traits, base stats, rarity, dna
     pub history: Vec<Value>,
+    pub wallet: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +101,7 @@ pub struct Enterprise {
     pub record: Value,
     pub registered: Option<u64>,
     pub history: Vec<Value>,
+    pub wallet: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -431,7 +433,7 @@ impl World {
             }
             let record = it.without("n").without("id");
             let ev = obj(vec![("h", Value::Int(height as i64)), ("e", s("registered")), ("collection", s(id))]);
-            let ex = Executive { n, card: card.into(), collection: id.into(), record, history: vec![ev] };
+            let ex = Executive { n, card: card.into(), collection: id.into(), record, history: vec![ev], wallet: None };
             self.event(obj(vec![("op", s("col")), ("exec", exec_json(&ex))]));
             self.exec_by_card.insert(card.into(), n);
             self.executives.insert(n, ex);
@@ -464,7 +466,7 @@ impl World {
         }
         let record = v.without("sig").without("p").without("v").without("op").without("world");
         let ev = obj(vec![("h", Value::Int(height as i64)), ("e", s("chartered")), ("to", s(to))]);
-        let e = Enterprise { n, charter: id.into(), industry: industry.into(), name: name.into(), record, registered: None, history: vec![ev] };
+        let e = Enterprise { n, charter: id.into(), industry: industry.into(), name: name.into(), record, registered: None, history: vec![ev], wallet: None };
         self.event(obj(vec![("op", s("ent")), ("ent", ent_json(&e))]));
         self.ent_numbers.insert(n, id.into());
         self.enterprises.insert(id.into(), e);
@@ -498,10 +500,31 @@ impl World {
         if ts > b.time + 7_200 || ts < b.time - 3 * 86_400 {
             return Err("action time too far from the block's time".into());
         }
-        let sig = a.str("sig").ok_or("action needs sig")?;
-        let msg = format!("DOGE-ACTION:v1\n{}", canon(&a.without("sig")));
-        if !secp::verify_message(&by, &msg, sig) {
-            return Err("signature doesn't match by".into());
+        let shared = crate::hash::unbase58check(&by).is_some_and(|(v, _)| v == 22);
+        if shared {
+            // a shared wallet: its script, and at least M members' signatures over the action without `sigs`
+            if a.get("sig").is_some() {
+                return Err("a shared wallet's action has sigs, not sig".into());
+            }
+            let redeem = a.str("redeem").and_then(crate::hash::unhex).ok_or("a shared wallet's action needs its redeem script")?;
+            let Some(Value::Obj(pairs)) = a.get("sigs") else {
+                return Err("a shared wallet's action needs sigs".into());
+            };
+            let mut sigs = Vec::new();
+            for (k, v) in pairs {
+                sigs.push((k.clone(), v.as_str().ok_or("each signature is text")?.to_string()));
+            }
+            let msg = format!("DOGE-ACTION:v1\n{}", canon(&a.without("sigs")));
+            crate::shared::signed(&by, &redeem, &msg, &sigs)?;
+        } else {
+            if a.get("redeem").is_some() || a.get("sigs").is_some() {
+                return Err("redeem and sigs are for shared wallets".into());
+            }
+            let sig = a.str("sig").ok_or("action needs sig")?;
+            let msg = format!("DOGE-ACTION:v1\n{}", canon(&a.without("sig")));
+            if !secp::verify_message(&by, &msg, sig) {
+                return Err("signature doesn't match by".into());
+            }
         }
         if self.nonces.get(&by).is_some_and(|last| nonce <= *last) {
             return Err("nonce already used (each action needs a higher one)".into());
@@ -537,6 +560,42 @@ impl World {
                 let ev = obj(vec![("h", Value::Int(b.height as i64)), ("e", s("registered")), ("by", s(&by))]);
                 e.history.push(ev.clone());
                 self.event(obj(vec![("act", s(&name)), ("ent", s(ch)), ("ev", ev)]));
+            }
+            "ent.wallet" => {
+                // the enterprise's own wallet (usually a shared wallet), named by the charter's holder
+                let ch = a.str("charter").ok_or("ent.wallet needs charter")?;
+                let wallet = a.str("wallet").filter(|w| is_address(w)).ok_or("ent.wallet needs wallet (an address)")?.to_string();
+                let holder = self.holders.get(ch).cloned();
+                let e = self.enterprises.get_mut(ch).ok_or("no valid charter with that id")?;
+                if e.registered.is_none() {
+                    return Err("register the enterprise first".into());
+                }
+                if holder.as_deref() != Some(by.as_str()) {
+                    return Err("only the charter's holder can name its wallet".into());
+                }
+                if e.wallet.as_deref() == Some(wallet.as_str()) {
+                    return Err("that is already its wallet".into());
+                }
+                e.wallet = Some(wallet.clone());
+                let ev = obj(vec![("h", Value::Int(b.height as i64)), ("e", s("wallet")), ("wallet", s(&wallet))]);
+                e.history.push(ev.clone());
+                self.event(obj(vec![("act", s(&name)), ("ent", s(ch)), ("ev", ev)]));
+            }
+            "exec.wallet" => {
+                let n = a.int("n").ok_or("exec.wallet needs n")?;
+                let wallet = a.str("wallet").filter(|w| is_address(w)).ok_or("exec.wallet needs wallet (an address)")?.to_string();
+                let card = self.executives.get(&n).map(|e| e.card.clone()).ok_or("no executive with that number")?;
+                if self.holders.get(&card).map(|h| h.as_str()) != Some(by.as_str()) {
+                    return Err("only the card's holder can name its wallet".into());
+                }
+                let e = self.executives.get_mut(&n).unwrap();
+                if e.wallet.as_deref() == Some(wallet.as_str()) {
+                    return Err("that is already its wallet".into());
+                }
+                e.wallet = Some(wallet.clone());
+                let ev = obj(vec![("h", Value::Int(b.height as i64)), ("e", s("wallet")), ("wallet", s(&wallet))]);
+                e.history.push(ev.clone());
+                self.event(obj(vec![("act", s(&name)), ("exec", Value::Int(n)), ("ev", ev)]));
             }
             _ => return Err(format!("unknown action {name:?}")),
         }
@@ -587,17 +646,21 @@ impl World {
 }
 
 pub fn exec_json(e: &Executive) -> Value {
-    obj(vec![
+    let mut v = vec![
         ("n", Value::Int(e.n)),
         ("card", s(&e.card)),
         ("collection", s(&e.collection)),
         ("record", e.record.clone()),
         ("history", Value::Arr(e.history.clone())),
-    ])
+    ];
+    if let Some(w) = &e.wallet {
+        v.push(("wallet", s(w)));
+    }
+    obj(v)
 }
 
 pub fn ent_json(e: &Enterprise) -> Value {
-    obj(vec![
+    let mut v = vec![
         ("n", Value::Int(e.n)),
         ("charter", s(&e.charter)),
         ("industry", s(&e.industry)),
@@ -605,7 +668,11 @@ pub fn ent_json(e: &Enterprise) -> Value {
         ("record", e.record.clone()),
         ("registered", e.registered.map_or(Value::Null, |h| Value::Int(h as i64))),
         ("history", Value::Arr(e.history.clone())),
-    ])
+    ];
+    if let Some(w) = &e.wallet {
+        v.push(("wallet", s(w)));
+    }
+    obj(v)
 }
 
 pub fn cit_json(c: &Citizen) -> Value {

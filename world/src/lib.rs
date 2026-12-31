@@ -7,6 +7,7 @@ pub mod hash;
 pub mod json;
 pub mod merkle;
 pub mod secp;
+pub mod shared;
 pub mod report;
 
 #[cfg(target_arch = "wasm32")]

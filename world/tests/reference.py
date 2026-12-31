@@ -11,7 +11,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
-from store.dogecrypto import verify_message  # noqa: E402
+from store.dogecrypto import b58check, ripemd160, verify_message  # noqa: E402
+from store import treasury as shared_wallets  # noqa: E402  (the store's own reading of shared-wallet scripts)
 
 MAX_SAFE = 2 ** 53 - 1
 LEVELS = ["world", "nation", "region", "city", "district"]
@@ -380,8 +381,15 @@ class World:
             raise Bad("fields")
         if ts > t + 7200 or ts < t - 3 * 86400:
             raise Bad("time")
-        if sig is None or not verify_message(by, "DOGE-ACTION:v1\n" + canon(without(a, "sig")), sig):
-            raise Bad("signature")
+        if self.p2sh(by):
+            if get(a, "sig") is not None:
+                raise Bad("sig on a shared wallet")
+            self.shared_signed(by, a)
+        else:
+            if get(a, "redeem") is not None or get(a, "sigs") is not None:
+                raise Bad("redeem/sigs on a person")
+            if sig is None or not verify_message(by, "DOGE-ACTION:v1\n" + canon(without(a, "sig")), sig):
+                raise Bad("signature")
         if by in self.nonces and nonce <= self.nonces[by]:
             raise Bad("nonce")
         fee = self.fees.get(name, self.default_fee)
@@ -407,19 +415,80 @@ class World:
             ev = O(("h", h), ("e", "registered"), ("by", by))
             e["history"].append(ev)
             self.event(O(("act", name), ("ent", ch), ("ev", ev)))
+        elif name == "ent.wallet":
+            ch, w = gstr(a, "charter"), gstr(a, "wallet")
+            if not is_address(w) or ch is None or ch not in self.ents or self.ents[ch]["registered"] is None:
+                raise Bad("charter")
+            if self.holders.get(ch) != by:
+                raise Bad("holder")
+            e = self.ents[ch]
+            if e.get("wallet") == w:
+                raise Bad("same")
+            e["wallet"] = w
+            ev = O(("h", h), ("e", "wallet"), ("wallet", w))
+            e["history"].append(ev)
+            self.event(O(("act", name), ("ent", ch), ("ev", ev)))
+        elif name == "exec.wallet":
+            n, w = gint(a, "n"), gstr(a, "wallet")
+            if not is_address(w) or n not in self.execs:
+                raise Bad("exec")
+            e = self.execs[n]
+            if self.holders.get(e["card"]) != by:
+                raise Bad("holder")
+            if e.get("wallet") == w:
+                raise Bad("same")
+            e["wallet"] = w
+            ev = O(("h", h), ("e", "wallet"), ("wallet", w))
+            e["history"].append(ev)
+            self.event(O(("act", name), ("exec", n), ("ev", ev)))
         else:
             raise Bad("unknown action")
         self.nonces[by] = nonce
         return fee
 
     @staticmethod
+    def p2sh(a):
+        n = 0
+        for c in a:
+            n = n * 58 + B58.index(c)
+        return n.to_bytes(25, "big")[0] == 22
+
+    @staticmethod
+    def shared_signed(by, a):
+        redeem, sigs = gstr(a, "redeem"), get(a, "sigs")
+        if redeem is None or not isinstance(sigs, dict) or len(sigs["__obj__"]) > 15:
+            raise Bad("shared fields")
+        try:
+            d = shared_wallets.read_shared(redeem)
+        except shared_wallets.TreasuryError:
+            raise Bad("script")
+        if redeem != redeem.lower() or b58check(b"\x16" + ripemd160(sha(bytes.fromhex(redeem)))) != by:
+            raise Bad("script address")
+        msg = "DOGE-ACTION:v1\n" + canon(without(a, "sigs"))
+        good = set()
+        for pub, sig in sigs["__obj__"]:
+            if pub not in d["pubs"] or not isinstance(sig, str):
+                raise Bad("not a member")
+            if not verify_message(b58check(b"\x1e" + ripemd160(sha(bytes.fromhex(pub)))), msg, sig):
+                raise Bad("member signature")
+            good.add(pub)
+        if len(good) < d["m"]:
+            raise Bad("not enough members")
+
+    @staticmethod
     def exec_json(e):
-        return O(("n", e["n"]), ("card", e["card"]), ("collection", e["collection"]), ("record", e["record"]), ("history", list(e["history"])))
+        v = O(("n", e["n"]), ("card", e["card"]), ("collection", e["collection"]), ("record", e["record"]), ("history", list(e["history"])))
+        if e.get("wallet"):
+            v["__obj__"].append(("wallet", e["wallet"]))
+        return v
 
     @staticmethod
     def ent_json(e):
-        return O(("n", e["n"]), ("charter", e["charter"]), ("industry", e["industry"]), ("name", e["name"]), ("record", e["record"]),
+        v = O(("n", e["n"]), ("charter", e["charter"]), ("industry", e["industry"]), ("name", e["name"]), ("record", e["record"]),
                  ("registered", e["registered"]), ("history", list(e["history"])))
+        if e.get("wallet"):
+            v["__obj__"].append(("wallet", e["wallet"]))
+        return v
 
     @staticmethod
     def cit_json(c):
