@@ -386,6 +386,8 @@ def indexer_output(outpoint):
     resp = jsonify(data)
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
 # ---------- shared wallets for other wallets (OG Wallet on bossbuilders.ca) ----------
 # The same shared wallets as ÐWallet's, for wallets on other sites. No browser session here: every change is signed
 # by a member's key (DOGE-ACTION), and only public data passes through (docs/protocol/SHARED-WALLETS.md).

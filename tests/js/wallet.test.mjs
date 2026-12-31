@@ -456,6 +456,8 @@ test('ÐAWG Protocol: world actions and issuer records are signed over the canon
   const batch = JSON.parse(W.actionBatch([a, a]));
   assert.equal(batch.op, 'act');
   assert.equal(W.actionFees({ default: 1_000_000, 'citizen.register': 100_000_000 }, batch.acts), 200_000_000n);
+});
+
 test('shared wallets: 1 to 15 people, a backup key, older OG Wallet scripts, moving everything', async () => {
   const ks = await Promise.all(Array.from({ length: 16 }, () => W.generateKey()));
   const pubs = ks.map((k) => W.hex(k.pub));
