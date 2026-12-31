@@ -1,3 +1,4 @@
+# MIT licence, (c) 2026 Bâtisseurs Entrepreneurs Inc. Full text: https://github.com/bossbuilders/dogecoin.store/blob/main/sdk/LICENSE
 """Ðnode services from Python. One file, standard library only: copy it into your project (BossOS, SEV, anything).
 
     from dnode_client import Dnode

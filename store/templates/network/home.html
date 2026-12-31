@@ -28,7 +28,7 @@
       <li>Your Dogecoin node, a small agent, and a Doginals indexer only if you add one. A new setup has no wallet. If your Dogecoin Core has its own wallet on, the installer stops and tells you why: use a computer without coins on it.</li>
       <li>The agent only answers read-only questions about the blockchain and Doginals. It never asks for your files or your coins. Dogecoin Core has no read-only login, so that's a promise in the code, which you can read, not a lock.</li>
       <li>Nothing else is shared unless you turn it on: <code>python3 ~/.dnode/dnode.py share --help</code>. Jobs run in a sandbox with no network and no access to your files, and only if you have gVisor or accept that they share your computer's kernel. <code>pause</code>, <code>resume</code> and <code>withdraw</code> work at any time.</li>
-      <li>Read the scripts before you run them: <a href="{{ url_for('network.install') }}">install.sh</a> and <a href="{{ url_for('network.agent') }}">dnode.py</a>.</li>
+      <li>The scripts are open source (MIT licence). Read them before you run them: <a href="{{ url_for('network.install') }}">install.sh</a> and <a href="{{ url_for('network.agent') }}">dnode.py</a>.</li>
     </ul>
   </details>
 

@@ -31,3 +31,8 @@ python3 -m pytest tests/app -q
 ## Docs
 
 [ÐTags](docs/DTAG.md) · [DogeWorld](docs/DOGEWORLD.md) · [DogeAI](docs/DOGEAI.md) · [Assessment & plan](docs/ASSESSMENT.md) · [Deploy](docs/DEPLOY.md) · [API](docs/API.md) · [Database](docs/DATABASE.md) · [Security](docs/SECURITY.md) · [Backup](docs/BACKUP.md) · [Strategy](docs/STRATEGY.md)
+
+## Licence
+
+All rights reserved; commercial licences: support@bossbuilders.ca. The Ðnode program (`deploy/node/`) and the developer kit
+(`sdk/`) are MIT. See [LICENSE](LICENSE) and [THIRD-PARTY.md](THIRD-PARTY.md).

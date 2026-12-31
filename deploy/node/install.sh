@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# MIT licence, (c) 2026 Bâtisseurs Entrepreneurs Inc. Full text: https://github.com/bossbuilders/dogecoin.store/blob/main/deploy/node/LICENSE
 # Ðnode installer (macOS and Linux). Connects your Dogecoin node to the Dogecoin.Store ecosystem.
 #
 #   curl -fsSL __STORE__/network/install.sh | bash

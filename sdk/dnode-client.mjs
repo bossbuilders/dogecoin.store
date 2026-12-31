@@ -1,3 +1,4 @@
+// MIT licence, (c) 2026 Bâtisseurs Entrepreneurs Inc. Full text: https://github.com/bossbuilders/dogecoin.store/blob/main/sdk/LICENSE
 // Ðnode services from JavaScript (Node 18+). One file, no dependencies. Keep the key on a server, never in a web page.
 //   const d = new Dnode('https://dogecoin.store', process.env.DNODE_KEY);
 //   const job = await d.run('sum', '1 2 3', { requestKey: 'order-42' });   // the same requestKey never runs or bills twice

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# MIT licence, (c) 2026 Bâtisseurs Entrepreneurs Inc. Full text: https://github.com/bossbuilders/dogecoin.store/blob/main/deploy/node/LICENSE
 """Ðnode agent: connects your Dogecoin node (and Doginals indexer) to the Dogecoin.Store ecosystem.
 
   dnode.py pair --store https://dogecoin.store --name "My node"   # shows a code; approve it with ÐWallet

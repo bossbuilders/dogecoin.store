@@ -1,0 +1,22 @@
+Copyright (c) 2026 Bâtisseurs Entrepreneurs Inc. All rights reserved.
+
+This repository can be read by anyone, so people can check how Dogecoin.Store, ÐWallet and Ðnode work. Being able
+to read it doesn't give permission to use it.
+
+Without written permission from Bâtisseurs Entrepreneurs Inc., you may not run, copy, change, publish, sell or build on this code or its
+artwork. Two things are allowed:
+
+  - reading it, and testing your own copy on your own computer to look for security problems and report them to us;
+  - what GitHub's terms let its users do with a public repository on GitHub.
+
+Commercial licences are available: support@bossbuilders.ca
+
+Parts under another licence
+  - deploy/node/ (the Ðnode program and its installer) and sdk/ (the developer kit): MIT, see the LICENSE file in each.
+  - dawg/ (ÐAWG, the indexer, on its own branch): MIT, as its Cargo.toml says.
+  - Pieces made by others keep their own licences: see THIRD-PARTY.md.
+
+The names and logos Dogecoin.Store, ÐWallet, Ðnode, ÐAWG, DogeWorld and BossOS are not covered by any of these licences.
+
+THE CODE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED. TO THE EXTENT THE LAW ALLOWS,
+BÂTISSEURS ENTREPRENEURS INC. IS NOT LIABLE FOR ANY CLAIM OR DAMAGE ARISING FROM IT OR ITS USE.
