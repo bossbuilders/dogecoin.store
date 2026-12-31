@@ -204,6 +204,15 @@ export async function signInput(tx, i, key, type = SIGHASH.ALL) {
 export const estimateSize = (nIn, outs) => 10 + nIn * 148 + outs.reduce((a, s) => a + 9 + s.length, 0);
 export const feeFor = (bytes, perKb = FEE_PER_KB) => (BigInt(bytes) * perKb + 999n) / 1000n;
 
+// What nodes ask before they pass a transaction on (Dogecoin Core 1.14.6 and later, dogecoin-fees.cpp): a tenth of the
+// recommended rate, plus 0.01 DOGE for every output under 0.01 DOGE. Doginals and Dunes travel on such small coins, so a small
+// transaction that makes one has to pay more than the usual rate, or it would never travel.
+export const relayFee = (bytes, small, perKb = FEE_PER_KB) => {
+  const usual = feeFor(bytes, perKb), least = feeFor(bytes, 110_000n) + DUST * BigInt(small);
+  return usual > least ? usual : least;
+};
+const smallOuts = (vout) => vout.filter((o) => o.value < DUST && o.script[0] !== 0x6a).length;      // a message (OP_RETURN) holds no coin
+
 // Coins that might carry a Doginal are never spent. A coin is only spendable when the indexer said it carries
 // nothing, or (indexer unavailable) when it is large enough that it can't be an inscription coin.
 export const SAFE_UNKNOWN_MIN = KOINU;         // 1 DOGE
@@ -295,7 +304,8 @@ export async function buildDoginalSend({ insKey, ins, payKey, payUtxos, to, feeP
   const v = BigInt(ins.koinu);
   if (v < INS_MIN) throw new Error('That coin is below the dust limit.');
   const toScript = await scriptFor(to), change = await scriptFor(payKey.address);
-  const { picked, have, fee } = await pickFees(payUtxos, 0n, (n) => estimateSize(1 + n, [toScript, change]), feePerKb, new Set([`${ins.txid}:${ins.vout}`]));
+  const { picked, have, fee } = await pickFees(payUtxos, 0n, null, feePerKb, new Set([`${ins.txid}:${ins.vout}`]),
+    (n) => relayFee(estimateSize(1 + n, [toScript, change]), v < DUST ? 1 : 0, feePerKb));
   const vout = [{ value: v, script: toScript }];
   let left = have - fee;
   if (left >= DUST) vout.push({ value: left, script: change }); else left = 0n;
@@ -436,7 +446,7 @@ export async function buildTrade(a, b, feePerKb = FEE_PER_KB) {
   if (a.doge_koinu > 0) vout.push({ value: BigInt(a.doge_koinu), script: await scriptFor(b.change) });
   if (b.doge_koinu > 0) vout.push({ value: BigInt(b.doge_koinu), script: await scriptFor(a.change) });
   for (const v of vout) if (v.value < INS_MIN) throw new Error('A payment in the trade is too small.');
-  const fee = feeFor(estimateSize(vin.length, [...vout.map((o) => o.script), new Uint8Array(25), new Uint8Array(25)]), feePerKb);
+  const fee = relayFee(estimateSize(vin.length, [...vout.map((o) => o.script), new Uint8Array(25), new Uint8Array(25)]), smallOuts(vout), feePerKb);
   const half = (fee + 1n) / 2n;
   const sum = (list) => list.reduce((x, c) => x + BigInt(c.koinu), 0n);
   const changeA = sum(a.funding) - BigInt(a.doge_koinu) - half, changeB = sum(b.funding) - BigInt(b.doge_koinu) - half;
@@ -505,14 +515,6 @@ export function inscriptionPieces(contentType, data) {
   }
   return partials;
 }
-
-// What nodes ask before they pass a transaction on (Dogecoin Core 1.14.6 and later, dogecoin-fees.cpp): a tenth of the
-// recommended rate, plus 0.01 DOGE for every output under 0.01 DOGE. An inscription makes one such coin in every step, so
-// its small first and last steps need more than the usual rate, or they'd never travel.
-export const relayFee = (bytes, small, perKb = FEE_PER_KB) => {
-  const usual = feeFor(bytes, perKb), least = feeFor(bytes, 110_000n) + DUST * BigInt(small);
-  return usual > least ? usual : least;
-};
 
 // The price for one inscription of this size, or null when it's bigger than the last tier. prices: [[up to bytes, koinu], ...]
 export const flatPrice = (prices, size) => { const t = (prices || []).find(([max]) => size <= max); return t ? BigInt(t[1]) : null; };
@@ -630,7 +632,7 @@ export async function buildSweep({ coins, keyOf, toSpend, toVault, feePerKb = FE
   const vaultScript = await scriptFor(toVault), spendScript = await scriptFor(toSpend);
   const vin = [...keep, ...free].map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0), address: c.address }));
   const vout = keep.map((c) => ({ value: BigInt(c.koinu), script: vaultScript }));
-  const fee = feeFor(estimateSize(vin.length, [...vout.map((o) => o.script), spendScript]), feePerKb);
+  const fee = relayFee(estimateSize(vin.length, [...vout.map((o) => o.script), spendScript]), smallOuts(vout), feePerKb);
   const rest = free.reduce((a, c) => a + BigInt(c.koinu), 0n) - fee;
   if (rest < 0n) throw new Error('Not enough DOGE to pay the network fee. Add at least ' + fromKoinu(-rest + DUST) + ' DOGE to the spending address.');
   if (rest >= DUST) vout.push({ value: rest, script: spendScript });
@@ -710,8 +712,8 @@ export async function buildDuneSend({ holdKey, coins, id, amount, to, payKey, pa
   const mine = await scriptFor(holdKey.address), theirs = await scriptFor(to), change = await scriptFor(payKey.address);
   const vout = [{ value: INS_MIN, script: mine }, { value: INS_MIN, script: theirs }, { value: 0n, script: duneScript(id, amount, 1) }];
   const inside = use.reduce((a, c) => a + BigInt(c.koinu), 0n), need = INS_MIN * 2n;
-  const { picked, have: fees, fee } = await pickFees(payUtxos, need > inside ? need - inside : 0n, (n) => estimateSize(use.length + n, [...vout.map((o) => o.script), change]), feePerKb,
-    new Set(use.map((c) => `${c.txid}:${c.vout}`)));
+  const { picked, have: fees, fee } = await pickFees(payUtxos, need > inside ? need - inside : 0n, null, feePerKb,
+    new Set(use.map((c) => `${c.txid}:${c.vout}`)), (n) => relayFee(estimateSize(use.length + n, [...vout.map((o) => o.script), change]), smallOuts(vout), feePerKb));
   const left = inside + fees - need - fee;
   if (left >= DUST) vout.push({ value: left, script: change });
   const vin = [...use, ...picked].map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0) }));

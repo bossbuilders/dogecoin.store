@@ -396,3 +396,49 @@ test('inscribing at one price: the customer pays it exactly, the network takes i
 test('the time to inscribe: small files take a block, big ones wait for more, one after another', () => {
   assert.deepEqual([[2], [24], [2, 2, 2], [25], [71], [71, 71], [349]].map(W.inscribeMinutes), [1, 1, 1, 3, 5, 8, 24]);
 });
+
+test('nodes pass on everything the wallet makes, small coins included', async () => {
+  // Dogecoin Core 1.14.6+, GetDogecoinMinRelayFee: 0.001 DOGE per kB, plus 0.01 for every output under 0.01 that isn't a message
+  const [a, b, c] = [await W.generateKey(), await W.generateKey(), await W.generateKey()];
+  let n = 0; const coin = (v, k, more = {}) => ({ txid: (++n).toString(16).padStart(64, '0'), vout: 0, koinu: String(v), inscriptions: false, address: k.address, ...more });
+  const travels = (hex, ins, small, name) => {
+    const t = W.parseTx(hex), by = new Map(ins.map((u) => [u.txid, BigInt(u.koinu)]));
+    const paid = t.vin.reduce((x, i) => x + by.get(i.txid), 0n) - t.vout.reduce((x, o) => x + o.value, 0n);
+    const dust = t.vout.filter((o) => o.value < 1_000_000n && o.script[0] !== 0x6a).length;
+    assert.equal(dust, small, `${name}: small coins`);
+    const least = BigInt(Math.ceil(hex.length / 2 / 10)) * 1000n + 1_000_000n * BigInt(dust);
+    assert.ok(paid >= least, `${name}: pays ${paid}, nodes ask ${least}`);
+    assert.ok(paid <= least + 1_100_000n + BigInt(hex.length / 2) * 1000n, `${name}: not much more than needed`);
+  };
+  const dog = (v = 100_000n, k = b) => coin(v, k, { inscriptions: true });
+
+  for (const [v, small] of [[100_000n, 1], [999_999n, 1], [1_000_000n, 0]]) {
+    const ins = dog(v), pay = [coin(W.KOINU, a)];
+    travels((await W.buildDoginalSend({ insKey: b, ins, payKey: a, payUtxos: pay, to: c.address })).hex, [ins, ...pay], small, `sending a Doginal on ${v}`);
+  }
+  // a purse of tiny coins: it takes as many as the fee needs
+  const ins = dog(), tiny = Array.from({ length: 5 }, () => coin(900_000n, a));
+  travels((await W.buildDoginalSend({ insKey: b, ins, payKey: a, payUtxos: tiny, to: c.address })).hex, [ins, ...tiny], 1, 'paid with tiny coins');
+  await assert.rejects(W.buildDoginalSend({ insKey: b, ins, payKey: a, payUtxos: [coin(500_000n, a)], to: c.address }), /Not enough/);
+
+  const side = (k, n_, doge = 0) => ({ vault: k.address, change: k.address, doginals: Array.from({ length: n_ }, () => dog(100_000n, k)), funding: [coin(3n * W.KOINU, k)], doge_koinu: doge });
+  for (const [x, y, d, small] of [[1, 0, 200_000_000, 1], [10, 10, 0, 20], [1, 0, 500_000, 2]]) {
+    const A = side(a, x), B = side(b, y, d), tx = await W.buildTrade(A, B);
+    for (const [k, o] of [[a, A], [b, B]]) await W.signTrade(tx, [k], o);
+    travels(W.hex(W.serialize(tx)), [...A.doginals, ...A.funding, ...B.doginals, ...B.funding], small, `trade ${x} for ${y}`);
+  }
+
+  const all = [dog(), dog(), dog(5_000_000n), coin(2n * W.KOINU, a)];
+  travels((await W.buildSweep({ coins: all, keyOf: (x) => [a, b].find((k) => k.address === x), toSpend: c.address, toVault: c.address })).hex, all, 2, 'moving everything');
+
+  const dunes = [coin(100_000n, b, { dunes: [{ id: '5000000:7', amount: '50' }] })], pay = [coin(W.KOINU, a)];
+  travels((await W.buildDuneSend({ holdKey: b, coins: dunes, id: '5000000:7', amount: 20n, to: c.address, payKey: a, payUtxos: pay })).hex, [...dunes, ...pay], 2, 'sending Dunes');
+
+  const sale = dog(), price = 1_000_000n, fee = { fee_koinu: '1000000', fee_address: c.address };
+  const listing = { outpoint: `${sale.txid}:0`, seller: b.address, price_koinu: String(price), value_koinu: sale.koinu, script_sig: await W.signListing({ key: b, ins: sale, price }), ...fee };
+  const prep = coin(W.PREP, a), purse = [coin(W.KOINU, a)];
+  travels((await W.buildPurchase({ key: a, utxos: purse, listing, prep, deliverTo: a.address })).hex, [sale, prep, ...purse], 0, 'buying at the lowest price');
+  const p2 = [coin(5n * W.KOINU, a)];
+  travels((await W.buildPrep({ key: a, utxos: p2 })).hex, p2, 0, 'prep coins');
+  travels((await W.buildPayment({ key: a, utxos: p2, to: [{ address: c.address, koinu: W.DUST }], opReturn: 'DSF:abc' })).hex, p2, 0, 'a payment with a message');
+});
