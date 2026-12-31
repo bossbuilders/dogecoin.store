@@ -412,6 +412,27 @@ def shared_api(rest):
             tid = treasury.create(body)
             audit("wallet.treasury.create", "treasury", tid, via="relay", imported=True)
             return jsonify(ok=True, **treasury.public(treasury.get(tid)))
+        if parts[0] == "paytags":
+            from .. import paytags
+            if len(parts) == 1 and request.method == "GET":
+                address = (request.args.get("address") or "").strip()
+                if not is_address(address):
+                    return jsonify(ok=False, error="Not a Dogecoin address."), 400
+                return jsonify(ok=True, items=paytags.of_address(address))
+            if len(parts) == 2 and parts[1] in ("claim", "release") and request.method == "POST":
+                try:
+                    if parts[1] == "claim":
+                        return jsonify(ok=True, **paytags.claim(body))
+                    paytags.release(body)
+                    return jsonify(ok=True)
+                except paytags.TagError as e:
+                    return jsonify(ok=False, error=str(e)), 400
+            if len(parts) == 2 and request.method == "GET":
+                row = paytags.get(parts[1])
+                if not row or not row["active"]:
+                    return jsonify(ok=False, error="No one has that ÐTag."), 404
+                return jsonify(ok=True, **paytags.public(row))
+            return jsonify(ok=False, error="unknown"), 404
         if parts == ["waiting"] and request.method == "GET":
             return jsonify(ok=True, items=treasury.waiting(request.args.get("pubs", "").split(",")))
         if parts == ["coins"] and request.method == "GET":

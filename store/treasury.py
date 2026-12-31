@@ -47,7 +47,7 @@ def _auth(pub_hex, obj, ts, sig):
 
 MAX_KEYS, MAX_KEYS_WITH_RECOVERY = 15, 13
 LOCKTIME_THRESHOLD = 500_000_000
-PURPOSES = ("shared", "dao", "business", "executive", "escrow")
+PURPOSES = ("shared", "dao", "business", "executive", "escrow", "daily")
 
 
 def _num(n):
@@ -189,12 +189,15 @@ def public(t):
                     "needs": signers_needed(t, p)})
     d = read_shared(t["redeem_hex"])
     nxt = successor(t)
+    daily = query("SELECT * FROM treasuries WHERE daily_of=? AND moved_to IS NULL ORDER BY created_at DESC LIMIT 1", (t["id"],), one=True)
     return {"id": t["id"], "name": t["name"], "address": t["address"], "redeem": t["redeem_hex"], "m": t["m"], "n": t["n"],
             "purpose": t["purpose"], "edit_m": t["edit_m"] or t["m"], "legacy": d["legacy"],
             "recovery": {"pub": t["recovery_pub"], "after": t["recovery_after"]} if t["recovery_pub"] else None,
             "parent": t["parent_id"], "moved_to": t["moved_to"],
             "next": {"id": nxt["id"], "address": nxt["address"], "name": nxt["name"], "m": nxt["m"], "n": nxt["n"]} if nxt and not t["moved_to"] else None,
-            "members": [dict(r) for r in members], "proposals": out, "plans": plans(t)}
+            "members": [dict(r) for r in members], "proposals": out, "plans": plans(t),
+            "daily": {"id": daily["id"], "address": daily["address"], "limit_koinu": daily["daily_limit"], "name": daily["name"]} if daily else None,
+            "vault": t["daily_of"], "daily_limit_koinu": t["daily_limit"]}
 
 
 def _parse_unsigned(t, unsigned_hex):
@@ -327,6 +330,7 @@ def mark_sent(p, txid):
         nxt = successor(t)
         if nxt:
             execute("UPDATE treasuries SET moved_to=? WHERE id=?", (nxt["id"], t["id"]))
+            execute("UPDATE treasuries SET daily_of=? WHERE daily_of=?", (nxt["id"], t["id"]))     # the daily wallet follows its vault
     # Other open proposals spending the same coins can no longer go through.
     spent = {(i["txid"], i["vout"]) for i in W.parse_tx(bytes.fromhex(p["unsigned_hex"]))["vin"]}
     for o in query("SELECT id, unsigned_hex FROM treasury_proposals WHERE treasury_id=? AND status='open' AND id<>?", (p["treasury_id"], p["id"])):
@@ -376,16 +380,32 @@ def invite(body):
             raise TreasuryError("That shared wallet can't be changed (it has already moved).")
         if not query("SELECT 1 FROM treasury_members WHERE treasury_id=? AND pub=?", (parent["id"], pub), one=True):
             raise TreasuryError("Only members can propose a change.")
+    vault, daily_limit = None, None
+    if body.get("daily_of"):
+        # a daily wallet: any one member pays from it; its vault tops it up to the limit
+        vault = get(body.get("daily_of"))
+        if not vault or vault["moved_to"] or vault["daily_of"]:
+            raise TreasuryError("That vault can't have a daily wallet.")
+        if not query("SELECT 1 FROM treasury_members WHERE treasury_id=? AND pub=?", (vault["id"], pub), one=True):
+            raise TreasuryError("Only the vault's members can make its daily wallet.")
+        daily_limit = _int(body.get("daily_limit"), "Daily limit")
+        if purpose != "daily" or m != 1 or parent or not 1_000_000 <= daily_limit <= 10**17:
+            raise TreasuryError("A daily wallet needs one signature and a limit of at least 0.01 DOGE.")
+    elif purpose == "daily":
+        raise TreasuryError("A daily wallet belongs to a vault.")
     name = str(body.get("name") or (parent["name"] if parent else "") or "Shared wallet").strip()[:60]
     claim = {"action": "treasury.invite", "name": name, "purpose": purpose, "m": m, "n": n, "edit_m": edit_m,
              "recovery": {"pub": recovery[0], "after": recovery[1]} if recovery else None, "parent": parent["id"] if parent else None}
+    if vault:
+        claim.update(daily_of=vault["id"], daily_limit=str(daily_limit))
     _auth(pub, claim, body.get("ts"), body.get("sig"))
     if (query("SELECT COUNT(*) c FROM treasury_invites WHERE created_by=? AND treasury_id IS NULL AND expires_at>?", (pub, now()), one=True)["c"] or 0) >= MAX_PER_PUB:
         raise TreasuryError("That key has too many open invites.")
     iid = secrets.token_urlsafe(12)
-    execute("INSERT INTO treasury_invites(id, name, purpose, m, n, edit_m, recovery_pub, recovery_after, parent_id, created_by, created_at, expires_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (iid, name, purpose, m, n, edit_m, recovery[0] if recovery else None,
-                                                  recovery[1] if recovery else None, parent["id"] if parent else None, pub, now(), now() + INVITE_DAYS * 86400))
+    execute("INSERT INTO treasury_invites(id, name, purpose, m, n, edit_m, recovery_pub, recovery_after, parent_id, created_by, created_at, expires_at, daily_of, daily_limit) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (iid, name, purpose, m, n, edit_m, recovery[0] if recovery else None,
+                                                      recovery[1] if recovery else None, parent["id"] if parent else None, pub, now(), now() + INVITE_DAYS * 86400,
+                                                      vault["id"] if vault else None, daily_limit))
     # Signing the invite's terms already proves the creator's key, so that signature is their join.
     execute("INSERT INTO treasury_invite_members(invite_id, pub, name, sig, ts) VALUES (?,?,?,?,?)",
             (iid, pub, str(body.get("member_name") or "")[:40], str(body.get("sig")), _int(body.get("ts"), "Time")))
@@ -406,6 +426,8 @@ def join(inv, body):
     if inv["recovery_pub"] == pub:
         raise TreasuryError("The backup key can't also be a member.")
     _auth(pub, {"action": "treasury.join", "invite": inv["id"], "pub": pub}, body.get("ts"), body.get("sig"))
+    if inv["daily_of"] and not query("SELECT 1 FROM treasury_members WHERE treasury_id=? AND pub=?", (inv["daily_of"], pub), one=True):
+        raise TreasuryError("Only the vault's members can join its daily wallet.")
     have = query("SELECT pub FROM treasury_invite_members WHERE invite_id=?", (inv["id"],))
     if pub not in [r["pub"] for r in have] and len(have) >= inv["n"]:
         raise TreasuryError("Everyone has already joined.")
@@ -426,6 +448,7 @@ def public_invite(inv):
     out = {"id": inv["id"], "name": inv["name"], "purpose": inv["purpose"], "m": inv["m"], "n": inv["n"], "edit_m": inv["edit_m"],
            "recovery": {"pub": inv["recovery_pub"], "after": inv["recovery_after"]} if inv["recovery_pub"] else None,
            "parent": inv["parent_id"], "created_by": inv["created_by"], "expires_at": inv["expires_at"],
+           "daily_of": inv["daily_of"], "daily_limit": inv["daily_limit"],
            "members": [dict(r) for r in members], "treasury": inv["treasury_id"], "address": None, "redeem": None}
     if len(members) == inv["n"]:
         rec = (inv["recovery_pub"], inv["recovery_after"]) if inv["recovery_pub"] else None
@@ -450,9 +473,14 @@ def finish(inv, body):
     if old:
         raise TreasuryError("A shared wallet with exactly these people and rules already exists.")
     tid = secrets.token_urlsafe(9)
-    execute("INSERT INTO treasuries(id, address, redeem_hex, m, n, name, created_by, created_at, purpose, recovery_pub, recovery_after, edit_m, parent_id) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (tid, view["address"], view["redeem"], inv["m"], inv["n"], inv["name"], inv["created_by"], now(),
-                                                   inv["purpose"], inv["recovery_pub"], inv["recovery_after"], inv["edit_m"], inv["parent_id"]))
+    if inv["daily_of"]:
+        vault = get(inv["daily_of"])
+        if not vault or vault["moved_to"] or query("SELECT 1 FROM treasuries WHERE daily_of=? AND moved_to IS NULL", (vault["id"],), one=True):
+            raise TreasuryError("That vault already has a daily wallet (or has moved).")
+    execute("INSERT INTO treasuries(id, address, redeem_hex, m, n, name, created_by, created_at, purpose, recovery_pub, recovery_after, edit_m, parent_id, daily_of, daily_limit) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (tid, view["address"], view["redeem"], inv["m"], inv["n"], inv["name"], inv["created_by"], now(),
+                                                       inv["purpose"], inv["recovery_pub"], inv["recovery_after"], inv["edit_m"], inv["parent_id"],
+                                                       inv["daily_of"], inv["daily_limit"]))
     for x in view["members"]:
         execute("INSERT INTO treasury_members(treasury_id, pub, name) VALUES (?,?,?)", (tid, x["pub"], x["name"]))
     execute("UPDATE treasury_invites SET treasury_id=? WHERE id=?", (tid, inv["id"]))
@@ -548,4 +576,29 @@ def plans(t):
         out.append({"id": p["id"], "to": p["to_address"], "koinu": p["koinu"], "every": p["every"], "memo": p["memo"], "period": period,
                     "due": not done and period >= p["start_period"], "status": done["status"] if done else None})
     return out
+
+
+# ---------- a shop's sales paid straight into its business's shared wallet ----------
+def seller_payout(body):
+    """The seller signs, with the key of the wallet they sign in with, that their sales go to a shared wallet they are a
+    member of. A changed account password alone can't move a shop's money: it needs that key."""
+    import hashlib
+    from .dogecrypto import b58check as _b58, ripemd160 as _rmd
+    pub, address = str(body.get("pub") or "").lower(), str(body.get("address") or "")
+    _check_pub(pub)
+    signer = _b58(b"\x1e" + _rmd(hashlib.sha256(bytes.fromhex(pub)).digest()))
+    users = query("SELECT id FROM users WHERE wallet_address=?", (signer,))
+    sellers = [s for u in users for s in query("SELECT * FROM sellers WHERE owner_user_id=? AND is_house=0", (u["id"],))]
+    if not sellers:
+        raise TreasuryError("No shop signs in with this wallet.")
+    t = by_address(address) if address != signer else None
+    if address != signer:
+        if not t or t["moved_to"] or t["purpose"] in ("escrow", "daily"):
+            raise TreasuryError("That isn't one of your shared wallets.")
+        if not query("SELECT 1 FROM treasury_members WHERE treasury_id=? AND pub=?", (t["id"], pub), one=True):
+            raise TreasuryError("You must be a member of that shared wallet.")
+    _auth(pub, {"action": "seller.payout", "address": address}, body.get("ts"), body.get("sig"))
+    for s in sellers:
+        execute("UPDATE sellers SET receiving_address=? WHERE id=?", (address, s["id"]))
+    return [s["name"] for s in sellers]
 

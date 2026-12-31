@@ -605,7 +605,10 @@ $('#in-agree').addEventListener('change', gate);
 const agreed = () => { if (!$('#in-agree').checked) throw new Error('Read the warning and tick the box first.'); return { version: main.dataset.insNotice, lang: noticeLang }; };
 askAgain();
 const mins = (n) => `About ${n} minute${n === 1 ? '' : 's'}`;
-$('#h-inscribe').addEventListener('click', () => { insJobs = []; asset = null; $('#in-private').checked = false; askAgain(); $('#in-code-box').classList.add('hidden'); $('#in-files').value = ''; $('#in-text').value = ''; $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = ''; $('#in-done').innerHTML = ''; show('inscribe'); });
+// Where new Doginals land: your vault, or a shared wallet you chose with "Mint into this wallet".
+let insDest = null;
+const insTo = () => insDest?.address || keys.vault?.address || keys.spend.address;
+$('#h-inscribe').addEventListener('click', () => { insDest = null; $('#in-dest').textContent = ''; insJobs = []; asset = null; $('#in-private').checked = false; askAgain(); $('#in-code-box').classList.add('hidden'); $('#in-files').value = ''; $('#in-text').value = ''; $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = ''; $('#in-done').innerHTML = ''; show('inscribe'); });
 $('#in-back').addEventListener('click', () => { show('home'); home(); });
 const cents = (k) => `Ð ${Number(W.fromKoinu(k)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const split = (net, store) => `About ${cents(net)} to the Dogecoin network${store ? `, ${cents(store)} to Dogecoin.Store` : ''}. ${doge(W.INSCRIBE.coin)} stays with each asset`;
@@ -658,7 +661,7 @@ async function buildWhenFunded(data, contentType) {      // each part is paid fr
   for (let tries = 0; ; tries++) {
     try {
       const c = await V.coins(keys.spend.address);
-      const r = await W.buildInscription({ key: keys.spend, utxos: c.coins.filter((u) => !asset.used?.has(`${u.txid}:${u.vout}`)), to: keys.vault?.address || keys.spend.address, contentType, data, storeFee: insFee() });
+      const r = await W.buildInscription({ key: keys.spend, utxos: c.coins.filter((u) => !asset.used?.has(`${u.txid}:${u.vout}`)), to: insTo(), contentType, data, storeFee: insFee() });
       if (W.hex(W.readInscription(r.hexes).data) !== W.hex(data)) throw new Error('Self-check failed. This part wasn’t sent.');
       // the explorer can still list coins the last part spent: never pick them twice
       asset.used = new Set([...(asset.used || []), ...r.hexes.flatMap((h) => W.parseTx(h).vin.map((v) => `${v.txid}:${v.vout}`))]);
@@ -743,7 +746,7 @@ $('#in-go').addEventListener('click', (e) => busy(e.target, async () => {
   let coins = c.coins;
   const built = [];
   for (const j of insJobs) {                    // each Doginal is paid from different coins, so the chains don't stack up
-    const r = await W.buildInscription({ key: keys.spend, utxos: coins, to: keys.vault?.address || keys.spend.address, contentType: j.type, data: j.data, storeFee: insPrice(j.data.length) });
+    const r = await W.buildInscription({ key: keys.spend, utxos: coins, to: insTo(), contentType: j.type, data: j.data, storeFee: insPrice(j.data.length) });
     const check = W.readInscription(r.hexes);
     if (W.hex(check.data) !== W.hex(j.data)) throw new Error('Self-check failed. Nothing was sent.');
     const used = new Set(r.hexes.map((h) => W.parseTx(h)).flatMap((t) => t.vin.map((v) => `${v.txid}:${v.vout}`)));
@@ -1225,7 +1228,7 @@ async function listTreasuries() {
 }
 // New shared wallet: an invite each person joins from their own wallet. tEditOf = the wallet being changed, if any.
 let tEditOf = null, iCurrent = null;
-const PURPOSE = { business: 'Business', dao: 'DAO / group fund', executive: 'DOGExecutive', escrow: 'Deal (escrow)', shared: 'Shared wallet' };
+const PURPOSE = { business: 'Business', dao: 'DAO / group fund', executive: 'DOGExecutive', escrow: 'Deal (escrow)', shared: 'Shared wallet', daily: 'Daily wallet' };
 function fillSelect(sel, from, to, pick, label = (k) => String(k)) {
   const el = $(sel), cur = Number(el.value) || pick; el.textContent = '';
   for (let k = from; k <= to; k++) { const o = document.createElement('option'); o.value = k; o.textContent = label(k); el.appendChild(o); }
@@ -1358,10 +1361,57 @@ async function openTreasury(id) {
   $('#tr2-bal').textContent = doge(total); showFiat('#tr2-fiat', total);
   await renderAssets(t);
   renderPlans(t, member);
+  renderDaily(t, member).catch(() => {});
+  $('#tr2-shop-card').classList.toggle('hidden', !member || !!t.moved_to || ['escrow', 'daily'].includes(t.purpose));
+  $('#tr2-mint').classList.toggle('hidden', !member || !!t.moved_to);
   $('#tr2-tag-card').classList.toggle('hidden', !member || !!t.moved_to);
   V.paytagsOf(t.address).then((r) => { $('#tr2-tag-now').textContent = r.items.map((x) => '@' + x.tag + (x.active ? '' : ` (${Object.keys(x.sigs).length} of ${t.m} signed)`)).join(', '); }).catch(() => {});
   await renderProposals(t);
 }
+async function renderDaily(t, member) {
+  const show2 = member && !t.moved_to && t.purpose !== 'daily';
+  $('#tr2-daily-card').classList.toggle('hidden', !show2 && !t.vault);
+  $('#tr2-daily-new').classList.toggle('hidden', !show2 || !!t.daily);
+  $('#tr2-daily-actions').classList.toggle('hidden', !t.daily);
+  if (t.vault) { $('#tr2-daily-text').textContent = `This is a daily wallet: any one member pays from it alone. Its vault tops it up to ${doge(BigInt(t.daily_limit_koinu))}.`; return; }
+  if (!t.daily) { $('#tr2-daily-text').textContent = 'None yet.'; return; }
+  const c = await V.coins(t.daily.address), bal = c.coins.reduce((a, x) => a + BigInt(x.koinu), 0n);
+  t.daily.balance = bal;
+  $('#tr2-daily-text').textContent = `“${t.daily.name}”: ${doge(bal)} of ${doge(BigInt(t.daily.limit_koinu))} limit, at ${t.daily.address}.`;
+}
+$('#tr2-daily-make').addEventListener('click', (e) => busy(e.target, async () => {
+  const t = tCurrent, limit = W.toKoinu($('#tr2-daily-limit').value);
+  const terms = { name: `${t.name} daily`, purpose: 'daily', m: 1, n: t.n, edit_m: null, recovery: null, parent: null, daily_of: t.id, daily_limit: String(limit) };
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.invite', ...terms });
+  const r = await V.treasuryInvite({ ...terms, pub: W.hex(keys.spend.pub), ts, sig, member_name: V.account().name });
+  location.hash = 'join=' + r.id; await openInvite(r.id);
+  msg('Send this invite to the other members. Only this vault’s members can join it.');
+}));
+$('#tr2-mint').addEventListener('click', () => {
+  const t = tCurrent;
+  $('#h-inscribe').click();
+  insDest = { address: t.address, name: t.name };
+  $('#in-dest').textContent = `Lands in “${t.name}” (${t.address}). You pay for it from your own wallet; you can then propose that “${t.name}” pays you back.`;
+});
+$('#tr2-shop').addEventListener('click', (e) => busy(e.target, async () => {
+  const t = tCurrent;
+  if (!confirm(`Customers of your Dogecoin.Store shop will pay into “${t.name}” (${t.address}). Spending from it needs ${t.m} of ${t.n} signatures. Continue?`)) return;
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'seller.payout', address: t.address });
+  const r = await V.sellerPayout({ pub: W.hex(keys.spend.pub), address: t.address, ts, sig });
+  msg(`Done: ${r.shops.join(', ')} now get${r.shops.length === 1 ? 's' : ''} paid into “${t.name}”.`);
+}));
+$('#tr2-daily-open').addEventListener('click', () => openTreasury(tCurrent.daily.id));
+$('#tr2-daily-topup').addEventListener('click', (e) => busy(e.target, async () => {
+  const t = tCurrent, need = BigInt(t.daily.limit_koinu) - (t.daily.balance ?? 0n);
+  if (need < W.DUST) throw new Error('The daily wallet is already at its limit.');
+  const built = await W.buildMultisigPayment({ redeem: t.redeem, utxos: t.coins, to: [{ address: t.daily.address, koinu: need }] });
+  const me = W.hex(keys.spend.pub);
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.propose', treasury: t.address, unsigned: built.hex });
+  const r = await V.treasuryAct(t.id, 'propose', { unsigned: built.hex, pub: me, ts, sig, fee_koinu: String(built.fee), memo: 'Top up the daily wallet' });
+  const pr = r.proposals[0];
+  await V.treasuryAct(t.id, 'sign', { proposal: pr.id, pub: me, sigs: await W.signMultisig(pr.unsigned, t.redeem, keys.spend) });
+  await openTreasury(t.id); msg(`Top-up of ${doge(need)} proposed and signed.`);
+}));
 function renderPlans(t, member) {
   $('#tr2-plans-card').classList.toggle('hidden', !member || !!t.moved_to);
   const ul = $('#tr2-plans'); ul.textContent = '';

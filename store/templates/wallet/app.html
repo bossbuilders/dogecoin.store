@@ -217,6 +217,7 @@
   <section id="v-inscribe" class="hidden">
     <h1>Inscribe a Dogecoin asset</h1>
     <p class="small muted">A Dogecoin asset, also called a Doginal, is a file written onto Dogecoin itself: public and permanent. You see the full price before anything is sent.</p>
+    <p class="small dsw-warn" id="in-dest"></p>
     {% if ins_prices %}<ul class="small muted" id="in-prices">{% for most, k in ins_prices %}{% if k|int %}<li>Up to {{ most // 1000 }} KB: Ð{{ k|int|doge(2) }}, network fee included</li>{% endif %}{% endfor %}</ul>{% endif %}
     <div class="field"><label for="in-files">Files (up to 500 KB each, or one file up to 5 MB sent in parts; over 30 KB is sent one block at a time)</label>
       <input id="in-files" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,text/plain,application/json,model/gltf-binary,.glb,audio/*,video/*,application/pdf,.zip"></div>
@@ -444,6 +445,18 @@
       <div class="field"><label for="tr2-amt">Amount (DOGE)</label><input id="tr2-amt" inputmode="decimal" autocomplete="off"></div>
       <div class="field"><label for="tr2-memo">What it's for</label><input id="tr2-memo" maxlength="140"></div>
       <button class="btn ghost" id="tr2-propose" type="button">Propose and sign</button></div>
+    <div class="dsw-card hidden" id="tr2-shop-card"><b>Business</b>
+      <span class="small muted">If you sell on Dogecoin.Store, your customers can pay straight into this shared wallet. You sign it with your own wallet's key.</span>
+      <button class="btn sm ghost" id="tr2-shop" type="button">Get my shop's sales paid here</button>
+      <button class="btn sm ghost" id="tr2-mint" type="button">Mint a Doginal into this wallet</button></div>
+    <div class="dsw-card hidden" id="tr2-daily-card"><b>Daily wallet</b>
+      <p class="small" id="tr2-daily-text"></p>
+      <div class="hidden" id="tr2-daily-new">
+        <span class="small muted">For small payments: any one member can pay from it alone. The vault (this wallet, with its full rule) tops it up to the limit, so that limit is the most one person can ever spend alone.</span>
+        <div class="field"><label for="tr2-daily-limit">Limit (DOGE)</label><input id="tr2-daily-limit" inputmode="decimal" placeholder="500"></div>
+        <button class="btn sm ghost" id="tr2-daily-make" type="button">Make the daily wallet (invite)</button></div>
+      <div class="dsw-actions hidden" id="tr2-daily-actions"><button class="btn sm ghost" id="tr2-daily-open" type="button">Open it</button>
+        <button class="btn sm" id="tr2-daily-topup" type="button">Top up to the limit</button></div></div>
     <div class="dsw-card" id="tr2-tag-card"><b>ÐTag for this wallet</b> <span class="small muted" id="tr2-tag-now"></span>
       <span class="small muted">A name people can pay, like @doge-bakery. It counts once enough members sign it (the same number as for payments).</span>
       <div class="field"><label for="tr2-tag">Name</label><input id="tr2-tag" maxlength="33" placeholder="@business-name" autocomplete="off" spellcheck="false"></div>

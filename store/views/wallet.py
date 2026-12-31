@@ -660,6 +660,20 @@ def api_paytag_act(action):
     abort(404)
 
 
+@bp.post("/api/seller-payout")
+def api_seller_payout():
+    if not _open():
+        return jsonify(ok=False, error="The wallet isn't open yet."), 403
+    rate_limit("wallet_treasury")
+    body = request.get_json(silent=True) or {}
+    try:
+        shops = treasury.seller_payout(body)
+    except treasury.TreasuryError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    audit("seller.payout_address", "seller", ",".join(shops), address=body.get("address"))
+    return jsonify(ok=True, shops=shops)
+
+
 @bp.get("/api/treasuries/waiting")
 def api_treasuries_waiting():
     if not _open():

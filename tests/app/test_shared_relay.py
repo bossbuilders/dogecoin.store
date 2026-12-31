@@ -46,3 +46,16 @@ def test_an_older_dao_treasury_comes_in_as_it_is(app, client, monkeypatch):
     assert client.post(f"{R}/treasuries", json={**body, "pub": Key(54).pub}).status_code == 400   # not a member
     t = client.post(f"{R}/treasuries", json=body).json
     assert t["ok"] and t["legacy"] is True and t["purpose"] == "dao" and t["address"] == T.address_of(redeem)
+
+
+def test_relay_paytags(app, client, monkeypatch):
+    from test_paytags_and_plans import claim_msg
+    with app.app_context():
+        from store import settings
+        settings.set_value("shared_relay_enabled", "1")
+    a = Key(131)
+    r = client.post(f"{R}/paytags/claim", json={"tag": "olga-farm", "address": a.address, "sig": a.sign(claim_msg("olga-farm", a.address))}).json
+    assert r["ok"] and r["active"]
+    assert client.get(f"{R}/paytags/olga-farm").json["address"] == a.address
+    assert client.get(f"{R}/paytags?address={a.address}").json["items"][0]["tag"] == "olga-farm"
+    assert client.get(f"{R}/paytags/nobody-here").status_code == 404

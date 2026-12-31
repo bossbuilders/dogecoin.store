@@ -209,3 +209,57 @@ def test_waiting_for_my_signature(shop, client, app):
         shop.execute("INSERT INTO treasury_sigs(proposal_id, pub, sigs, created_at) VALUES (?,?,?,?)", (pid, b.pub, "[]", T0))
     assert [x["ready"] for x in w(a)] == [True] and [x["ready"] for x in w(c)] == [True]
     assert w(Key(74)) == []
+
+
+def test_daily_wallet_of_a_vault(shop, client, app):
+    a, b, c, out = Key(111), Key(112), Key(113), Key(114)
+    r = new_invite(client, a, m=2, n=2, name="Vault")
+    r = join(client, r["id"], b).json
+    vault = finish(client, r["id"], a, r["address"]).json["treasury"]
+    body = invite(client, a, m=1, n=2, name="Daily", purpose="daily")
+    assert _post(client, "/wallet/api/treasury-invites", body).status_code == 400      # a daily wallet belongs to a vault
+
+    def daily_invite(k, **kw):
+        claim = {"action": "treasury.invite", "name": "Daily", "purpose": "daily", "m": 1, "n": 2, "edit_m": None, "recovery": None, "parent": None,
+                 "daily_of": vault, "daily_limit": str(kw.get("limit", 50 * 10**8))}
+        for f in ("m", "n"):
+            if f in kw:
+                claim[f] = kw[f]
+        b2 = {k2: v for k2, v in claim.items() if k2 != "action"}
+        return _post(client, "/wallet/api/treasury-invites", {**b2, "pub": k.pub, **k.action(claim, T0)})
+    assert daily_invite(out).status_code == 400                                         # not a vault member
+    assert daily_invite(a, m=2).status_code == 400                                      # one signature only
+    d = daily_invite(a).json
+    assert join(client, d["id"], c).status_code == 400                                  # only the vault's members join
+    d = join(client, d["id"], b).json
+    daily = finish(client, d["id"], b, d["address"]).json["treasury"]
+    v = client.get(f"/wallet/api/treasuries/{vault}").json
+    assert v["daily"]["id"] == daily and v["daily"]["limit_koinu"] == 50 * 10**8
+    got = client.get(f"/wallet/api/treasuries/{daily}").json
+    assert got["vault"] == vault and got["m"] == 1 and got["purpose"] == "daily"
+    e = daily_invite(a, n=1).json                                                        # Ana alone: a different address…
+    r2 = finish(client, e["id"], a, client.get(f"/wallet/api/treasury-invites/{e['id']}").json["address"])
+    assert r2.status_code == 400 and "already has a daily wallet" in r2.json["error"]   # …but one daily wallet per vault
+
+
+def test_a_shop_gets_paid_into_its_shared_wallet(shop, client, app):
+    a, b, mallory = Key(121), Key(122), Key(123)
+    r = new_invite(client, a, m=2, n=2, name="Bakery")
+    r = join(client, r["id"], b).json
+    finish(client, r["id"], a, r["address"])
+    with app.app_context():
+        uid = shop.execute("INSERT INTO users(email, password_hash, role, created_at, wallet_address) VALUES (?,?,?,?,?)",
+                           ("a@example.com", "x", "customer", T0, a.address)).lastrowid
+        sid = shop.execute("INSERT INTO sellers(slug, name, receiving_address, owner_user_id, status, created_at) VALUES (?,?,?,?,?,?)",
+                           ("bakery", "Bakery shop", a.address, uid, "approved", T0)).lastrowid
+    pay = lambda k, addr: _post(client, "/wallet/api/seller-payout", {"pub": k.pub, "address": addr, **k.action({"action": "seller.payout", "address": addr}, T0)})
+    assert pay(mallory, r["address"]).status_code == 400                         # no shop signs in with that wallet
+    forged = {"pub": a.pub, "address": r["address"], **mallory.action({"action": "seller.payout", "address": r["address"]}, T0)}
+    assert _post(client, "/wallet/api/seller-payout", forged).status_code == 400  # signed by someone else
+    assert pay(a, "9" + r["address"][1:]).status_code == 400                     # not one of their shared wallets
+    assert pay(a, r["address"]).json["shops"] == ["Bakery shop"]
+    with app.app_context():
+        from store import payments
+        assert shop.query("SELECT receiving_address FROM sellers WHERE id=?", (sid,), one=True)["receiving_address"] == r["address"]
+        assert payments.is_address(r["address"])
+    assert pay(a, a.address).json["ok"]                                          # and back to their own wallet

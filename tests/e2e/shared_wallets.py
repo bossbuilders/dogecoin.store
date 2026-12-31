@@ -151,6 +151,8 @@ with sync_playwright() as pw:
     until(ana, lambda: "1 of 2 signatures" in text(ana, "#tr2-props"))
     ben.goto(HOME); ben.reload(); visible(ben, "#v-unlock"); ben.fill("#u-pass", PASS); ben.click("#u-go"); visible(ben, "#v-home")
     until(ben, lambda: "Ðoge Bakery" in text(ben, "#h-tlist"))
+    until(ben, lambda: "needs your signature" in text(ben, "#h-wait-list"))
+    ok("Ben's wallet says a payment waits for him", "Flour" in text(ben, "#h-wait-list") and ben.title().startswith("(1)"), text(ben, "#h-wait-list"))
     ben.click("#h-tlist button"); visible(ben, "#v-treasury")
     until(ben, lambda: "Flour" in text(ben, "#tr2-props"))
     ben.click("#tr2-props button:has-text('Sign')")
@@ -168,6 +170,42 @@ with sync_playwright() as pw:
         ok("it never touches the Doginal's coin", all((i["txid"], i["vout"]) != doginal for i in tx["vin"]))
         ok("an independent script check accepts it", checked(pay, t["redeem_hex"]))
     shot(ben, "4-paid")
+
+    # --- pay by name: Dan claims @dan-cafe; the bakery plans a monthly payment to it ---
+    dan.goto(HOME); dan.reload(); visible(dan, "#v-unlock"); dan.fill("#u-pass", PASS); dan.click("#u-go"); visible(dan, "#v-home")
+    dan.locator("summary:has-text('Your ÐTag')").click()
+    dan.fill("#h-tag", "@dan-cafe"); dan.click("#h-tag-go")
+    until(dan, lambda: "@dan-cafe" in text(dan, "#h-tag-now"))
+    ok("Dan claims a ÐTag with his own key", "@dan-cafe" in text(dan, "#h-tag-now"))
+    ana.click("#tr2-refresh"); visible(ana, "#tr2-plans-card")
+    ana.locator("summary:has-text('Plan a regular payment')").click()
+    ana.fill("#tp-to", "@dan-cafe"); ana.fill("#tp-amt", "2"); ana.fill("#tp-memo", "Coffee beans")
+    ana.click("#tp-go")
+    until(ana, lambda: "Coffee beans" in text(ana, "#tr2-plans"))
+    ok("a monthly payment to @dan-cafe is planned", "every month" in text(ana, "#tr2-plans") and "due for" in text(ana, "#tr2-plans"), text(ana, "#tr2-plans"))
+    ana.click("#tr2-plans button:has-text('Propose')")
+    until(ana, lambda: "Coffee beans ·" in text(ana, "#tr2-props"))
+    with app.app_context():
+        from store import treasury as T2
+        p_ = T2.query("SELECT pays FROM treasury_proposals WHERE memo LIKE 'Coffee beans%'", one=True)
+    dan_addr = dan.evaluate("Object.keys(localStorage).map(k => localStorage[k]).join(' ').match(/D[1-9A-HJ-NP-Za-km-z]{33}/)[0]")
+    ok("the planned payment goes to Dan's address, checked by his signature", p_ and dan_addr in p_["pays"], f"{p_ and p_['pays']} / {dan_addr}")
+    # --- the bakery names itself: two members sign @doge-bakery ---
+    ana.fill("#tr2-tag", "@doge-bakery"); ana.click("#tr2-tag-go")
+    until(ana, lambda: "1 of 2 signed" in text(ana, "#tr2-tag-now"))
+    ben.click("#tr2-refresh"); visible(ben, "#tr2-tag-card")
+    ben.fill("#tr2-tag", "doge-bakery"); ben.click("#tr2-tag-go")
+    until(ben, lambda: "@doge-bakery" in text(ben, "#tr2-tag-now") and "signed" not in text(ben, "#tr2-tag-now"))
+    ok("@doge-bakery counts once two members signed", text(ben, "#tr2-tag-now").strip() == "@doge-bakery", text(ben, "#tr2-tag-now"))
+    # --- a view-only page for the accountant ---
+    watch = text(ana, "#tr2-watch").strip()
+    acct = b.new_context(viewport={"width": 390, "height": 844}).new_page()
+    acct.goto(watch)
+    ok("the accountant's page shows the wallet without any key", "View only" in acct.locator("body").inner_text() and "Ðoge Bakery" in acct.locator("h1").inner_text())
+    with acct.expect_download() as dl:
+        acct.click("text=Download CSV")
+    ok("and downloads a statement", dl.value.suggested_filename.endswith("statement.csv"))
+    shot(acct, "6-accountant")
 
     # --- a change: Cat leaves, Dan joins. Everyone in the new form joins again ---
     utxos[addr] = [u for u in utxos[addr] if u["txid"] != "c0" * 32] + [{"txid": "c2" * 32, "vout": 0, "koinu": 34 * K, "confirmations": 1}]
