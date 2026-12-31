@@ -519,11 +519,45 @@ def wallet_utxos():
     if not is_address(address):
         return jsonify(ok=False, error="Not a Dogecoin address."), 400
     rate_limit("shared_relay")
-    try:
-        coins = walletchain.mark(walletchain.utxos(address))
-    except ChainError:
-        return jsonify(ok=False, error="Neither the nodes nor BlockCypher could answer. Try again in a minute."), 503
-    resp = jsonify(ok=True, address=address, utxos=coins)
+    src = request.args.get("from")
+    if src == "nodes":                    # OG Wallet chooses its own order, so it can ask for nodes alone...
+        coins = walletchain._node_utxos(address)
+        if coins is None:
+            return jsonify(ok=False, error="No node could answer."), 503
+        coins = walletchain.mark(coins)
+    elif src == "blockcypher":            # ...or BlockCypher alone, for its one-in-ten check of what nodes said
+        try:
+            coins = walletchain.mark(walletchain._bc_utxos(address))
+        except ChainError:
+            return jsonify(ok=False, error="BlockCypher could not answer."), 503
+    elif src:
+        return jsonify(ok=False, error="from must be nodes or blockcypher."), 400
+    else:
+        try:
+            coins = walletchain.mark(walletchain.utxos(address))
+        except ChainError:
+            return jsonify(ok=False, error="Neither the nodes nor BlockCypher could answer. Try again in a minute."), 503
+    resp = jsonify(ok=True, address=address, utxos=coins, source=src or "store")
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+@bp.post("/api/v1/wallet/pushtx")
+def wallet_pushtx():
+    """Send an already-signed transaction through Ðnodes whose owners allow it (OG Wallet). Nodes only: the caller has
+    its own other ways to send. Nothing here can spend: the transaction is signed before it arrives."""
+    import re as _re
+    from .. import network as N
+    if not settings.get("network_wallet_data") or not settings.get("network_enabled"):
+        return jsonify(ok=False, error="closed"), 404
+    rate_limit("shared_relay")
+    raw = ((request.get_json(silent=True) or {}).get("hex") or "").strip().lower()
+    if not _re.fullmatch(r"[0-9a-f]{120,200000}", raw) or len(raw) % 2:
+        return jsonify(ok=False, error="Not a signed transaction."), 400
+    got = N.push(raw)
+    if got and got[0] == "sent":
+        return jsonify(ok=True, txid=got[1])
+    if got and got[0] == "refused":
+        return jsonify(ok=False, refused=True, error=str(got[1])[:300]), 422
+    return jsonify(ok=False, error="No node could take it."), 503
 

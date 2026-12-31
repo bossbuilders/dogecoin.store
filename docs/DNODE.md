@@ -78,8 +78,10 @@ In the store (Admin → Settings):
 Rules: a trusted node answers alone; otherwise community nodes must agree. A node answers only when its address index
 is at Core's newest block (or one behind) and it read Core's waiting transactions in the last 30 seconds; an incomplete
 list is never used to pay. A transaction Core refuses (already spent, too low a fee) is reported as refused, not tried
-elsewhere. OG Wallet uses the same answers through `/network/api/v1/wallet/utxos` when the BossOS server's own node
-can't answer (BossOS `WALLET_DATA_HUB`, `off` to skip).
+elsewhere. OG Wallet has the same two options in BossOS (Admin → ÐHost → Ðnode wallet data), with the BossOS server's own
+node in BlockCypher's place: it asks `/network/api/v1/wallet/utxos?from=nodes` (nodes alone), checks one answer in ten
+with `?from=blockcypher`, and sends through `POST /network/api/v1/wallet/pushtx` (nodes alone). These answer only
+while the store's first setting is on. BossOS `WALLET_DATA_HUB` sets the relay address, `off` to never ask it.
 
 ## How it works
 - **Agent** (`deploy/node/dnode.py`, standard library only): long-polls the hub over HTTPS (outgoing only, no

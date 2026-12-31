@@ -199,3 +199,40 @@ def test_coins_for_og_wallet(app, client, net):
     net["answers"][net["mac"]] = None
     assert client.get(f"/network/api/v1/wallet/utxos?address={A}").status_code == 503
     assert client.get("/network/api/v1/wallet/utxos?address=nope").status_code == 400
+
+
+def test_og_wallet_can_ask_nodes_alone(app, client, net):
+    setting(app, network_wallet_data=True)
+    net["answers"][net["mac"]] = reply(coins_page([COIN]))
+    r = client.get(f"/network/api/v1/wallet/utxos?address={A}&from=nodes").json   # BlockCypher is up, but not asked
+    assert r["source"] == "nodes" and [c["txid"] for c in r["utxos"]] == [TX]
+    net["answers"][net["mac"]] = None
+    assert client.get(f"/network/api/v1/wallet/utxos?address={A}&from=nodes").status_code == 503   # no BlockCypher answer instead
+
+
+def test_og_wallet_sends_through_nodes(app, client, net):
+    raw = "01" * 100
+    sent = app.config.setdefault("FAKE_BROADCASTS", [])
+    assert client.post("/network/api/v1/wallet/pushtx", json={"hex": raw}).status_code == 404   # closed until switched on
+    setting(app, network_wallet_data=True)
+    net["answers"][net["mac"]] = reply({"txid": "ef" * 32})
+    assert client.post("/network/api/v1/wallet/pushtx", json={"hex": raw}).json == {"ok": True, "txid": "ef" * 32}
+    net["answers"][net["mac"]] = reply({"error": "bad-txns-inputs-spent"}, 400)
+    r = client.post("/network/api/v1/wallet/pushtx", json={"hex": raw})
+    assert r.status_code == 422 and r.json["refused"] and "inputs-spent" in r.json["error"]
+    net["answers"][net["mac"]] = None
+    for i in net["c"]:
+        net["answers"][i] = None
+    assert client.post("/network/api/v1/wallet/pushtx", json={"hex": raw}).status_code == 503
+    assert client.post("/network/api/v1/wallet/pushtx", json={"hex": "zz"}).status_code == 400
+    assert sent == []                                                           # never BlockCypher from here
+
+
+def test_og_wallet_can_ask_blockcypher_alone(app, client, net):
+    setting(app, network_wallet_data=True, network_wallet_first=True)
+    net["answers"][net["mac"]] = reply(coins_page([COIN]))
+    r = client.get(f"/network/api/v1/wallet/utxos?address={A}&from=blockcypher").json
+    assert r["source"] == "blockcypher" and [c["txid"] for c in r["utxos"]] == ["cd" * 32] and net["asked"] == []
+    app.config["FAKE_CHAIN_DOWN"] = True
+    assert client.get(f"/network/api/v1/wallet/utxos?address={A}&from=blockcypher").status_code == 503
+    assert client.get(f"/network/api/v1/wallet/utxos?address={A}&from=elsewhere").status_code == 400
