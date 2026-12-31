@@ -14,6 +14,9 @@ from .doge import is_address
 
 KINDS = {"city": "fee_city_doge", "build": "fee_build_doge", "place": "fee_place_doge", "inscribe": "fee_inscribe_doge"}
 PREFIX = b"DSF:"
+INSCRIBE_TIERS = ((30_000, "inscribe_30_doge"), (100_000, "inscribe_100_doge"), (250_000, "inscribe_250_doge"), (500_000, "inscribe_500_doge"))
+INSCRIBE_COIN = 100_000            # the 0.001 DOGE coin that carries the new asset
+INSCRIBE_NOTICE = "2026-12-30"     # the version of the warning in templates/wallet/_inscribe_notice.html
 TTL = 3600
 
 
@@ -41,6 +44,56 @@ def required(kind):
     """(koinu, address) when this action costs a fee, else None (fee 0 or no fee address set)."""
     k, a = fee_koinu(kind), address()
     return (k, a) if k > 0 and a else None
+
+
+def inscribe_prices():
+    """[[up to this many bytes, koinu], ...]: one price each, network cost included. Empty while no fee address is set."""
+    if not address():
+        return []
+    out = []
+    for most, key in INSCRIBE_TIERS:
+        try:
+            k = int(money.parse_doge(str(settings.get(key) or "0")))
+        except ValueError:
+            k = int(money.parse_doge(settings.DEFAULTS[key][1]))
+        out.append([most, k])
+    return out
+
+
+def inscribe_least(content_type, data, chain_bytes):
+    """The least an inscription must pay the platform fee address. The rest of the flat price is the network's cost, which the
+    wallet knows exactly and we only nearly, so it gets some room. Parts of bigger files, and the manifest that lists them, pay per part."""
+    if not address():
+        return 0
+    if is_part(content_type, data):
+        return fee_koinu("inscribe")
+    price = next((k for most, k in inscribe_prices() if len(data) <= most), 0)
+    least = price - INSCRIBE_COIN - chain_bytes * 1100 - 3_000_000     # 0.01 DOGE per kB, a tenth more, and the small first and last steps
+    return least if least >= 1_000_000 else 0
+
+
+def is_part(content_type, data):
+    if content_type == "application/octet-stream":
+        return True
+    j = _json(data) if content_type == "application/json" else None
+    return bool(j) and j.get("p") == "dnode" and j.get("op") == "asset"
+
+
+def is_token_transfer(content_type, data):
+    j = _json(data) if content_type.startswith("text/plain") else None
+    return bool(j) and j.get("p") == "drc-20" and j.get("op") == "transfer"
+
+
+def _json(data):
+    try:
+        j = json.loads(data) if len(data) <= 200_000 else None
+    except ValueError:
+        return None
+    return j if isinstance(j, dict) else None
+
+
+def inscriptions(limit=50):
+    return query("SELECT * FROM inscriptions ORDER BY created_at DESC, id LIMIT ?", (limit,))
 
 
 def create(user, kind, payload):

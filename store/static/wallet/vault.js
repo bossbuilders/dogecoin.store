@@ -75,7 +75,7 @@ export function parseKeyFile(text) {
 async function api(path, opts = {}) {
   const r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'X-CSRF-Token': csrf(), ...(opts.headers || {}) } });
   let j = {}; try { j = await r.json(); } catch { /* not json */ }
-  if (!r.ok || !j.ok) throw Object.assign(new Error(j.error || 'Something went wrong. Try again.'), { sent: j.sent, waiting: !!j.waiting });
+  if (!r.ok || !j.ok) throw Object.assign(new Error(j.error || 'Something went wrong. Try again.'), { sent: j.sent, waiting: !!j.waiting, refused: !!j.refused });
   return j;
 }
 // Coins once seen holding a Doginal or Dunes are remembered on this device, so they stay protected while the indexer is away.
@@ -149,7 +149,7 @@ const NOTES = 'dsw.notes.v1';
 export function notes() { try { return { bids: {}, trades: [], offers: {}, ...JSON.parse(localStorage.getItem(NOTES) || '{}') }; } catch { return { bids: {}, trades: [], offers: {} }; } }
 export function note(fn) { const n = notes(); fn(n); try { localStorage.setItem(NOTES, JSON.stringify(n)); } catch { /* storage blocked */ } }
 
-export const inscribe = (hexes, own, start = 0) => post('/wallet/api/inscribe', { hexes, own, start });
+export const inscribe = (hexes, own, start = 0, more = {}) => post('/wallet/api/inscribe', { hexes, own, start, ...more });
 
 export const saveDrop = (body) => post('/wallet/api/drops', body);
 export const myDrops = (addr) => api(`/wallet/api/drops?creator=${encodeURIComponent(addr)}`);

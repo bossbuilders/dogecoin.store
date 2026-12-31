@@ -581,21 +581,43 @@ $('#tr-close').addEventListener('click', (e) => busy(e.target, async () => {
 $('#tr-back').addEventListener('click', () => { clearInterval(roomTimer); $('#tr-pick').dataset.room = ''; history.replaceState(null, '', location.pathname); show('home'); home(); });
 
 // ---------- inscribing ----------
-const INS_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml', 'text/plain', 'application/json', 'model/gltf-binary'];
+const INS_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml', 'text/plain', 'application/json', 'model/gltf-binary', 'application/pdf', 'application/zip', 'application/x-zip-compressed'];
+const canInscribe = (type) => INS_TYPES.includes(type) || /^(audio|video)\/[\w.+-]{1,60}$/.test(type);
 let insJobs = [];
-const insFee = () => { const k = BigInt(main.dataset.insFee || '0'); return k > 0n && main.dataset.insFeeTo ? { address: main.dataset.insFeeTo, koinu: k } : null; };
-$('#h-inscribe').addEventListener('click', () => { insJobs = []; asset = null; $('#in-private').checked = false; $('#in-code-box').classList.add('hidden'); $('#in-files').value = ''; $('#in-text').value = ''; $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = ''; $('#in-done').innerHTML = ''; show('inscribe'); });
+const insFee = () => { const k = BigInt(main.dataset.insFee || '0'); return k > 0n && main.dataset.insFeeTo ? { address: main.dataset.insFeeTo, koinu: k } : null; };      // each part of a bigger or private file
+const insPrice = (size) => {                                    // everything else: one price by size, network cost included
+  const flat = W.flatPrice(JSON.parse(main.dataset.insPrices || '[]'), size);
+  return flat && main.dataset.insTo ? { address: main.dataset.insTo, flat } : null;
+};
+// ---------- the warning before every inscription, and the box to tick ----------
+let noticeLang = /^fr\b/i.test(navigator.language || '') ? 'fr' : 'en';
+const gate = () => { $('#in-go').disabled = !$('#in-agree').checked; };
+function showNotice() {
+  for (const l of ['fr', 'en']) $(`#in-notice-${l}`).classList.toggle('hidden', l !== noticeLang);
+  for (const b of document.querySelectorAll('[data-in-lang]')) b.setAttribute('aria-pressed', String(b.dataset.inLang === noticeLang));
+  for (const l of document.querySelectorAll('[data-in-private]')) l.classList.toggle('hidden', !$('#in-private').checked);
+  $('#in-agree-t').textContent = $('#in-agree-t').dataset[noticeLang]; $('#in-agree-t').lang = noticeLang;
+}
+function askAgain() { $('#in-agree').checked = false; showNotice(); gate(); }      // a new choice of files needs a new tick
+for (const b of document.querySelectorAll('[data-in-lang]')) b.addEventListener('click', () => { noticeLang = b.dataset.inLang; askAgain(); });
+$('#in-agree').addEventListener('change', gate);
+const agreed = () => { if (!$('#in-agree').checked) throw new Error('Read the warning and tick the box first.'); return { version: main.dataset.insNotice, lang: noticeLang }; };
+askAgain();
+const mins = (n) => `About ${n} minute${n === 1 ? '' : 's'}`;
+$('#h-inscribe').addEventListener('click', () => { insJobs = []; asset = null; $('#in-private').checked = false; askAgain(); $('#in-code-box').classList.add('hidden'); $('#in-files').value = ''; $('#in-text').value = ''; $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = ''; $('#in-done').innerHTML = ''; show('inscribe'); });
 $('#in-back').addEventListener('click', () => { show('home'); home(); });
+const cents = (k) => `Ð ${Number(W.fromKoinu(k)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const split = (net, store) => `About ${cents(net)} to the Dogecoin network${store ? `, ${cents(store)} to Dogecoin.Store` : ''}. ${doge(W.INSCRIBE.coin)} stays with each asset`;
 function insSummary() {
-  $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = '';
+  $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = ''; askAgain();
+  if (!insJobs.length) return;
   const bytes = insJobs.reduce((a, j) => a + j.data.length, 0);
-  const pf = insFee()?.koinu || 0n;
-  const est = insJobs.reduce((a, j) => a + W.feeFor(Math.ceil(j.data.length * 1.08) + 500 * (Math.ceil(j.data.length / 1400) + 1)) + W.INSCRIBE.coin + pf, 0n);
-  const blocks = Math.max(...insJobs.map((j) => Math.ceil((Math.ceil(j.data.length / 1400) + 1) / W.INSCRIBE.perBlock)), 1);
+  const quotes = insJobs.map((j) => W.inscriptionQuote({ contentType: j.type, data: j.data, storeFee: insPrice(j.data.length) }));
+  const sum = (k) => quotes.reduce((a, q) => a + q[k], 0n), pf = sum('platformFee'), total = sum('total');
   const rows = [['Dogecoin assets', String(insJobs.length)], ['Size', `${(bytes / 1000).toFixed(1)} KB`]];
-  if (pf) rows.push(['Platform fee', `${doge(pf)} each (${doge(pf * BigInt(insJobs.length))})`]);
-  rows.push(['Total cost (about)', doge(est)], ['Goes to', keys.vault ? 'Your vault' : 'Your spending address']);
-  if (blocks > 1) rows.push(['Time', `About ${blocks} minutes (big files go one block at a time)`]);
+  rows.push([insJobs.length > 1 ? 'Total price' : 'Price', `${doge(total)}, network fee included`], ['Of which', split(sum('fee'), pf)], ['Goes to', keys.vault ? 'Your vault' : 'Your spending address']);
+  const n = W.inscribeMinutes(quotes.map((q) => q.txCount));
+  rows.push(['Time', `${mins(n)}, depending on Dogecoin's blocks${n > 1 ? '. Keep this page open' : ''}`]);
   for (const [k, v] of rows) {
     const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#in-sum').append(dt, dd);
   }
@@ -620,11 +642,14 @@ async function pickAsset(f) {
     asset = { file: f, src, plan: await A.plan(blob), encrypted: priv, ids: [] };
   }
   $('#in-code-box').classList.toggle('hidden', !priv); $('#in-code-ok').checked = false;
-  const n = asset.plan.parts.length, est = asset.plan.parts.reduce((a, p) => a + W.feeFor(Math.ceil(p.size * 1.31)), 0n) + W.feeFor(700 + n * 260) + (W.INSCRIBE.coin + (insFee()?.koinu || 0n)) * BigInt(n + 1);
-  $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = '';
-  const mins = asset.plan.parts.reduce((a, p) => a + Math.ceil(p.size / 34000) + 2, 2);
+  const n = asset.plan.parts.length, quotes = [...asset.plan.parts.slice(asset.ids.length).map((p) => W.inscriptionQuote({ contentType: 'application/octet-stream', data: p.data, storeFee: insFee() })),
+    W.inscriptionQuote({ contentType: 'application/json', data: new Uint8Array(500 + n * 180), storeFee: insFee() })];      // the manifest's size, nearly
+  asset.cost = quotes.reduce((a, q) => a + q.total, 0n);
+  asset.minutes = quotes.map((q) => W.inscribeMinutes([q.txCount]) + 1);                                                    // each waits for the last one's change
+  $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = ''; askAgain();
   for (const [k, v] of [['File', f.name], ['Size', `${(asset.plan.size / 1000).toFixed(0)} KB in ${n} part${n === 1 ? '' : 's'} and a manifest`], ['Already sent', `${asset.ids.length} of ${n} parts`],
-    ['Total cost (about)', doge(est)], ['Time', `About ${mins} minutes. Keep this page open; public files can also carry on later`]]) {
+    [asset.ids.length ? 'Still to pay (about)' : 'Price (about)', `${doge(asset.cost)}, network fee included`], ['Of which', split(quotes.reduce((a, q) => a + q.fee, 0n), quotes.reduce((a, q) => a + q.platformFee, 0n))],
+    ['Time', `${mins(asset.minutes.reduce((a, b) => a + b, 0))}. Keep this page open; public files can also carry on later`]]) {
     const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#in-sum').append(dt, dd);
   }
 }
@@ -646,20 +671,21 @@ async function buildWhenFunded(data, contentType) {      // each part is paid fr
 }
 async function sendAsset() {
   if (asset.encrypted && !$('#in-code-ok').checked) throw new Error('Save the recovery code first, then tick the box.');
-  const { plan: p, file, encrypted } = asset, n = p.parts.length;
-  if (!confirm(`Inscribe ${file.name} in ${n} part${n === 1 ? '' : 's'}${encrypted ? ', encrypted' : ''}? This is permanent and public, and can’t be undone or refunded once it starts.`)) return;
+  const notice = agreed(), { plan: p, file, encrypted, minutes } = asset, n = p.parts.length, first = asset.ids.length;
+  const after = (i) => minutes.slice(i - first + 1).reduce((a, b) => a + b, 0);                   // minutes for what comes after part i
+  if (!confirm(`Inscribe ${file.name} in ${n} part${n === 1 ? '' : 's'}${encrypted ? ', encrypted' : ''}, for about ${doge(asset.cost)}? This is permanent and public, and can’t be undone or refunded once it starts.`)) return;
   V.note((x) => { x.asset = { src: asset.src, encrypted, name: encrypted ? '' : file.name, ids: asset.ids }; });
   for (let i = asset.ids.length; i < n; i++) {
     msg(`Part ${i + 1} of ${n}…`);
     const r = await buildWhenFunded(p.parts[i].data, 'application/octet-stream');
-    const job = { hexes: r.hexes, sent: 0, id: r.id, name: `${encrypted ? 'Private file' : file.name} part ${i + 1}`, part: i };
+    const job = { hexes: r.hexes, sent: 0, id: r.id, name: `${encrypted ? 'Private file' : file.name} part ${i + 1}`, part: i, notice, after: after(i) };
     V.note((x) => { x.inscribing = job; });
     asset.ids.push(await sendChain(job));
   }
   msg('Every part is sent. Writing the manifest…');
   const data = await A.manifest({ name: file.name, mime: file.type, plan: p, ids: asset.ids, encrypted });
   const r = await buildWhenFunded(data, 'application/json');
-  const job = { hexes: r.hexes, sent: 0, id: r.id, name: `${encrypted ? 'Private file' : file.name} manifest` };
+  const job = { hexes: r.hexes, sent: 0, id: r.id, name: `${encrypted ? 'Private file' : file.name} manifest`, notice };
   V.note((x) => { x.inscribing = job; });
   const id = await sendChain(job);
   V.note((x) => { delete x.asset; });
@@ -667,18 +693,18 @@ async function sendAsset() {
   const li = document.createElement('li'); li.textContent = `Asset id: ${id}`; $('#in-done').appendChild(li);
   msg('Sent. It counts as published once every part is confirmed on Dogecoin and the file has been rebuilt and checked. Keep the asset id.');
 }
-$('#in-private').addEventListener('change', () => { $('#in-files').value = ''; $('#in-sum').innerHTML = ''; $('#in-code-box').classList.add('hidden'); asset = null; insJobs = []; });
+$('#in-private').addEventListener('change', () => { askAgain(); $('#in-files').value = ''; $('#in-sum').innerHTML = ''; $('#in-code-box').classList.add('hidden'); asset = null; insJobs = []; });
 $('#in-files').addEventListener('change', async (e) => {
   insJobs = []; asset = null;
   const one = e.target.files.length === 1 ? e.target.files[0] : null;
   if ($('#in-private').checked && !one) { if (e.target.files.length) msg('Pick one private file at a time.', true); return; }
-  if (one && ($('#in-private').checked || one.size > W.INSCRIBE.maxBytes || (assetNote() && !INS_TYPES.includes(one.type)))) {
+  if (one && ($('#in-private').checked || one.size > W.INSCRIBE.maxBytes)) {
     try { await pickAsset(one); } catch (err) { asset = null; msg(err.message, true); }
     return;
   }
   for (const f of [...e.target.files].slice(0, 20)) {
     const type = f.type || (f.name.endsWith('.glb') ? 'model/gltf-binary' : '');
-    if (!INS_TYPES.includes(type)) { msg(`${f.name}: that file type can't be inscribed here.`, true); continue; }
+    if (!canInscribe(type)) { msg(`${f.name}: that file type can't be inscribed here.`, true); continue; }
     if (f.size > W.INSCRIBE.maxBytes) { msg(`${f.name} is over ${W.INSCRIBE.maxBytes / 1000} KB. Make it smaller first.`, true); continue; }
     insJobs.push({ name: f.name, type, data: new Uint8Array(await f.arrayBuffer()) });
   }
@@ -693,20 +719,22 @@ $('#in-text').addEventListener('input', () => {
 async function sendChain(job) {
   for (;;) {
     try {
-      const r = await V.inscribe(job.hexes, myAddrs(), job.sent || 0);
+      const r = await V.inscribe(job.hexes, myAddrs(), job.sent || 0, job.notice ? { notice: job.notice } : job.token ? {} : { began_before: true });
       (r.txids || []).forEach((t, i) => V.labelTx(t, i === r.txids.length - 1 ? `Inscribed ${job.name || 'a Dogecoin asset'}` : 'Inscription (part)'));
       V.note((n) => { delete n.inscribing; if (job.part != null && n.asset && n.asset.ids.length === job.part) n.asset.ids.push(r.id); });
       return r.id;
     } catch (e) {
+      if (e.refused && !job.sent) { V.note((n) => { delete n.inscribing; }); throw e; }      // nothing went out, so there's nothing to finish
       job.sent = e.sent ?? job.sent; V.note((n) => { n.inscribing = job; });   // "Finish the last inscription" resumes here
       if (!e.waiting) throw e;
       // Big file: nodes only relay ~25 unconfirmed parts in a row, so wait for a block and send the next batch.
-      msg(`${job.name || 'Asset'}: ${job.sent} of ${job.hexes.length} parts sent. Waiting for the next block (about a minute)… keep this page open.`);
+      msg(`${job.name || 'Asset'}: ${job.sent} of ${job.hexes.length} steps sent. Waiting for the next block. ${mins(W.inscribeMinutes([job.hexes.length - job.sent + W.INSCRIBE.perBlock, ...(job.later || [])]) + (job.after || 0))} left. Keep this page open.`);
       await new Promise((ok) => setTimeout(ok, 60_000));
     }
   }
 }
 $('#in-go').addEventListener('click', (e) => busy(e.target, async () => {
+  const notice = agreed();
   if (asset) return sendAsset();
   if (!insJobs.length) throw new Error('Pick a file or write some text first.');
   if (insJobs.some((j) => j.type === 'application/json')) for (const j of insJobs.filter((x) => x.type === 'application/json')) JSON.parse(new TextDecoder().decode(j.data));
@@ -714,7 +742,7 @@ $('#in-go').addEventListener('click', (e) => busy(e.target, async () => {
   let coins = c.coins;
   const built = [];
   for (const j of insJobs) {                    // each Doginal is paid from different coins, so the chains don't stack up
-    const r = await W.buildInscription({ key: keys.spend, utxos: coins, to: keys.vault?.address || keys.spend.address, contentType: j.type, data: j.data, storeFee: insFee() });
+    const r = await W.buildInscription({ key: keys.spend, utxos: coins, to: keys.vault?.address || keys.spend.address, contentType: j.type, data: j.data, storeFee: insPrice(j.data.length) });
     const check = W.readInscription(r.hexes);
     if (W.hex(check.data) !== W.hex(j.data)) throw new Error('Self-check failed. Nothing was sent.');
     const used = new Set(r.hexes.map((h) => W.parseTx(h)).flatMap((t) => t.vin.map((v) => `${v.txid}:${v.vout}`)));
@@ -723,17 +751,19 @@ $('#in-go').addEventListener('click', (e) => busy(e.target, async () => {
   }
   const total = built.reduce((a, b) => a + b.total, 0n);
   const pfTotal = built.reduce((a, b) => a + (b.platformFee || 0n), 0n);
-  if (!confirm(`Inscribe ${built.length} Dogecoin asset${built.length === 1 ? '' : 's'} (Doginal${built.length === 1 ? '' : 's'}) for ${doge(total)} in total${pfTotal ? `, including ${doge(pfTotal)} in platform fees` : ''}? This is permanent and public.`)) return;
-  for (const b of built) {
-    const job = { hexes: b.hexes, sent: 0, id: b.id, name: b.name };
+  if (!confirm(`Inscribe ${built.length} Dogecoin asset${built.length === 1 ? '' : 's'} (Doginal${built.length === 1 ? '' : 's'}) for ${doge(total)} in total, network fee included? About ${cents(built.reduce((a, b) => a + b.fee, 0n))} goes to the Dogecoin network${pfTotal ? ` and ${cents(pfTotal)} to Dogecoin.Store` : ''}. This is permanent and public.`)) return;
+  for (const [i, b] of built.entries()) {
+    const job = { hexes: b.hexes, sent: 0, id: b.id, name: b.name, notice, later: built.slice(i + 1).map((x) => x.txCount) };
     V.note((n) => { n.inscribing = job; });
     const id = await sendChain(job);
     if (b.studio) await V.studioInscribed(b.studio.pid, b.studio.t, b.studio.n, id).catch(() => {});
     const li = document.createElement('li'); li.textContent = `${b.name}: ${id.slice(0, 12)}…`;
     $('#in-done').appendChild(li);
   }
+  insJobs = []; $('#in-files').value = ''; $('#in-text').value = ''; $('#in-sum').innerHTML = ''; $('#in-preview').innerHTML = '';
+  $('#in-agree').checked = false;
   msg('Done. Your new Dogecoin assets show in your vault once the indexer sees them (usually a minute or two).');
-}));
+}).then(gate));
 $('#h-ins-resume').addEventListener('click', (e) => busy(e.target, async () => {
   const job = V.notes().inscribing; if (!job) return;
   const id = await sendChain(job);
@@ -1268,6 +1298,6 @@ $('#tr2-propose').addEventListener('click', (e) => busy(e.target, async () => {
   await openTreasury(t.id); msg(t.m > 1 ? `Proposed and signed. It needs ${t.m - 1} more signature${t.m > 2 ? 's' : ''}.` : 'Proposed and signed. Send it when ready.');
 }));
 
-T.setup({ keys: () => keys, show, home, msg, doge, busy, insFee, sendChain, checkAddress, own: myAddrs,
+T.setup({ keys: () => keys, show, home, msg, doge, busy, insPrice, sendChain, checkAddress, own: myAddrs,
   sent: (id) => { $('#d-txid').textContent = id; $('#d-link').href = V.explorer(id); show('done'); } });
 start();

@@ -58,7 +58,14 @@ DEFAULTS = {
     "market_fee_address": ("str", "", "Marketplace fee address", "Your Dogecoin address that receives marketplace fees. Blank = no fee."),
     "fee_address": ("str", "", "Platform fee address",
                     "Your Dogecoin address that receives the fees below. Blank = the marketplace fee address. If both are blank, these fees are off."),
-    "fee_inscribe_doge": ("str", "1", "Fee per inscription (DOGE)", "Paid inside the inscription itself, once per Dogecoin asset. 0 = no fee."),
+    "inscribe_30_doge": ("str", "1.5", "Inscribe: price up to 30 KB (DOGE)",
+                         "One price for the customer, network cost included (up to about 0.40). What's left goes to the platform fee address. "
+                         "0 = the customer pays only the network."),
+    "inscribe_100_doge": ("str", "2.5", "Inscribe: price up to 100 KB (DOGE)", "The network takes up to about 1.31 of it."),
+    "inscribe_250_doge": ("str", "5", "Inscribe: price up to 250 KB (DOGE)", "The network takes up to about 3.25 of it."),
+    "inscribe_500_doge": ("str", "8", "Inscribe: price up to 500 KB (DOGE)", "The network takes up to about 6.48 of it."),
+    "fee_inscribe_doge": ("str", "1", "Inscribe: fee per part of a bigger or private file (DOGE)",
+                          "Files over 500 KB and private files go in parts of up to 400 KB plus a manifest. Each pays this on top of the network cost. 0 = no fee."),
     "fee_city_doge": ("str", "1", "Fee to found a city (DOGE)", "A city charter in DogeWorld. 0 = no fee."),
     "fee_build_doge": ("str", "1", "Fee to build or change a building (DOGE)", "Each save of a building on a plot. 0 = no fee."),
     "fee_place_doge": ("str", "1", "Fee to place an item (DOGE)", "Each time an asset is placed on a plot. 0 = no fee."),
@@ -113,6 +120,9 @@ def set_value(key, raw, user_id=None):
         v = str(raw).lower() in ("1", "true", "on", "yes")
     else:
         v = str(raw).strip()
+        if key.endswith("_doge") and v:
+            from .money import parse_doge
+            parse_doge(v)                                     # a typing mistake must never become a price
     execute("INSERT INTO settings(key, value, updated_at, updated_by) VALUES (?,?,?,?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
             (key, json.dumps(v), now(), user_id))

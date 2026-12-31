@@ -9,9 +9,10 @@ import hmac
 
 from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for)
 
-from .. import doginals, money, settings, tokens, trades, treasury, walletchain
+from .. import doginals, money, onchain, settings, tokens, trades, treasury, walletchain
 from .. import wallet as W
 from ..chain import ChainError
+from ..db import execute, now, query
 from ..doge import is_address, is_p2pkh
 from ..security import audit, csrf_token, current_user, rate_limit
 
@@ -100,7 +101,8 @@ def _ctx(**kw):
     return dict(csrf=csrf_token(), is_open=_open(), limits=W.limits(), store_origins=store_origins(), market_open=_market_open(),
                 indexer=bool(current_app.config.get("DOGINALS_INDEXER_URL")),
                 ins_fee_koinu=str(fee[0]) if fee else "0", ins_fee_to=fee[1] if fee else "",
-                ins_fee_doge=money.doge_str(fee[0]) if fee else "0", **kw)
+                ins_fee_doge=money.doge_str(fee[0]) if fee else "0", ins_prices=[[m, str(k)] for m, k in actionfees.inscribe_prices()],
+                ins_to=actionfees.address() or "", ins_notice=actionfees.INSCRIBE_NOTICE, **kw)
 
 
 @bp.get("/")
@@ -373,21 +375,40 @@ def api_inscribe():
         v0 = txs[k]["vin"][0]
         if v0["txid"] != ids[k - 1] or v0["vout"] != 0 or W.address_of_script(txs[k - 1]["vout"][0]["script"]) is None:
             return jsonify(ok=False, error="That isn't an inscription."), 400
-    fee = actionfees.required("inscribe")
+    fee_to = actionfees.address()
     fee_paid = 0
     for k, t in enumerate(txs):                     # only the chain's own coins, change to this wallet, and the platform fee
         for i, o in enumerate(t["vout"]):
             a = W.address_of_script(o["script"])
-            if fee and k == 0 and i > 0 and a == fee[1]:
+            if fee_to and k == 0 and i > 0 and a == fee_to:
                 fee_paid += o["value"]
                 continue
             if not (a in own or (i == 0 and a and a.startswith(("9", "A")))):
                 return jsonify(ok=False, error="An inscription can only pay this wallet."), 400
-    if fee and fee_paid < fee[0]:
-        return jsonify(ok=False, fee_koinu=str(fee[0]), fee_to=fee[1],
-                       error=f"Each inscription includes a Ð{fee[0] / 100_000_000:g} platform fee. Update ÐWallet and try again."), 400
     if W.address_of_script(txs[-1]["vout"][0]["script"]) not in own or txs[-1]["vout"][0]["value"] > 1_000_000:
         return jsonify(ok=False, error="The new asset must go to this wallet."), 400
+    iid = ids[-1] + "i0"
+    if not query("SELECT 1 FROM inscriptions WHERE id=?", (iid,), one=True):      # carrying one on: it was checked when it began
+        raw = {i: bytes.fromhex(str(h)) for i, h in zip(ids, hexes)}
+        try:
+            ctype, data, read = onchain.read_inscription(iid, raw.get, MAX_INSCRIBE_TXS)
+        except (ValueError, IndexError):
+            return jsonify(ok=False, error="That isn't an inscription."), 400
+        if read != ids[1:]:
+            return jsonify(ok=False, error="That isn't an inscription."), 400
+        # Begun before there was one price and a warning: the wallet says so, and it pays what it was told then.
+        old = body.get("began_before") is True
+        least = actionfees.fee_koinu("inscribe") if old and fee_to else actionfees.inscribe_least(ctype, data, sum(len(b) for b in raw.values()))
+        if fee_paid < least:
+            return jsonify(ok=False, refused=True, error="The price of an inscription has changed. Nothing was sent. Reload ÐWallet and try again."), 400
+        notice = body.get("notice") if isinstance(body.get("notice"), dict) else {}
+        version, lang = notice.get("version"), notice.get("lang")
+        if old or actionfees.is_token_transfer(ctype, data):
+            version = lang = ""
+        elif version != actionfees.INSCRIBE_NOTICE or lang not in ("fr", "en"):
+            return jsonify(ok=False, refused=True, error="Read and tick the warning first. Nothing was sent. If you don't see it, reload ÐWallet."), 400
+        execute("INSERT OR IGNORE INTO inscriptions(id, address, notice, notice_lang, content_type, bytes, fee_koinu, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (iid, own[0], version, lang, ctype[:100], len(data), fee_paid, now()))
     sent = start
     try:
         for h in hexes[start:]:
@@ -399,6 +420,7 @@ def api_inscribe():
                        error=("Big file: waiting for the next block to send the rest. Keep this page open; it continues by itself."
                               if waiting else "The network didn't take every part yet. Your wallet will finish it: press Continue."),
                        detail=str(e)[:300]), 502
+    execute("UPDATE inscriptions SET sent_at=? WHERE id=? AND sent_at IS NULL", (now(), iid))
     audit("wallet.inscribe", "wallet", ids[-1], parts=len(hexes), fee_koinu=fee_paid)
     return jsonify(ok=True, sent=sent, txids=ids, id=ids[-1] + "i0")
 

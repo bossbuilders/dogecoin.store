@@ -279,12 +279,12 @@ export const fromKoinu = (k) => { k = BigInt(k); const w = k / KOINU, f = (k % K
 export const INS_MIN = 100_000n;               // 0.001 DOGE: Dogecoin's hard dust limit, the usual Doginal coin size
 export const PREP = 1_000_000n;                // 0.01 DOGE: the buyer's small "prep" coin placed first in a purchase
 
-async function pickFees(utxos, need, sizeOf, feePerKb, exclude = new Set()) {
+async function pickFees(utxos, need, sizeOf, feePerKb, exclude = new Set(), costOf = null) {   // costOf(coins): instead of a size
   const coins = utxos.filter((u) => spendable(u) && !exclude.has(`${u.txid}:${u.vout}`))
     .map((u) => ({ ...u, v: BigInt(u.koinu) })).sort((a, b) => (b.v > a.v ? 1 : b.v < a.v ? -1 : 0));
   const picked = []; let have = 0n, fee = 0n;
   for (const c of coins) {
-    picked.push(c); have += c.v; fee = feeFor(sizeOf(picked.length), feePerKb);
+    picked.push(c); have += c.v; fee = costOf ? costOf(picked.length) : feeFor(sizeOf(picked.length), feePerKb);
     if (have >= need + fee) return { picked, have, fee };
   }
   throw new Error('Not enough spendable DOGE for this (fees and prices are paid from your spending balance).');
@@ -506,37 +506,75 @@ export function inscriptionPieces(contentType, data) {
   return partials;
 }
 
-export async function buildInscription({ key, utxos, to, contentType, data, feePerKb = FEE_PER_KB, storeFee = null }) {
-  // storeFee: { address, koinu } - the platform's inscription fee, paid by the first transaction (after its change).
-  const sf = storeFee && BigInt(storeFee.koinu) > 0n ? { address: storeFee.address, koinu: BigInt(storeFee.koinu) } : null;
-  data = data instanceof Uint8Array ? data : new Uint8Array(data);
-  if (data.length > INSCRIBE.maxBytes) throw new Error(`Files up to ${INSCRIBE.maxBytes / 1000} KB.`);
+// What nodes ask before they pass a transaction on (Dogecoin Core 1.14.6 and later, dogecoin-fees.cpp): a tenth of the
+// recommended rate, plus 0.01 DOGE for every output under 0.01 DOGE. An inscription makes one such coin in every step, so
+// its small first and last steps need more than the usual rate, or they'd never travel.
+export const relayFee = (bytes, small, perKb = FEE_PER_KB) => {
+  const usual = feeFor(bytes, perKb), least = feeFor(bytes, 110_000n) + DUST * BigInt(small);
+  return usual > least ? usual : least;
+};
+
+// The price for one inscription of this size, or null when it's bigger than the last tier. prices: [[up to bytes, koinu], ...]
+export const flatPrice = (prices, size) => { const t = (prices || []).find(([max]) => size <= max); return t ? BigInt(t[1]) : null; };
+
+function inscriptionFees(contentType, data, feePerKb) {
   const partials = inscriptionPieces(contentType, data);
   if (partials.length + 1 > INSCRIBE.maxTxs) throw new Error('That file is too big to inscribe in one go.');
+  // sizes: tx k spends the P2SH coin of tx k-1 (its scriptSig = previous partial + signature + previous lock: key, checks, drops)
+  const unlockLen = (k) => partials[k].reduce((a, c) => a + c.length, 0) + 74 + push(new Uint8Array(34 + 1 + partials[k].length + 1)).length;
+  const sizeOf = (k, nFund, sf) => 10 + nFund * 148 + (k > 0 ? 41 + 3 + unlockLen(k - 1) : 0) + 32 + 34 + (k === 0 && sf ? 34 : 0);
+  const n = partials.length + 1;
+  const feeOf = (k, nFund, sf) => relayFee(sizeOf(k, nFund, sf), 1, feePerKb);
+  const all = (nFund, sf) => { let f = 0n; for (let k = 0; k < n; k++) f += feeOf(k, k ? 1 : nFund, sf); return f; };
+  return { partials, n, feeOf, all };
+}
+
+// How the money is divided. storeFee: { address, koinu } adds that much to the network's cost; { address, flat } is one price for
+// everything: the network's cost and the asset's own coin come out of it and the store gets the rest. If the network ever costs
+// more than the flat price, the store gets nothing and the price is what the network costs.
+function divide(fees, nFund, storeFee) {
+  if (storeFee?.flat != null) {
+    const left = BigInt(storeFee.flat) - INSCRIBE.coin - fees.all(nFund, true);
+    return left >= DUST ? left : 0n;
+  }
+  return storeFee && BigInt(storeFee.koinu) > 0n ? BigInt(storeFee.koinu) : 0n;
+}
+
+// What it will cost, before anything is signed. Exact when one coin of the wallet covers it.
+export function inscriptionQuote({ contentType, data, storeFee = null, feePerKb = FEE_PER_KB }) {
+  const f = inscriptionFees(contentType, data, feePerKb), platformFee = divide(f, 1, storeFee), fee = f.all(1, platformFee > 0n);
+  return { fee, platformFee, total: fee + INSCRIBE.coin + platformFee, txCount: f.n };
+}
+
+// Minutes until the last step is in a block. Nodes take about 24 steps in a row, then we look every minute for the next block:
+// about 1.6 minutes a wait when blocks come once a minute on average. `txCounts`: the files, sent one after another.
+export const inscribeMinutes = (txCounts) => Math.ceil(1 + 1.6 * txCounts.reduce((a, n) => a + Math.max(0, Math.ceil(n / INSCRIBE.perBlock) - 1), 0));
+
+export async function buildInscription({ key, utxos, to, contentType, data, feePerKb = FEE_PER_KB, storeFee = null }) {
+  data = data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (data.length > INSCRIBE.maxBytes) throw new Error(`Files up to ${INSCRIBE.maxBytes / 1000} KB.`);
+  const fees_ = inscriptionFees(contentType, data, feePerKb), { partials, n } = fees_;
   const locks = partials.map((p) => concat(push(key.pub), [OPC.CHECKSIGVERIFY], ...p.map(() => [OPC.DROP]), [OPC.TRUE]));
   const p2sh = await Promise.all(locks.map(async (l) => concat([OPC.HASH160], push(await hash160(l)), [OPC.EQUAL])));
   const toScript = await scriptFor(to), change = await scriptFor(key.address);
-  // sizes: tx k spends the P2SH coin of tx k-1 (its scriptSig = previous partial + signature + previous lock)
-  const unlockLen = (k) => partials[k].reduce((a, c) => a + c.length, 0) + 74 + push(locks[k]).length;
-  const sizeOf = (k, nFund) => 10 + nFund * 148 + (k > 0 ? 41 + 3 + unlockLen(k - 1) : 0) + 32 + 34 + (k === 0 && sf ? 34 : 0);
-  const feeScript = sf ? await scriptFor(sf.address) : null;
-  const n = partials.length + 1;
-  let feeAll = 0n;
-  for (let k = 0; k < n; k++) feeAll += feeFor(sizeOf(k, 1), feePerKb);
-  const { picked, have } = await pickFees(utxos, INSCRIBE.coin + feeAll + (sf ? sf.koinu : 0n), (m) => (m - 1) * 148, feePerKb);   // extra inputs cost extra
+  // Every extra coin spent costs a little more. With a flat price that comes out of the store's part, not the customer's.
+  // 0.01 DOGE always stays behind as change, so no step ever makes a second tiny coin.
+  const costs = (m) => { const store = divide(fees_, m, storeFee); return { store, need: INSCRIBE.coin + fees_.all(m, store > 0n) + store + DUST }; };
+  const { picked, have } = await pickFees(utxos, 0n, null, feePerKb, new Set(), (m) => costs(m).need);
+  const platform = costs(picked.length).store, sf = platform > 0n, feeScript = sf ? await scriptFor(storeFee.address) : null;
   const hexes = [], txids = [];
   let prev = null, left = have, fees = 0n;
   for (let k = 0; k < n; k++) {
     const last = k === n - 1;
     const fund = k === 0 ? picked.map((c) => ({ txid: c.txid, vout: c.vout, script: new Uint8Array(0) })) : [{ txid: txids[k - 1], vout: 1, script: new Uint8Array(0) }];
-    const fee = feeFor(sizeOf(k, fund.length), feePerKb);
+    const fee = fees_.feeOf(k, fund.length, sf);
     const carried = k > 0 ? INSCRIBE.coin : 0n;               // the previous P2SH coin's value moves forward
-    const platform = k === 0 && sf ? sf.koinu : 0n;
-    const rest = left + carried - INSCRIBE.coin - fee - platform;
-    if (rest < 0n) throw new Error('Not enough spendable DOGE to inscribe this.');
+    const toStore = k === 0 ? platform : 0n;
+    const rest = left + carried - INSCRIBE.coin - fee - toStore;
+    if (rest < DUST) throw new Error('Not enough spendable DOGE to inscribe this.');
     const vout = [{ value: INSCRIBE.coin, script: last ? toScript : p2sh[k] }];
-    if (!last || rest >= DUST) vout.push({ value: rest, script: change });
-    if (platform) vout.push({ value: platform, script: feeScript });          // after the change: vout 1 must stay the chain's change
+    vout.push({ value: rest, script: change });
+    if (toStore) vout.push({ value: toStore, script: feeScript });          // after the change: vout 1 must stay the chain's change
     const vin = [...(k > 0 ? [{ txid: txids[k - 1], vout: 0, script: new Uint8Array(0) }] : []), ...fund];
     const tx = { version: 1, locktime: 0, vin, vout };
     const off = k > 0 ? 1 : 0;
@@ -548,11 +586,10 @@ export async function buildInscription({ key, utxos, to, contentType, data, feeP
     }
     const raw = serialize(tx);
     hexes.push(hex(raw)); txids.push(await txid(raw));
-    fees += fee + (last && rest < DUST && rest > 0n ? rest : 0n);
+    fees += fee;
     left = rest;
   }
-  const platformFee = sf ? sf.koinu : 0n;
-  return { hexes, txids, id: `${txids[n - 1]}i0`, fee: fees, platformFee, total: fees + INSCRIBE.coin + platformFee, txCount: n };
+  return { hexes, txids, id: `${txids[n - 1]}i0`, fee: fees, platformFee: platform, total: fees + INSCRIBE.coin + platform, txCount: n };
 }
 
 // Read the content back out of a built inscription chain (used to double-check before sending).

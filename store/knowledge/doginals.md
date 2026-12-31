@@ -9,7 +9,7 @@ A Doginal, also called a Dogecoin asset, is a file written onto Dogecoin itself,
 source: docs/WALLET.md
 also: inscribe, mint, create nft, upload image, cost, price, file size, how big, picture
 when: wallet_enabled | Making Doginals in ÐWallet isn't open to everyone yet.
-In ÐWallet, choose Inscribe a Dogecoin asset and pick a file up to 500 KB. It costs about 0.01 DOGE per kilobyte in network fees, 0.001 DOGE that stays with the asset, and a platform fee of {fee_inscribe_doge} DOGE. One file up to 5 MB can also be sent in parts. Files over about 30 KB are sent a part at a time, so keep the tab open until it finishes.
+In ÐWallet, choose Inscribe a Dogecoin asset and pick a file up to 500 KB. It costs one price, network fee included: {inscribe_30_doge} DOGE up to 30 KB, {inscribe_100_doge} up to 100 KB, {inscribe_250_doge} up to 250 KB and {inscribe_500_doge} up to 500 KB. You see the price and the time before you confirm. It's permanent and public, so only publish what's yours. One file up to 5 MB can also be sent in parts, for the network fee plus {fee_inscribe_doge} DOGE a part. Files over about 30 KB are sent a part at a time, so keep the tab open until it finishes.
 
 ## Keeping Doginals from being spent {#doginal-protect}
 source: docs/WALLET.md
