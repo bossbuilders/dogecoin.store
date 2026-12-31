@@ -23,6 +23,8 @@ pub struct Shared {
     pub db: String,
     pub conf: Conf,
     pub core_tip: AtomicU32,
+    pub addrs: Option<String>,                         // the address index's database, when it's on
+    pub mempool: Option<Arc<crate::mempool::Mempool>>,
 }
 
 struct Reply(u16, String, Vec<u8>);
@@ -95,6 +97,9 @@ fn tip(db: &Db) -> Result<(u32, Hash), String> {
 }
 
 fn answer(sh: &Shared, path: &str, query: &str) -> R {
+    if let Some(rest) = path.strip_prefix("/api/v1/address") {
+        return addresses(sh, rest, query);
+    }
     let mut parts = path.trim_start_matches('/').splitn(2, '/');
     let (what, arg) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let db = Db::open(&sh.db, false)?;
@@ -443,3 +448,120 @@ fn token_page(db: &Db, rpc: &mut Rpc, sh: &Shared, arg: &str, query: &str) -> R 
     }
     Ok(missing("no such page"))
 }
+
+
+// ---------- the address index: unspent coins and history of one address ----------
+// Answers only when the index is at Core's newest block (or one behind) and Core's waiting transactions were read in
+// the last 30 seconds, so a wallet never builds a payment from coins that are already gone. `behind=ok` asks anyway.
+fn addresses(sh: &Shared, rest: &str, query: &str) -> R {
+    use crate::addrs::{addr_parse, Addr};
+    let get = |k: &str| query.split('&').filter_map(|p| p.split_once('=')).find(|(n, _)| *n == k).map(|(_, v)| v);
+    let Some(path) = sh.addrs.as_ref() else { return Ok(missing("the address index is off on this computer (ÐAWG --addresses yes)")) };
+    let db = Db::open(path, false)?;
+    db.exec("BEGIN")?;
+    let h = tip(&db).map_err(|_| "the address index hasn't read any blocks yet".to_string())?.0;
+    let core = sh.core_tip.load(Ordering::Relaxed).max(h);
+    let from = db.int("SELECT v FROM meta WHERE k='history_from'", &[])?.unwrap_or(0);
+    let mem = sh.mempool.as_ref().filter(|m| m.fresh());
+    let head = format!("\"height\":{h},\"core_height\":{core},\"history_from\":{from},\"mempool\":{}", mem.is_some());
+    if rest.is_empty() || rest == "-index" {
+        return Ok(json(200, format!("{{\"service\":\"dawg-addresses\",{head}}}")));
+    }
+    let Some((a_text, what)) = rest.trim_start_matches('/').split_once('/') else { return Ok(missing("no such page")) };
+    let Some(a) = addr_parse(a_text) else { return Ok(json(400, "{\"error\":\"not a Dogecoin address\"}".into())) };
+    if get("behind") != Some("ok") {
+        if core > h + 1 {
+            return Ok(unsure(&format!("the address index is {} blocks behind", core - h)));
+        }
+        if mem.is_none() {
+            return Ok(unsure("waiting transactions couldn't be read from Dogecoin Core just now"));
+        }
+    }
+    let limit: usize = match get("limit").map_or(Some(if what == "utxos" { 2000 } else { 50 }), |l| l.parse().ok()) {
+        Some(l) if (1..=5000).contains(&l) => l,
+        _ => return Ok(json(400, "{\"error\":\"limit must be 1 to 5000\"}".into())),
+    };
+    let conf = |height: i64| (core as i64 - height + 1).max(0);
+    let empty = std::collections::HashMap::new();
+    let guard = mem.map(|m| m.txs.lock().unwrap());
+    let txs = guard.as_deref().unwrap_or(&empty);
+    // spent by a waiting transaction
+    let mut spent = std::collections::HashSet::new();
+    for t in txs.values() {
+        for x in &t.tx.ins {
+            spent.insert(crate::addrs::key(&x.prev, x.vout));
+        }
+    }
+    let coin_json = |txid: &Hash, vout: u32, value: u64, height: Option<i64>| {
+        format!("{{\"txid\":\"{}\",\"vout\":{vout},\"value\":{value},\"height\":{},\"confirmations\":{}}}", hex_rev(txid),
+                height.map_or("null".into(), |h| h.to_string()), height.map_or(0, conf))
+    };
+    match what {
+        "utxos" => {
+            let mut out = vec![];
+            let mut more = false;
+            db.each("SELECT k, value, height FROM utxo WHERE addr=? ORDER BY height, k LIMIT ?", &[V::B(&a), V::I(limit as i64 + 1)], |s| {
+                let k = s.b(0);
+                if out.len() == limit {
+                    more = true;
+                    return Ok(());
+                }
+                let kk: [u8; 36] = k.as_slice().try_into().map_err(|_| "damaged address database")?;
+                if !spent.contains(&kk) {
+                    out.push(coin_json(&kk[..32].try_into().unwrap(), u32::from_be_bytes(kk[32..].try_into().unwrap()), s.i(1) as u64, Some(s.i(2))));
+                }
+                Ok(())
+            })?;
+            for (id, t) in txs {
+                for (n, (oa, v)) in t.outs.iter().enumerate() {
+                    if *oa == Some(a) && !spent.contains(&crate::addrs::key(id, n as u32)) && out.len() < limit {
+                        out.push(coin_json(id, n as u32, *v, None));
+                    }
+                }
+            }
+            Ok(json(200, format!("{{\"address\":{},{head},\"utxos\":[{}],\"more\":{more}}}", q(a_text), out.join(","))))
+        }
+        "history" => {
+            let mut lines = vec![];
+            // waiting transactions first: what this address gains or loses in each
+            let addr_of_coin = |k: &[u8; 36]| -> Result<Option<(Addr, u64)>, String> {
+                let id: Hash = k[..32].try_into().unwrap();
+                if let Some(t) = txs.get(&id) {
+                    let n = u32::from_be_bytes(k[32..].try_into().unwrap()) as usize;
+                    return Ok(t.outs.get(n).and_then(|(oa, v)| oa.map(|x| (x, *v))));
+                }
+                let mut r = None;
+                db.each("SELECT addr, value FROM utxo WHERE k=?", &[V::B(k)], |s| { r = s.b(0).try_into().ok().map(|x: Addr| (x, s.i(1) as u64)); Ok(()) })?;
+                Ok(r)
+            };
+            let mut waiting: Vec<(u64, String)> = vec![];
+            for (id, t) in txs {
+                let mut d: i64 = t.outs.iter().filter(|(oa, _)| *oa == Some(a)).map(|(_, v)| *v as i64).sum();
+                let mut touched = d != 0 || t.outs.iter().any(|(oa, _)| *oa == Some(a));
+                for x in &t.tx.ins {
+                    if let Some((xa, v)) = addr_of_coin(&crate::addrs::key(&x.prev, x.vout))? {
+                        if xa == a {
+                            d -= v as i64;
+                            touched = true;
+                        }
+                    }
+                }
+                if touched {
+                    waiting.push((t.seen, format!("{{\"txid\":\"{}\",\"height\":null,\"delta\":{d},\"time\":{},\"confirmations\":0}}", hex_rev(id), t.seen)));
+                }
+            }
+            waiting.sort_by(|x, y| y.0.cmp(&x.0));
+            lines.extend(waiting.into_iter().map(|(_, l)| l).take(limit));
+            let left = limit.saturating_sub(lines.len());
+            db.each("SELECT hist.height, hist.txid, hist.delta, blocks.time FROM hist LEFT JOIN blocks ON blocks.height=hist.height WHERE addr=? ORDER BY hist.height DESC, hist.txid LIMIT ?",
+                    &[V::B(&a), V::I(left as i64)], |s| {
+                let id: Hash = s.b(1).try_into().map_err(|_| "damaged address database")?;
+                lines.push(format!("{{\"txid\":\"{}\",\"height\":{},\"delta\":{},\"time\":{},\"confirmations\":{}}}", hex_rev(&id), s.i(0), s.i(2), s.i(3), conf(s.i(0))));
+                Ok(())
+            })?;
+            Ok(json(200, format!("{{\"address\":{},{head},\"history\":[{}]}}", q(a_text), lines.join(","))))
+        }
+        _ => Ok(missing("no such page")),
+    }
+}
+
