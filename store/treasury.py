@@ -194,7 +194,7 @@ def public(t):
             "recovery": {"pub": t["recovery_pub"], "after": t["recovery_after"]} if t["recovery_pub"] else None,
             "parent": t["parent_id"], "moved_to": t["moved_to"],
             "next": {"id": nxt["id"], "address": nxt["address"], "name": nxt["name"], "m": nxt["m"], "n": nxt["n"]} if nxt and not t["moved_to"] else None,
-            "members": [dict(r) for r in members], "proposals": out}
+            "members": [dict(r) for r in members], "proposals": out, "plans": plans(t)}
 
 
 def _parse_unsigned(t, unsigned_hex):
@@ -245,8 +245,19 @@ def propose(t, body):
     if not pays:
         raise TreasuryError("That payment doesn't pay anyone.")
     fee = int(body.get("fee_koinu") or 0)
-    return execute("INSERT INTO treasury_proposals(treasury_id, unsigned_hex, out_koinu, fee_koinu, pays, memo, created_by, created_at, kind) "
-                  "VALUES (?,?,?,?,?,?,?,?,?)", (t["id"], unsigned, out, max(0, fee), json.dumps(pays), str(body.get("memo") or "")[:140], pub, now(), kind)).lastrowid
+    plan_id, period = None, None
+    if body.get("plan") is not None and kind == "pay":
+        pl = query("SELECT * FROM treasury_plans WHERE id=? AND treasury_id=? AND active=1", (_int(body.get("plan"), "Plan"), t["id"]), one=True)
+        if not pl:
+            raise TreasuryError("That planned payment isn't active.")
+        if pays != [{"address": pl["to_address"], "koinu": pl["koinu"]}]:
+            raise TreasuryError("This payment isn't the planned one.")
+        plan_id, period = pl["id"], period_of(now(), pl["every"])
+        if query("SELECT 1 FROM treasury_proposals WHERE plan_id=? AND period=? AND status IN ('open','sent')", (plan_id, period), one=True):
+            raise TreasuryError("This period's payment is already proposed.")
+    return execute("INSERT INTO treasury_proposals(treasury_id, unsigned_hex, out_koinu, fee_koinu, pays, memo, created_by, created_at, kind, plan_id, period) "
+                  "VALUES (?,?,?,?,?,?,?,?,?,?,?)", (t["id"], unsigned, out, max(0, fee), json.dumps(pays), str(body.get("memo") or "")[:140], pub, now(), kind,
+                                                     plan_id, period)).lastrowid
 
 
 def proposal(t, pid):
@@ -466,3 +477,75 @@ def follow(t):
         seen.add(t["id"])
         t = get(t["moved_to"])
     return t
+
+
+def waiting(pubs):
+    """Open proposals in the shared wallets of these keys that still need that key's signature."""
+    pubs = [p.lower() for p in pubs if isinstance(p, str) and len(p) == 66][:8]
+    out = []
+    for t in of_pubs(pubs):
+        if t["moved_to"]:
+            continue
+        mine = [r["pub"] for r in query("SELECT pub FROM treasury_members WHERE treasury_id=?", (t["id"],)) if r["pub"] in pubs]
+        for p in query("SELECT * FROM treasury_proposals WHERE treasury_id=? AND status='open' ORDER BY id DESC LIMIT 30", (t["id"],)):
+            signed = {r["pub"] for r in query("SELECT pub FROM treasury_sigs WHERE proposal_id=?", (p["id"],))}
+            need = signers_needed(t, p)
+            ready = len(signed) >= need             # enough signatures: someone just has to send it
+            for me in mine:
+                if me not in signed or ready:
+                    out.append({"treasury": t["id"], "name": t["name"], "proposal": p["id"], "kind": p["kind"], "memo": p["memo"],
+                                "out_koinu": p["out_koinu"], "signed": len(signed), "needs": need, "ready": ready, "pub": me})
+                    break
+    return out
+
+
+# ---------- planned payments: they come up each period; members still approve each one ----------
+MAX_PLANS = 20
+
+
+def period_of(ts, every):
+    import datetime
+    d = datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc)
+    if every == "month":
+        return f"{d.year:04d}-{d.month:02d}"
+    y, w, _ = d.isocalendar()
+    return f"{y:04d}-W{w:02d}"
+
+
+def plan(t, body):
+    from .doge import is_address
+    pub = str(body.get("pub") or "").lower()
+    if t["moved_to"] or not query("SELECT 1 FROM treasury_members WHERE treasury_id=? AND pub=?", (t["id"], pub), one=True):
+        raise TreasuryError("Only members can plan payments.")
+    to, every, memo = str(body.get("to") or ""), str(body.get("every") or ""), str(body.get("memo") or "").strip()[:140]
+    koinu = _int(body.get("koinu"), "Amount")
+    if not is_address(to) or to == t["address"]:
+        raise TreasuryError("That isn't a Dogecoin address to pay.")
+    if every not in ("month", "week") or not 1_000_000 <= koinu <= 10**17:
+        raise TreasuryError("A planned payment is at least 0.01 DOGE, every month or every week.")
+    claim = {"action": "treasury.plan", "treasury": t["address"], "to": to, "koinu": str(koinu), "every": every, "memo": memo}
+    _auth(pub, claim, body.get("ts"), body.get("sig"))
+    if (query("SELECT COUNT(*) c FROM treasury_plans WHERE treasury_id=? AND active=1", (t["id"],), one=True)["c"] or 0) >= MAX_PLANS:
+        raise TreasuryError("Too many planned payments. Stop some first.")
+    return execute("INSERT INTO treasury_plans(treasury_id, to_address, koinu, every, memo, start_period, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                   (t["id"], to, koinu, every, memo, period_of(now(), every), pub, now())).lastrowid
+
+
+def unplan(t, body):
+    pub = str(body.get("pub") or "").lower()
+    if not query("SELECT 1 FROM treasury_members WHERE treasury_id=? AND pub=?", (t["id"], pub), one=True):
+        raise TreasuryError("Only members can stop planned payments.")
+    pid = _int(body.get("plan"), "Plan")
+    _auth(pub, {"action": "treasury.unplan", "treasury": t["address"], "plan": pid}, body.get("ts"), body.get("sig"))
+    execute("UPDATE treasury_plans SET active=0 WHERE id=? AND treasury_id=?", (pid, t["id"]))
+
+
+def plans(t):
+    out = []
+    for p in query("SELECT * FROM treasury_plans WHERE treasury_id=? AND active=1 ORDER BY id", (t["id"],)):
+        period = period_of(now(), p["every"])
+        done = query("SELECT status FROM treasury_proposals WHERE plan_id=? AND period=? AND status IN ('open','sent')", (p["id"], period), one=True)
+        out.append({"id": p["id"], "to": p["to_address"], "koinu": p["koinu"], "every": p["every"], "memo": p["memo"], "period": period,
+                    "due": not done and period >= p["start_period"], "status": done["status"] if done else None})
+    return out
+

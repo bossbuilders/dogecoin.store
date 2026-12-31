@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>{% include "wallet/_head.html" %}<title>{{ t.name }}: shared wallet (view only)</title></head>
+<body class="dsw">
+<main class="dsw-main">
+  <h1>{{ t.name }}</h1>
+  <p class="small muted">View only. Anyone with this link can see this page; nobody can sign or send from it.
+    {{ purpose }} · payments need {{ t.m }} of {{ t.n }}{% if t.edit_m and t.edit_m != t.m %} · changes need {{ t.edit_m }} of {{ t.n }}{% endif %}</p>
+  {% if t.moved_to %}<p class="small dsw-warn">This shared wallet has moved to its new form{% if moved %}: <a href="{{ url_for('wallet.shared_view', tid=moved) }}">see it here</a>{% endif %}.</p>{% endif %}
+  <div class="dsw-card dsw-bal"><span class="muted small">Balance</span><b class="amt">{% if balance is none %}can't check right now{% else %}Ð {{ balance }}{% endif %}</b>
+    <div class="dsw-addr"><code>{{ t.address }}</code></div></div>
+  <div class="dsw-card"><b>Holds</b><ul class="dsw-list small">
+    {% for line in holds %}<li>{{ line }}</li>{% else %}<li class="muted">Nothing yet.</li>{% endfor %}</ul></div>
+  <div class="dsw-card"><b>Members</b><ul class="dsw-list small">
+    {% for m in members %}<li>{{ m.name or 'Member' }} · {{ m.pub[:10] }}…</li>{% endfor %}</ul></div>
+  <div class="dsw-card"><div class="dsw-row"><b>Statement</b><a class="btn sm ghost" href="{{ url_for('wallet.shared_statement', tid=t.id) }}">Download CSV</a></div>
+    <ul class="dsw-list small">
+    {% for r in rows %}<li>{{ r.date }} · {% if r.koinu_s.startswith('-') %}paid{% else %}received{% endif %} Ð {{ r.amount }}{% if r.memo %} · “{{ r.memo }}”{% endif %}{% if r.to %} → {{ r.to }}{% endif %}</li>
+    {% else %}<li class="muted">No payments yet.</li>{% endfor %}</ul>
+    <p class="small muted">Amounts are in DOGE. Values in Canadian dollars aren't included: use the rate on each date.</p></div>
+</main>
+</body>
+</html>

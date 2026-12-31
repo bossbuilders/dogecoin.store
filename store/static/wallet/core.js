@@ -500,6 +500,23 @@ export async function signIssuerRecord(key, rec) {
   return { ...rec, sig: await signMessage(key, 'DAWG-1\n' + canon(rec)) };
 }
 export const actionBatch = (acts) => JSON.stringify({ p: 'dawg', v: 1, op: 'act', acts });
+// ---------- pay by name (ÐTags) ----------
+// A ÐTag counts only if its owner signed it: the address's own key, or M members of a shared wallet. The store only
+// passes the claim on; the wallet checks it before paying, so nobody can point a name somewhere else.
+export const paytagClaim = (tag, address, redeem = null) => actionMessage({ action: 'paytag.claim', tag, address, ...(redeem ? { redeem } : {}) });
+export async function checkPaytag(row, tag) {
+  try { return await checkPaytagInner(row, tag); } catch { return false; }
+}
+async function checkPaytagInner(row, tag) {
+  const want = String(tag).replace(/^@/, '').toLowerCase();
+  if (!row || row.tag !== want || !(await isAddress(row.address))) return false;
+  if (!row.redeem) return !!row.sigs[row.address] && verifyMessage(row.address, paytagClaim(want, row.address), row.sigs[row.address]);
+  let info; try { info = readMultisig(row.redeem); } catch { return false; }
+  if (await multisigAddress(row.redeem) !== row.address) return false;
+  let good = 0;
+  for (const p of info.pubs) if (row.sigs[p] && await verifyMessage(await addressFromPub(unhex(p)), paytagClaim(want, row.address, row.redeem), row.sigs[p])) good++;
+  return good >= info.m;
+}
 // A world action by a shared wallet (a business, DAO or DOGExecutive acting as itself): every member signs the same
 // body, which includes the wallet's script; the engine counts it once M different members have signed.
 export async function sharedWorldAction(redeem, action, fields, nonce, ts = Math.floor(Date.now() / 1000)) {

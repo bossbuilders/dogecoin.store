@@ -165,3 +165,47 @@ def test_backup_key_proposes_only_with_the_unlock_time(shop, client):
     ok = prop(backup, unsigned(5_300_000))
     assert ok.json["ok"] and ok.json["proposals"][0]["kind"] == "recover" and ok.json["proposals"][0]["needs"] == 1
     assert prop(backup, unsigned(5_300_001), kind="pay").status_code == 400  # the backup key isn't a member
+
+
+def test_view_only_page_and_statement(shop, client, app):
+    a, b = Key(61), Key(62)
+    r = new_invite(client, a, m=2, n=2, name="=Bakery")
+    join(client, r["id"], b)
+    tid = finish(client, r["id"], a, client.get(f"/wallet/api/treasury-invites/{r['id']}").json["address"]).json["treasury"]
+    with app.app_context():
+        t = shop.get(tid)
+        pid = shop.execute("INSERT INTO treasury_proposals(treasury_id, unsigned_hex, out_koinu, fee_koinu, pays, memo, created_by, created_at, status, txid, kind) "
+                           "VALUES (?,?,?,?,?,?,?,?,?,?,?)", (tid, "00", 5 * 10**8, 339000, '[{"address": "DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L", "koinu": 500000000}]',
+                                                              "=HYPERLINK(\"x\")", a.pub, T0, "sent", "cd" * 32, "pay")).lastrowid
+        shop.execute("INSERT INTO treasury_sigs(proposal_id, pub, sigs, created_at) VALUES (?,?,?,?)", (pid, a.pub, "[]", T0))
+    app.config["FAKE_HISTORY"] = {t["address"]: [{"txid": "ab" * 32, "delta_koinu": 20 * 10**8, "confirmations": 9, "time": "2026-12-30T10:00:00Z"},
+                                                 {"txid": "cd" * 32, "delta_koinu": -(5 * 10**8 + 339000), "confirmations": 2, "time": "2026-12-31T09:00:00Z"}]}
+    app.config["FAKE_UTXOS"] = {t["address"]: [{"txid": "ef" * 32, "vout": 0, "koinu": 15 * 10**8, "confirmations": 2}]}
+    page = client.get(f"/wallet/shared/{tid}")
+    assert page.status_code == 200 and b"View only" in page.data and b"15" in page.data
+    csv_ = client.get(f"/wallet/shared/{tid}/statement.csv")
+    assert csv_.headers["Content-Type"].startswith("text/csv")
+    lines = csv_.data.decode().strip().splitlines()
+    assert lines[0].startswith("date,txid,direction,amount_doge")
+    assert "2026-12-30 10:00 UTC" in lines[1] and ",in,20," in lines[1]
+    assert ",out,-5.00339," in lines[2] and "DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L" in lines[2] and "Owner" in lines[2]
+    assert "'=HYPERLINK" in lines[2]                                           # a memo never runs as a spreadsheet formula
+    assert client.get("/wallet/shared/nope").status_code == 404
+
+
+def test_waiting_for_my_signature(shop, client, app):
+    a, b, c = Key(71), Key(72), Key(73)
+    r = new_invite(client, a, m=2, n=3)
+    join(client, r["id"], b); r = join(client, r["id"], c).json
+    tid = finish(client, r["id"], a, r["address"]).json["treasury"]
+    with app.app_context():
+        pid = shop.execute("INSERT INTO treasury_proposals(treasury_id, unsigned_hex, out_koinu, fee_koinu, pays, memo, created_by, created_at, kind) "
+                           "VALUES (?,?,?,?,?,?,?,?,?)", (tid, "00", 7 * 10**8, 1, "[]", "Rent", a.pub, T0, "pay")).lastrowid
+        shop.execute("INSERT INTO treasury_sigs(proposal_id, pub, sigs, created_at) VALUES (?,?,?,?)", (pid, a.pub, "[]", T0))
+    w = lambda k: client.get(f"/wallet/api/treasuries/waiting?pubs={k.pub}").json["items"]
+    assert w(a) == []                                                          # Ana already signed
+    assert [(x["memo"], x["signed"], x["needs"], x["ready"]) for x in w(b)] == [("Rent", 1, 2, False)]
+    with app.app_context():
+        shop.execute("INSERT INTO treasury_sigs(proposal_id, pub, sigs, created_at) VALUES (?,?,?,?)", (pid, b.pub, "[]", T0))
+    assert [x["ready"] for x in w(a)] == [True] and [x["ready"] for x in w(c)] == [True]
+    assert w(Key(74)) == []

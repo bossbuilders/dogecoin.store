@@ -494,3 +494,19 @@ test('a shared wallet acts in DogeWorld: each member signs the same body', async
   for (const k of [ks[0], ks[2]]) assert.ok(await W.verifyMessage(k.address, W.actionMessage(plain), sigs[W.hex(k.pub)]));
   await assert.rejects(W.signAsMember(a, await W.generateKey()), /isn’t one of/);
 });
+
+test('pay by name: a ÐTag only counts with its owner’s signature', async () => {
+  const a = await W.generateKey(), b = await W.generateKey(), c = await W.generateKey();
+  const row = { tag: 'doge-bakery', address: a.address, redeem: null, sigs: { [a.address]: await W.signMessage(a, W.paytagClaim('doge-bakery', a.address)) } };
+  assert.ok(await W.checkPaytag(row, '@Doge-Bakery'));
+  assert.ok(!(await W.checkPaytag(row, '@doge-bakerz')));                                   // another name
+  assert.ok(!(await W.checkPaytag({ ...row, address: b.address, sigs: { [b.address]: row.sigs[a.address] } }, '@doge-bakery')));
+  assert.ok(!(await W.checkPaytag({ ...row, sigs: { [a.address]: 'not base64!' } }, '@doge-bakery')));
+  const r = W.hex(W.sharedScript({ m: 2, pubs: [a, b, c].map((k) => W.hex(k.pub)) })), addr = await W.multisigAddress(r);
+  const sig = async (k) => W.signMessage(k, W.paytagClaim('farm', addr, r));
+  const one = { tag: 'farm', address: addr, redeem: r, sigs: { [W.hex(a.pub)]: await sig(a) } };
+  assert.ok(!(await W.checkPaytag(one, '@farm')));                                           // 1 of 2
+  const two = { ...one, sigs: { ...one.sigs, [W.hex(c.pub)]: await sig(c) } };
+  assert.ok(await W.checkPaytag(two, '@farm'));
+  assert.ok(!(await W.checkPaytag({ ...two, address: a.address }, '@farm')));                 // script isn't that address's
+});

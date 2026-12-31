@@ -12,7 +12,18 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 from store.dogecrypto import b58check, ripemd160, verify_message  # noqa: E402
-from store import treasury as shared_wallets  # noqa: E402  (the store's own reading of shared-wallet scripts)
+P_FIELD = 2**256 - 2**32 - 977
+
+
+def _on_curve(k):
+    """A compressed key of a point on secp256k1: 02/03, x below p, and x^3 + 7 a square."""
+    if len(k) != 33 or k[0] not in (2, 3):
+        return False
+    x = int.from_bytes(k[1:], "big")
+    if x >= P_FIELD:
+        return False
+    a = (pow(x, 3, P_FIELD) + 7) % P_FIELD
+    return pow(pow(a, (P_FIELD + 1) // 4, P_FIELD), 2, P_FIELD) == a
 
 MAX_SAFE = 2 ** 53 - 1
 LEVELS = ["world", "nation", "region", "city", "district"]
@@ -454,16 +465,61 @@ class World:
         return n.to_bytes(25, "big")[0] == 22
 
     @staticmethod
+    def read_shared(r):
+        """(m, member keys) of a shared-wallet script (SHARED-WALLETS.md), written here from the spec; None otherwise."""
+        if not 37 <= len(r) <= 520:
+            return None
+        backup = None
+        if r[0] == 0x63:
+            k = 2
+            while k < len(r) and r[k] == 33:
+                k += 34
+            if k + 2 >= len(r) or r[k + 1] != 0xAE or r[k + 2] != 0x67:
+                return None
+            start, end, o = 1, k + 2, k + 3
+            nl = r[o]
+            if not 1 <= nl <= 5:
+                return None
+            num = r[o + 1:o + 1 + nl]
+            after = int.from_bytes(num, "little")
+            if num[-1] & 0x80 or (num[-1] == 0 and (nl == 1 or not num[-2] & 0x80)) or not 1 <= after <= 0xFFFFFFFF:
+                return None
+            o += 1 + nl
+            if r[o:o + 3] != b"\xb1\x75\x21" or len(r) != o + 38 or r[o + 36:] != b"\xac\x68":
+                return None
+            backup = r[o + 3:o + 36]
+        else:
+            start, end = 0, len(r)
+        m, n = r[start] - 0x50, r[end - 2] - 0x50
+        if r[end - 1] != 0xAE:
+            return None
+        keys, o = [], start + 1
+        while o < end - 2:
+            if r[o] != 33 or o + 34 > end - 2:
+                return None
+            keys.append(r[o + 1:o + 34])
+            o += 34
+        if o != end - 2 or len(keys) != n or not 1 <= m <= n <= 15 or len(set(keys)) != n:
+            return None
+        if not all(_on_curve(k) for k in keys + ([backup] if backup else [])):
+            return None
+        if backup is not None and (backup in keys or n > 13 or keys != sorted(keys)):
+            return None
+        return m, [k.hex() for k in keys]
+
+    @staticmethod
     def shared_signed(by, a):
         redeem, sigs = gstr(a, "redeem"), get(a, "sigs")
         if redeem is None or not isinstance(sigs, dict) or len(sigs["__obj__"]) > 15:
             raise Bad("shared fields")
-        try:
-            d = shared_wallets.read_shared(redeem)
-        except shared_wallets.TreasuryError:
+        if redeem != redeem.lower() or len(redeem) % 2 or any(c not in "0123456789abcdef" for c in redeem):
             raise Bad("script")
-        if redeem != redeem.lower() or b58check(b"\x16" + ripemd160(sha(bytes.fromhex(redeem)))) != by:
+        if b58check(b"\x16" + ripemd160(sha(bytes.fromhex(redeem)))) != by:
             raise Bad("script address")
+        got = World.read_shared(bytes.fromhex(redeem))
+        if got is None:
+            raise Bad("script")
+        d = {"m": got[0], "pubs": got[1]}
         msg = "DOGE-ACTION:v1\n" + canon(without(a, "sigs"))
         good = set()
         for pub, sig in sigs["__obj__"]:

@@ -155,8 +155,7 @@ $('#h-send').addEventListener('click', () => { show('send'); $('#s-to').focus();
 $('#s-cancel').addEventListener('click', () => { show('home'); });
 $('#s-review').addEventListener('click', (e) => busy(e.target, async () => {
   const link = V.parsePayUri($('#s-to').value); if (link) { $('#s-to').value = link.address; if (link.amount && !$('#s-amt').value) $('#s-amt').value = link.amount; }
-  const to = $('#s-to').value.trim();
-  if (!(await W.isAddress(to))) throw new Error('That isn’t a Dogecoin address.');
+  const to = await payee($('#s-to').value.trim());
   if (to === keys.spend.address) throw new Error('That’s this wallet’s own address.');
   const koinu = W.toKoinu($('#s-amt').value);
   const p = await V.pay(keys, { to, koinu, feePerKb: BigInt($('#s-fee').value) });
@@ -1173,7 +1172,51 @@ $('#mv-go').addEventListener('click', (e) => busy(e.target, async () => {
 
 // ---------- shared wallets (multisig) ----------
 let tCurrent = null;
+// An address, or @ÐTag checked against its owner's own signature (never only the store's word).
+async function payee(text) {
+  if (/^@/.test(text)) {
+    let row; try { row = await V.paytag(text); } catch { throw new Error(`Nobody has the ÐTag ${text}.`); }
+    if (!(await W.checkPaytag(row, text))) throw new Error(`The ÐTag ${text} isn't signed by its owner. Don't pay it.`);
+    if (!confirm(`${text} is ${row.address}${row.redeem ? ' (a shared wallet)' : ''}, signed by its owner. Use it?`)) throw new Error('Cancelled.');
+    return row.address;
+  }
+  if (!(await W.isAddress(text))) throw new Error('That isn’t a Dogecoin address or a @ÐTag.');
+  return text;
+}
+// Payments and changes in my shared wallets that wait for my signature (or are signed and ready to send).
+async function listWaiting() {
+  let items = [];
+  try { items = (await V.waiting([W.hex(keys.spend.pub)])).items; } catch { return; }
+  const ul = $('#h-wait-list'); ul.textContent = '';
+  $('#h-wait').classList.toggle('hidden', !items.length);
+  for (const w of items) {
+    const li = document.createElement('li'), b = document.createElement('button'); b.type = 'button'; b.className = 'linkbtn';
+    const what = w.kind === 'move' ? 'a change (move everything)' : w.kind === 'recover' ? 'a backup-key payment' : `a payment of ${doge(BigInt(w.out_koinu))}${w.memo ? ' “' + w.memo + '”' : ''}`;
+    b.textContent = w.ready ? `${w.name}: ${what} is signed and ready to send` : `${w.name}: ${what} needs your signature (${w.signed} of ${w.needs})`;
+    b.addEventListener('click', () => openTreasury(w.treasury)); li.appendChild(b); ul.appendChild(li);
+  }
+  const n = items.filter((w) => !w.ready).length;
+  try { if (navigator.setAppBadge) { if (n) navigator.setAppBadge(n); else navigator.clearAppBadge(); } } catch { /* not installed */ }
+  document.title = n ? `(${n}) ÐWallet` : 'ÐWallet';
+}
+async function showMyTags() {
+  try { const r = await V.paytagsOf(keys.spend.address); $('#h-tag-now').textContent = r.items.filter((x) => x.active).map((x) => '@' + x.tag).join(', '); } catch { /* optional */ }
+}
+$('#h-tag-go').addEventListener('click', (e) => busy(e.target, async () => {
+  const tag = $('#h-tag').value.trim().replace(/^@/, '').toLowerCase();
+  const sig = await W.signMessage(keys.spend, W.paytagClaim(tag, keys.spend.address));
+  await V.paytagAct('claim', { tag, address: keys.spend.address, sig });
+  $('#h-tag').value = ''; await showMyTags(); msg(`@${tag} is yours. People can pay it from ÐWallet and OG Wallet.`);
+}));
+$('#tr2-tag-go').addEventListener('click', (e) => busy(e.target, async () => {
+  const t = tCurrent, tag = $('#tr2-tag').value.trim().replace(/^@/, '').toLowerCase();
+  const sig = await W.signMessage(keys.spend, W.paytagClaim(tag, t.address, t.redeem));
+  const r = await V.paytagAct('claim', { tag, address: t.address, redeem: t.redeem, pub: W.hex(keys.spend.pub), sig });
+  $('#tr2-tag').value = ''; await openTreasury(t.id);
+  msg(r.active ? `@${tag} now points at “${t.name}”.` : `Signed. @${tag} counts once ${t.m} members have signed it (${Object.keys(r.sigs).length} so far).`);
+}));
 async function listTreasuries() {
+  listWaiting(); showMyTags();
   const r = await V.treasuries([W.hex(keys.spend.pub)]), ul = $('#h-tlist'); ul.textContent = '';
   for (const t of r.items) {
     const li = document.createElement('li'); const b = document.createElement('button'); b.type = 'button'; b.className = 'linkbtn';
@@ -1292,6 +1335,7 @@ async function openTreasury(id) {
   const t = await V.treasury(id); tCurrent = t;
   show('treasury');
   $('#tr2-name').textContent = t.name; $('#tr2-addr').textContent = t.address;
+  $('#tr2-watch').textContent = `${location.origin}/wallet/shared/${t.id}`;
   // Check the server's description against the script itself before showing it.
   const info = W.readMultisig(t.redeem);
   if (await W.multisigAddress(t.redeem) !== t.address || info.m !== t.m || info.n !== t.n) throw new Error('This shared wallet’s details don’t match its script. Don’t use it, and tell us.');
@@ -1313,8 +1357,44 @@ async function openTreasury(id) {
   const total = c.coins.reduce((a, x) => a + BigInt(x.koinu), 0n);
   $('#tr2-bal').textContent = doge(total); showFiat('#tr2-fiat', total);
   await renderAssets(t);
+  renderPlans(t, member);
+  $('#tr2-tag-card').classList.toggle('hidden', !member || !!t.moved_to);
+  V.paytagsOf(t.address).then((r) => { $('#tr2-tag-now').textContent = r.items.map((x) => '@' + x.tag + (x.active ? '' : ` (${Object.keys(x.sigs).length} of ${t.m} signed)`)).join(', '); }).catch(() => {});
   await renderProposals(t);
 }
+function renderPlans(t, member) {
+  $('#tr2-plans-card').classList.toggle('hidden', !member || !!t.moved_to);
+  const ul = $('#tr2-plans'); ul.textContent = '';
+  if (!t.plans.length) { const li = document.createElement('li'); li.className = 'muted'; li.textContent = 'None.'; ul.appendChild(li); }
+  for (const p of t.plans) {
+    const li = document.createElement('li');
+    li.textContent = `${p.memo || 'Payment'}: ${doge(BigInt(p.koinu))} to ${p.to}, every ${p.every} · ${p.due ? `due for ${p.period}` : p.status === 'open' ? `${p.period} proposed` : `${p.period} paid`}`;
+    const row = document.createElement('div'); row.className = 'dsw-actions';
+    if (p.due) row.appendChild(btn(`Propose ${p.period}`, () => proposePlan(t, p)));
+    row.appendChild(btn('Stop', async () => {
+      if (!confirm('Stop this planned payment? Payments already made stay as they are.')) return;
+      const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.unplan', treasury: t.address, plan: p.id });
+      await V.treasuryAct(t.id, 'unplan', { plan: p.id, pub: W.hex(keys.spend.pub), ts, sig }); openTreasury(t.id);
+    }, true));
+    li.appendChild(row); ul.appendChild(li);
+  }
+}
+async function proposePlan(t, p) {
+  const built = await W.buildMultisigPayment({ redeem: t.redeem, utxos: t.coins, to: [{ address: p.to, koinu: BigInt(p.koinu) }] });
+  const me = W.hex(keys.spend.pub);
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.propose', treasury: t.address, unsigned: built.hex });
+  const r = await V.treasuryAct(t.id, 'propose', { unsigned: built.hex, pub: me, ts, sig, fee_koinu: String(built.fee), memo: `${p.memo || 'Planned payment'} · ${p.period}`, plan: p.id });
+  const pr = r.proposals[0];
+  await V.treasuryAct(t.id, 'sign', { proposal: pr.id, pub: me, sigs: await W.signMultisig(pr.unsigned, t.redeem, keys.spend) });
+  await openTreasury(t.id); msg(t.m > 1 ? `Proposed and signed. It needs ${t.m - 1} more signature${t.m > 2 ? 's' : ''}.` : 'Proposed and signed. Send it when ready.');
+}
+$('#tp-go').addEventListener('click', (e) => busy(e.target, async () => {
+  const t = tCurrent, to = await payee($('#tp-to').value.trim()), koinu = W.toKoinu($('#tp-amt').value), every = $('#tp-every').value, memo = $('#tp-memo').value.trim();
+  const { ts, sig } = await W.signAction(keys.spend, { action: 'treasury.plan', treasury: t.address, to, koinu: String(koinu), every, memo });
+  await V.treasuryAct(t.id, 'plan', { to, koinu: String(koinu), every, memo, pub: W.hex(keys.spend.pub), ts, sig });
+  $('#tp-to').value = $('#tp-amt').value = $('#tp-memo').value = '';
+  await openTreasury(t.id); msg('Planned. Each period, any member can propose it; the others sign as usual.');
+}));
 // Everything the shared wallet holds: DOGE, Doginals, DRC-20, Dunes.
 async function renderAssets(t) {
   const ul = $('#tr2-assets'); ul.textContent = '';
@@ -1422,8 +1502,7 @@ async function sendProposal(t, p) {
   await openTreasury(t.id); msg('Sent.');
 }
 $('#tr2-propose').addEventListener('click', (e) => busy(e.target, async () => {
-  const t = tCurrent, to = $('#tr2-to').value.trim();
-  if (!(await W.isAddress(to))) throw new Error('That isn’t a Dogecoin address.');
+  const t = tCurrent, to = await payee($('#tr2-to').value.trim());
   const koinu = W.toKoinu($('#tr2-amt').value);
   const look = V.lookalike(to);
   if (look && !confirm(`Careful: this address looks like your contact “${look.name}” but isn’t the same. Continue?`)) return;

@@ -412,6 +412,8 @@ def shared_api(rest):
             tid = treasury.create(body)
             audit("wallet.treasury.create", "treasury", tid, via="relay", imported=True)
             return jsonify(ok=True, **treasury.public(treasury.get(tid)))
+        if parts == ["waiting"] and request.method == "GET":
+            return jsonify(ok=True, items=treasury.waiting(request.args.get("pubs", "").split(",")))
         if parts == ["coins"] and request.method == "GET":
             address = (request.args.get("address") or "").strip()
             if not is_address(address):
@@ -449,6 +451,10 @@ def shared_api(rest):
                 action = parts[2]
                 if action == "propose":
                     treasury.propose(t, body)
+                elif action == "plan":
+                    treasury.plan(t, body)
+                elif action == "unplan":
+                    treasury.unplan(t, body)
                 elif action in ("sign", "cancel", "send"):
                     p = treasury.proposal(t, body.get("proposal") or 0)
                     if not p:

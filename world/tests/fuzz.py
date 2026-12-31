@@ -18,7 +18,23 @@ sys.path.insert(0, os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 from store.dogecrypto import G, N, _mul, b58check, doge_message_hash, ripemd160  # noqa: E402
 import reference  # noqa: E402
-from store import treasury as SW  # noqa: E402
+
+
+class SW:
+    """Shared-wallet scripts as ÐWallet makes them (sorted keys), built here for the test."""
+    @staticmethod
+    def build_redeem(m, pubs, rec=None):
+        pubs = sorted(pubs)
+        multi = bytes([0x50 + m]) + b"".join(bytes([33]) + bytes.fromhex(p) for p in pubs) + bytes([0x50 + len(pubs), 0xAE])
+        if not rec:
+            return multi
+        n, out = rec[1], []
+        while n:
+            out.append(n & 0xFF)
+            n >>= 8
+        if out[-1] & 0x80:
+            out.append(0)
+        return b"\x63" + multi + b"\x67" + bytes([len(out)]) + bytes(out) + b"\xb1\x75\x21" + bytes.fromhex(rec[0]) + b"\xac\x68"
 
 
 class Shared:
