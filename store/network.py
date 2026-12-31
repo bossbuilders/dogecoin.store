@@ -40,7 +40,7 @@ NODE_LAG_OK = 30          # blocks a node may be behind and still count as synce
 PAIR_SECS = 3600
 TOKEN_DAYS = 365
 NAME_RE = re.compile(r"[^\w .\-']")
-PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
+PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
 _recent_paths = deque(maxlen=50)          # recent questions, reused for spot checks
 
 
@@ -454,6 +454,71 @@ def ask(path):
     secrets.SystemRandom().shuffle(community)
     replies = _hub_ask(community[:max(need + 2, 5)], path)
     return _elect(path, [g for g in map(_decode, replies.values()) if g and g[0] in (200, 404)], need)
+
+
+# ---------- wallet data: an address's coins and history, and sending signed payments (ÐAWG's address index) ----------
+def _wallet_meaning(got):
+    """Two nodes agree on an address when they list the same coins (or the same history), whatever the moment's
+    confirmation counts."""
+    try:
+        d = json.loads(got[2])
+        if "utxos" in d:
+            return json.dumps([got[0], sorted((u["txid"], u["vout"], u["value"], u["height"]) for u in d["utxos"]), d.get("more")])
+        if "history" in d:
+            return json.dumps([got[0], [(x["txid"], x["height"], x["delta"]) for x in d["history"]]])
+    except (ValueError, KeyError, TypeError):
+        pass
+    return f"{got[0]} {hashlib.sha256(got[2]).hexdigest()}"
+
+
+def ask_wallet(path):
+    """An address's coins or history from the network: a trusted node's answer, or what enough community nodes agree on.
+    (status, content_type, bytes) or None. Nodes refuse by themselves while their address index is behind."""
+    if not PATH_RE.match(path) or not path.startswith("/api/v1/address/") or not current_app.config.get("NETWORK_HUB_SECRET"):
+        return None
+    rows = [r for r in nodes() if online(r) and r["indexer"]]
+    trusted = [r["public_id"] for r in rows if r["trusted"]]
+    if trusted:
+        replies = _hub_ask(trusted, path, timeout_ms=6000)
+        for pid in trusted:
+            got = _decode(replies.get(pid))
+            if got and got[0] == 200:
+                return got
+    community = [r["public_id"] for r in rows if not r["trusted"] and reliable(r)]
+    need = max(2, settings.get("network_quorum"))
+    if len(community) < need:
+        return None
+    secrets.SystemRandom().shuffle(community)
+    answers = [g for g in map(_decode, _hub_ask(community[:max(need + 2, 5)], path, timeout_ms=6000).values()) if g and g[0] == 200]
+    votes = {}
+    for g in answers:
+        votes.setdefault(_wallet_meaning(g), []).append(g)
+    best = max(votes.values(), key=len, default=[])
+    return best[0] if len(best) >= need and len(best) > len(answers) / 2 else None
+
+
+def push(raw_hex):
+    """Send a signed transaction through nodes whose owners allow it (trusted ones first). Returns ("sent", txid),
+    ("refused", Core's reason) or None when no node could take it."""
+    path = "/pushtx/" + raw_hex.lower()
+    if not PATH_RE.match(path) or not current_app.config.get("NETWORK_HUB_SECRET"):
+        return None
+    rows = [r for r in nodes() if online(r)]
+    order = [r["public_id"] for r in rows if r["trusted"]] + [r["public_id"] for r in rows if not r["trusted"] and reliable(r)][:5]
+    refused = None
+    for pid in order:
+        got = _decode(_hub_ask([pid], path, timeout_ms=8000).get(pid))
+        if not got:
+            continue
+        try:
+            d = json.loads(got[2])
+        except ValueError:
+            continue
+        if got[0] == 200 and isinstance(d.get("txid"), str) and re.fullmatch(r"[0-9a-f]{64}", d["txid"]):
+            return "sent", d["txid"]
+        if got[0] == 400:
+            refused = str(d.get("error") or "refused")[:300]
+    return ("refused", refused) if refused else None
 
 
 def check_nodes():

@@ -15,6 +15,9 @@
 #   --keep-wallet  Connect a Dogecoin Core whose own wallet is on. Not advised: use a computer without a wallet.
 #   --now          Let the indexer start right away instead, while Dogecoin Core is still syncing. Both get slower.
 #   --dawg-data DIR  Where ÐAWG keeps its data, or already has it. Default: next to the other indexer data.
+#   --addresses yes  ÐAWG also keeps every address's coins and history, so wallets can ask this node for balances. It reads
+#                  from block 0 in its own file: a day or more and tens of GB. no turns it off again (the file stays).
+#   --send-tx yes  Let wallets send their signed transactions through this node (it can't spend anything). Default no.
 #   --name NAME    A name for this node on the network page.
 #   --yes          Let the installer ADD missing lines to an existing dogecoin.conf (it backs the file up first).
 #
@@ -27,12 +30,15 @@ AGENT_SHA="__AGENT_SHA256__"
 ORD_REPO="https://github.com/bitcoinuniverseio/ord-dogecoin"
 ORD_REF="94d0cc8d9af58c2fc63087893f936add6c6fdae4"   # a fixed version, so every node builds the same code; change it only after testing a newer one
 DAWG_REPO="https://github.com/bossbuilders/dogecoin.store"
-DAWG_REF="05d8a11475641faf0e219f7a4aee3bf9c2b9ffb0"   # 0.5.0
-DATA=""; CONF=""; NODE_ONLY=0; KIND=""; DAWG_DATA=""; NAME=""; YES=0; NOW=0; NOWALLET=0; KEEPWALLET=0
+DAWG_REF="170b11c443d5265ac8d4593acb54eac7ab1cc419"   # 0.6.0 (address index)
+DATA=""; CONF=""; NODE_ONLY=0; KIND=""; DAWG_DATA=""; NAME=""; YES=0; NOW=0; NOWALLET=0; KEEPWALLET=0; ADDRS=""; SENDTX=""
 while [ $# -gt 0 ]; do case "$1" in
   --data) DATA="$2"; shift 2;; --conf) CONF="$2"; shift 2;; --node-only) NODE_ONLY=1; shift;;
   --name) NAME="$2"; shift 2;; --yes) YES=1; shift;; --now) NOW=1; shift;; --no-wallet) NOWALLET=1; shift;; --keep-wallet) KEEPWALLET=1; shift;;
-  --indexer) KIND="${2:-}"; shift 2;; --dawg-data) DAWG_DATA="${2:-}"; shift 2;; *) echo "Unknown option: $1"; exit 1;; esac; done
+  --indexer) KIND="${2:-}"; shift 2;; --dawg-data) DAWG_DATA="${2:-}"; shift 2;;
+  --addresses) ADDRS="${2:-}"; shift 2;; --send-tx) SENDTX="${2:-}"; shift 2;; *) echo "Unknown option: $1"; exit 1;; esac; done
+case "$ADDRS" in ""|yes|no) ;; *) echo "--addresses takes yes or no."; exit 1;; esac
+case "$SENDTX" in ""|yes|no) ;; *) echo "--send-tx takes yes or no."; exit 1;; esac
 
 if [ -z "$KIND" ]; then     # running it again keeps the choice made before
   KIND=none
@@ -270,16 +276,20 @@ if [ $NODE_ONLY = 0 ] && [ $KIND != ord ]; then
       echo "  pkill -f 'target/release/dawg run'"
     elif (lsof -nP -iTCP:$DPORT -sTCP:LISTEN >/dev/null 2>&1); then DPORT=8091; fi
   fi
+  if [ -z "$ADDRS" ]; then ADDRS=no; grep -q -- "--addresses yes" "$BN/run-dawg.sh" 2>/dev/null && ADDRS=yes; fi   # keep the choice made before
+  [ $ADDRS = yes ] && echo "ÐAWG will also keep an address index (from block 0, in $DAWG_DATA/addresses.sqlite)."
   newfile "$BN/run-dawg.sh"
+  BEFORE="$(cat "$BN/run-dawg.sh" 2>/dev/null || true)"
   cat > "$BN/run-dawg.sh" <<RUN
 #!/bin/bash
 # Ðnode: ÐAWG, our own Doginals indexer (on trial), on this computer only (127.0.0.1:$DPORT).
 until [ -d "$DATADIR" ] && [ -d "$DAWG_DATA" ]; do sleep 30; done
 $(core_wait)
-exec nice -n 10 "$DAWG_HOME/dawg" run --conf "$CONF" --data "$DAWG_DATA" --port $DPORT
+exec nice -n 10 "$DAWG_HOME/dawg" run --conf "$CONF" --data "$DAWG_DATA" --port $DPORT --addresses $ADDRS
 RUN
   chmod 700 "$BN/run-dawg.sh"
   service dawg "$BN/run-dawg.sh"
+  [ "$BEFORE" = "$(cat "$BN/run-dawg.sh")" ] || CHANGED=1      # new options mean a restart too
   if [ $HAD = 1 ] && [ $CHANGED = 1 ]; then
     if [ "$OS" = "Darwin" ]; then launchctl kickstart -k "gui/$(id -u)/store.dogecoin.dnode.dawg" || true
     else systemctl --user restart dnode-dawg || true; fi
@@ -303,7 +313,7 @@ GOT="$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb"
 AGENT_UPDATED=0; if [ -f "$BN/dnode.py" ] && ! cmp -s "$BN/dnode.py.new" "$BN/dnode.py"; then AGENT_UPDATED=1; fi
 mv "$BN/dnode.py.new" "$BN/dnode.py"; chmod 700 "$BN/dnode.py"
 A="python3 $BN/dnode.py"
-$A set --conf "$CONF" --datadir "$DATADIR" ${IDX_URL:+--indexer "$IDX_URL"} ${DAWG_URL:+--dawg "$DAWG_URL"} --no-indexer $([ $NODE_ONLY = 1 ] && echo yes || echo no)
+$A set --conf "$CONF" --datadir "$DATADIR" ${IDX_URL:+--indexer "$IDX_URL"} ${DAWG_URL:+--dawg "$DAWG_URL"} --no-indexer $([ $NODE_ONLY = 1 ] && echo yes || echo no) ${SENDTX:+--send-tx "$SENDTX"}
 # Nodes paired before agent 1.2.0 used a shared token; they pair once more to get their own key.
 if ! python3 -c 'import json,os,sys;sys.exit(0 if json.load(open(os.path.expanduser("~/.dnode/config.json"))).get("signed") else 1)' 2>/dev/null; then
   $A pair --store "$STORE" ${NAME:+--name "$NAME"}

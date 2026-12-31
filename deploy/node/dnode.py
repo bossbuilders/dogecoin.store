@@ -39,10 +39,10 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
-PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
+PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
 MAX_BODY = 4 * 1024 * 1024
 
 
@@ -622,8 +622,47 @@ def from_node(cfg, path):
     return (200, "application/json", json.dumps(d).encode()) if d else (404, "", b"")
 
 
+def send_tx(cfg, raw_hex):
+    """Hand a signed transaction to the local Dogecoin node to pass on to the network, only when this computer's owner
+    turned it on (`dnode.py set --send-tx yes`). It can't spend anything: it is already signed by its owner, and this
+    node has no wallet. Returns (status, json)."""
+    if not cfg.get("send_tx"):
+        return 403, {"error": "this node doesn't send transactions"}
+    try:
+        bytes.fromhex(raw_hex)
+    except ValueError:
+        return 400, {"error": "not a transaction"}
+    conf = _conf_values(cfg.get("conf") or "")
+    user, pw = conf.get("rpcuser"), conf.get("rpcpassword")
+    if not (user and pw) and cfg.get("datadir"):
+        try:
+            with open(os.path.join(cfg["datadir"], ".cookie")) as f:
+                user, pw = f.read().strip().split(":", 1)
+        except (OSError, ValueError):
+            return 503, {"error": "can't reach the node"}
+    port = conf.get("rpcport") or "22555"
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/", data=json.dumps({"id": 1, "method": "sendrawtransaction", "params": [raw_hex]}).encode(),
+                                 headers={"Content-Type": "application/json", "Authorization": "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            txid = json.loads(r.read()).get("result")
+    except urllib.error.HTTPError as e:
+        try:
+            msg = (json.loads(e.read(65536)).get("error") or {}).get("message") or "refused"
+        except ValueError:
+            msg = "refused"
+        return 400, {"error": str(msg)[:300]}
+    except (urllib.error.URLError, OSError, ValueError):
+        return 503, {"error": "can't reach the node"}
+    return (200, {"txid": txid}) if isinstance(txid, str) and len(txid) == 64 else (503, {"error": "odd answer"})
+
+
 def answer(cfg, job):
     path = str(job.get("path") or "")
+    if PATH_RE.match(path) and path.startswith("/pushtx/"):
+        st, d = send_tx(cfg, path[len("/pushtx/"):])
+        call(cfg, cfg["hub"], "/reply", {"id": job.get("id"), "status": st, "ctype": "application/json", "body": base64.b64encode(json.dumps(d).encode()).decode()}, timeout=60)
+        return
     if PATH_RE.match(path) and path.startswith(("/block/", "/txchain/")):
         try:
             st, ct, body = from_node(cfg, path)
@@ -1257,6 +1296,8 @@ def cmd_set(a):
             cfg[k] = v
     if a.no_indexer is not None:
         cfg["no_indexer"] = a.no_indexer == "yes"
+    if a.send_tx is not None:
+        cfg["send_tx"] = a.send_tx == "yes"
     save(cfg)
 
 
@@ -1292,6 +1333,7 @@ def main():
     for k in ("conf", "datadir", "indexer", "dawg"):
         s.add_argument("--" + k)
     s.add_argument("--no-indexer", choices=("yes", "no"))
+    s.add_argument("--send-tx", choices=("yes", "no"), help="pass signed transactions from wallets on to the network (default no)")
     a = ap.parse_args()
     {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "update": cmd_update, "core-ready": cmd_core_ready, "share": cmd_share, "rebuild": cmd_rebuild,
      "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw, "media": cmd_media}[a.cmd](a)

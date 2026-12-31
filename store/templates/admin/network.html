@@ -5,6 +5,9 @@
 {% elif not enabled %}<p class="note">Closed. Open it in Payments and settings (Ðnode open) to show <a href="{{ url_for('network.home') }}">/network/</a>.</p>{% endif %}
 <p class="muted">{{ stats.online }} of {{ stats.nodes }} nodes online, {{ stats.indexers }} indexers. <b>Trusted</b> nodes (your own) are believed on their own; other nodes only count when enough of them agree, and are spot-checked against a trusted node.</p>
 <p class="muted">Chain tip: {% if tip %}{{ '{:,}'.format(tip) }}{% else %}<b>unknown</b> (no points, and only trusted indexers are asked, until it's read again){% endif %}. Indexers that are too far behind aren't asked about Doginals.</p>
+<p class="muted">Wallet balances and sending: {% if not wallet_data %}BlockCypher only (Settings → “Ðnode: wallets read balances and send through nodes” to use nodes){% elif wallet_first %}nodes first, BlockCypher when they can't answer{% else %}BlockCypher first, nodes when it can't answer{% endif %}.
+  Nodes need ÐAWG 0.6 with <code>--addresses yes</code>; sending also needs <code>dnode.py set --send-tx yes</code> on that computer.
+  {% if wallet_disagree %}<b>A node and BlockCypher last listed different coins for an address at {{ wallet_disagree.updated_at|int }}</b> (Unix time); BlockCypher's answer was used.{% endif %}</p>
 <table class="table">
   <thead><tr><th>Node</th><th>Owner</th><th>Status</th><th>Block</th><th>Checks</th><th>Hours</th><th></th></tr></thead>
   <tbody>
