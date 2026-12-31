@@ -80,4 +80,65 @@ block(108, []);
 block(109, []);
 writeFileSync(new URL('phase1-blocks.jsonl', out), blocks.map((b) => JSON.stringify(b)).join('\n') + '\n');
 writeFileSync(new URL('phase1-people.json', out), JSON.stringify({ issuer: I.address, alice: A.address, bob: B.address, mallory: M.address, fee: F.address, c1, c2, p1, ch1 }, null, 1) + '\n');
+
+// ---------- 3. shared wallets sign: a business owned by its members ----------
+// Same genesis. A shared wallet S (2 of 3: A, B, C) holds the charter; S2 is its new form after a change (A, B, D).
+const C = await key(206), D = await key(207), K9 = await key(208);
+const pubOf = (k) => W.hex(k.pub);
+const S = W.sharedScript({ m: 2, pubs: [pubOf(A), pubOf(B), pubOf(C)] }), S2 = W.sharedScript({ m: 2, pubs: [pubOf(A), pubOf(B), pubOf(D)] });
+const SB = W.sharedScript({ m: 1, pubs: [pubOf(D)], recovery: { pub: pubOf(K9), after: 5_300_000 } });
+const sAddr = await W.multisigAddress(S), s2Addr = await W.multisigAddress(S2), sbAddr = await W.multisigAddress(SB);
+const byShared = async (redeem, keys, a, extra = {}) => {
+  const body = { ...a, by: await W.multisigAddress(redeem), redeem: W.hex(redeem), ...extra };
+  const msg = W.actionMessage(body), sigs = {};
+  for (const k of keys) sigs[pubOf(k)] = await W.signMessage(k, msg);
+  return { ...body, sigs };
+};
+const sb = [];
+const sblock = (h, items) => sb.push({ h, hash: tx(100 + h - 100), t: T + (h - 100) * 60, items });
+const paid = (n) => [[F.address, n]];
+const charter2 = await issuer(I, { p: 'dawg', v: 1, op: 'ent', world: 'testworld', n: 7, industry: 'FOOD', name: 'Ðoge Bakery', t: T });
+const ch7 = `${tx(70)}i0`, card = `${tx(71)}i0`;
+sblock(100, [ins(ch7, sAddr, json(charter2)), ins(card, A.address, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 7]), [], 'image/png')]);
+const col2 = await issuer(I, { p: 'dawg', v: 1, op: 'col', world: 'testworld', kind: 'exec', name: 'Genesis', items: [{ n: 1, id: card }] });
+sblock(101, [ins(`${tx(72)}i0`, I.address, json(col2))]);
+const oneSig = await byShared(S, [A], { action: 'ent.register', charter: ch7, nonce: 1, ts: T + 120 });                 // 1 of 2: refused
+const outsider = await byShared(S, [A, K9], { action: 'ent.register', charter: ch7, nonce: 1, ts: T + 120 });          // not a member: refused
+const sameTwice = { ...oneSig, sigs: { ...oneSig.sigs, [pubOf(A)]: oneSig.sigs[pubOf(A)] } };                        // still 1 member
+const wrongScript = await byShared(S2, [A, B], { action: 'ent.register', charter: ch7, nonce: 1, ts: T + 120 });        // S2 isn't the holder
+const withSig = { ...(await byShared(S, [A, B], { action: 'ent.register', charter: ch7, nonce: 1, ts: T + 120 })), sig: 'x' };
+const good = await byShared(S, [B, C], { action: 'ent.register', charter: ch7, nonce: 1, ts: T + 120 });
+const tampered = { ...(await byShared(S, [A, B], { action: 'ent.register', charter: ch7, nonce: 2, ts: T + 120 })), nonce: 3 };
+sblock(102, [ins(`${tx(73)}i0`, A.address, json({ p: 'dawg', v: 1, op: 'act', acts: [oneSig, outsider, sameTwice, wrongScript, withSig, good, tampered] }), paid(10_000_000))]);
+const named = await byShared(S, [A, C], { action: 'ent.wallet', charter: ch7, wallet: sAddr, nonce: 2, ts: T + 180 });
+const execNamed = await act(A, { action: 'exec.wallet', n: 1, wallet: sbAddr, nonce: 1, ts: T + 180 });
+const execByOther = await act(B, { action: 'exec.wallet', n: 1, wallet: sbAddr, nonce: 1, ts: T + 180 });
+const backupSigns = await byShared(SB, [K9], { action: 'citizen.register', name: 'Backup', nonce: 1, ts: T + 180 });  // the backup key isn't a member
+const sbSigns = await byShared(SB, [D], { action: 'citizen.register', name: 'Dee Inc', nonce: 1, ts: T + 180 });
+sblock(103, [ins(`${tx(74)}i0`, A.address, json({ p: 'dawg', v: 1, op: 'act', acts: [named, execNamed, execByOther, backupSigns, sbSigns] }), paid(110_000_000))]);
+sblock(104, [{ k: 'mv', id: ch7, to: s2Addr }]);                                                                   // the change: everything moves
+const oldForm = await byShared(S, [A, B], { action: 'ent.wallet', charter: ch7, wallet: s2Addr, nonce: 3, ts: T + 300 });
+const newForm = await byShared(S2, [A, D], { action: 'ent.wallet', charter: ch7, wallet: s2Addr, nonce: 1, ts: T + 300 });
+const again = await byShared(S2, [B, D], { action: 'ent.wallet', charter: ch7, wallet: s2Addr, nonce: 2, ts: T + 300 });
+sblock(105, [ins(`${tx(75)}i0`, A.address, json({ p: 'dawg', v: 1, op: 'act', acts: [oldForm, newForm, again] }), paid(3_000_000))]);
+// scripts no wallet makes, an action claiming one wallet with another's script, a person with a script, a repeat
+const raw = (bytes) => Uint8Array.from(bytes);
+const unsortedB = (() => { const ks = [pubOf(A), pubOf(B)].sort().reverse();
+  const multi = W.concat([0x51], ...ks.map((k) => W.concat([33], W.unhex(k))), [0x52, 0xae]);
+  return W.concat([0x63], multi, [0x67, 3, 0xe0, 0xde, 0x50, 0xb1, 0x75, 33], W.unhex(pubOf(K9)), [0xac, 0x68]); })();
+const offCurve = (() => { const k = W.unhex(pubOf(A)); k.set([0xff, 0xff, 0xff, 0xff], 28);
+  return W.concat([0x51, 33], k, [33], W.unhex(pubOf(B)), [0x52, 0xae]); })();
+const asScript = async (redeem, keys, a) => {
+  const body = { ...a, by: await W.multisigAddress(redeem), redeem: W.hex(redeem) };
+  const msg = W.actionMessage(body), sigs = {}; for (const k of keys) sigs[pubOf(k)] = await W.signMessage(k, msg);
+  return { ...body, sigs };
+};
+const odd1 = await asScript(unsortedB, [A], { action: 'citizen.register', name: 'Odd', nonce: 1, ts: T + 360 });
+const odd2 = await asScript(offCurve, [B], { action: 'citizen.register', name: 'Odd', nonce: 1, ts: T + 360 });
+const swapped = { ...(await byShared(S2, [A, B], { action: 'citizen.register', name: 'Swap', nonce: 3, ts: T + 360 })), by: sAddr };
+const personScript = { ...(await act(A, { action: 'citizen.register', name: 'Al', nonce: 2, ts: T + 360, redeem: W.hex(S) })) };
+const execAgain = await act(A, { action: 'exec.wallet', n: 1, wallet: sbAddr, nonce: 3, ts: T + 360 });
+sblock(106, [ins(`${tx(76)}i0`, A.address, json({ p: 'dawg', v: 1, op: 'act', acts: [odd1, odd2, swapped, personScript, execAgain] }), paid(500_000_000))]);
+writeFileSync(new URL('shared-blocks.jsonl', out), sb.map((b) => JSON.stringify(b)).join('\n') + '\n');
+writeFileSync(new URL('shared-people.json', out), JSON.stringify({ S: sAddr, S2: s2Addr, SB: sbAddr, ch7, card, alice: A.address, redeems: [W.hex(S), W.hex(S2), W.hex(SB)] }, null, 1) + '\n');
 console.log('vectors written');

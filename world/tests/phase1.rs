@@ -118,3 +118,43 @@ fn every_change_to_a_block_changes_the_result_or_is_refused() {
     let g2 = g.replacen("\"start_height\": 100", "\"start_height\": 100, \"note\": 1", 1);
     assert_ne!(replay(&g2, &blocks).unwrap().root(), base);
 }
+
+#[test]
+fn a_business_owned_by_its_members() {
+    let w = replay(&v("phase1-genesis.json"), &v("shared-blocks.jsonl")).unwrap();
+    let p = dworld::json::parse(&v("shared-people.json")).unwrap();
+    let (s1, s2, sb) = (p.str("S").unwrap(), p.str("S2").unwrap(), p.str("SB").unwrap());
+    let e = w.enterprises.get(p.str("ch7").unwrap()).unwrap();
+    assert_eq!(e.registered, Some(102), "registered by 2 of its 3 members");
+    assert_eq!(e.wallet.as_deref(), Some(s2), "named its own wallet, then its new form did");
+    assert_eq!(w.holders.get(p.str("ch7").unwrap()).map(|x| x.as_str()), Some(s2));
+    assert_eq!(w.executives.get(&1).unwrap().wallet.as_deref(), Some(sb));
+    assert!(w.citizens.contains_key(sb) && !w.citizens.contains_key(s1));
+    let why: Vec<&str> = w.rejected.iter().map(|r| r.reason.as_str()).collect();
+    assert_eq!(why, [
+        "needs 2 members' signatures, has 1", "a signature from someone who isn't a member", "needs 2 members' signatures, has 1",
+        "only the charter's holder can register it", "a shared wallet's action has sigs, not sig", "a member's signature doesn't match",
+        "only the card's holder can name its wallet", "a signature from someone who isn't a member",
+        "only the charter's holder can name its wallet", "that is already its wallet",
+        "not a shared-wallet script", "not a shared-wallet script", "redeem script isn't the shared wallet's",
+        "redeem and sigs are for shared wallets", "that is already its wallet",
+    ]);
+    assert_eq!(w.root(), v("shared-root.txt").trim());
+}
+
+#[test]
+fn shared_wallet_scripts_both_wallets_make() {
+    use dworld::shared::members;
+    // a 2-of-3 and a 1-of-1 with a backup key, made by ÐWallet (shared-blocks.jsonl)
+    let p = dworld::json::parse(&v("shared-people.json")).unwrap();
+    let found = p.arr("redeems").unwrap();
+    assert_eq!(found.len(), 3);
+    for r in found {
+        let raw = dworld::hash::unhex(r.as_str().unwrap()).unwrap();
+        assert!(members(&raw).is_some(), "{:?}", r.as_str());
+        let mut broken = raw.clone();
+        broken.pop();
+        assert!(members(&broken).is_none());
+    }
+    assert!(members(&[0x51, 0x21]).is_none());
+}

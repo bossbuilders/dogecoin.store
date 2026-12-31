@@ -81,7 +81,8 @@ An action counts only if all of these hold, checked in this order:
 
 1. The fields are present and well formed.
 2. `ts` is between 3 days before and 2 hours after the block's time.
-3. The signature recovers to `by`.
+3. The signature recovers to `by`. When `by` is a shared wallet (a P2SH address, see below), its members sign
+   instead.
 4. `nonce` is higher than the last counted nonce of `by`.
 5. Its fee is covered (section 6).
 6. Its own rules allow it.
@@ -90,6 +91,24 @@ An action counts only if all of these hold, checked in this order:
 | --- | --- | --- |
 | `citizen.register` | `name` (optional, up to 40 characters) | `by` isn't a citizen yet. Creates the player citizen `cit/<address>` |
 | `ent.register` | `charter` (inscription id) | A valid charter, not registered yet, held by `by` |
+| `ent.wallet` | `charter`, `wallet` (an address) | A registered enterprise whose charter `by` holds. Names the enterprise's own wallet (usually a shared wallet); not the same as its current one |
+| `exec.wallet` | `n` (executive number), `wallet` (an address) | The executive's card is held by `by`. Names the executive's own wallet; not the same as its current one |
+
+**Actions by a shared wallet.** A business, a DAO or a DOGExecutive can act as itself. The action's `by` is the shared
+wallet's P2SH address; it carries `redeem` (the wallet's script, lower-case hex) and `sigs` (an object: member public
+key in lower-case hex → that member's Dogecoin signed message), and no `sig`. Each member signs
+`DOGE-ACTION:v1\n` + canonical JSON of the action without `sigs` (so `redeem` is signed too). It counts when:
+
+- `redeem` hashes to `by`, and is a shared-wallet script as ÐWallet and OG Wallet make them
+  ([SHARED-WALLETS.md](SHARED-WALLETS.md)): compressed keys that are points on the curve, 1 to 15 members (13 with a
+  backup key), a backup key that isn't a member, an unlock time from 1 to 2^32 − 1 in minimal form, and sorted keys
+  when there is a backup key;
+- every signature is from a member and checks out, and at least M different members signed.
+
+The backup key never signs actions. A person's action (P2PKH `by`) must not carry `redeem` or `sigs`.
+
+When a shared wallet changes (new people or rules), its assets move to the new address, so whatever it held (a charter,
+a card) is held by the new form from then on, and the new form acts for it.
 
 An action that doesn't count changes nothing, uses no fee and doesn't use up its nonce.
 

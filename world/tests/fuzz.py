@@ -18,6 +18,48 @@ sys.path.insert(0, os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 from store.dogecrypto import G, N, _mul, b58check, doge_message_hash, ripemd160  # noqa: E402
 import reference  # noqa: E402
+from store import treasury as SW  # noqa: E402
+
+
+class Shared:
+    """A shared wallet of some of the people; sometimes a broken script whose address still matches it."""
+    def __init__(self, rnd, members, m, backup=None, odd=None):
+        self.members, self.m = members, m
+        rec = (backup.pub, rnd.choice([9, 5_300_000, 1_900_000_000])) if backup else None
+        r = SW.build_redeem(m, [k.pub for k in members], rec)
+        if odd == "unsorted-backup":           # keys out of order in a script with a backup key: not a wallet either side makes
+            keys = [k.pub for k in members]
+            keys.sort(reverse=True)
+            multi = bytes([0x50 + m]) + b"".join(bytes([33]) + bytes.fromhex(k) for k in keys) + bytes([0x50 + len(keys), 0xAE])
+            r = b"\x63" + multi + r[1 + len(multi):]
+        elif odd == "off-curve":               # a key that isn't a point
+            r = r.replace(bytes.fromhex(members[0].pub)[1:5], b"\xff\xff\xff\xff", 1)
+        elif odd == "big-after" and rec:       # an unlock time over 32 bits
+            multi = SW.build_redeem(m, [k.pub for k in members])
+            r = b"\x63" + multi + b"\x67" + bytes([5]) + (1 << 33).to_bytes(5, "little") + b"\xb1\x75\x21" + bytes.fromhex(backup.pub) + b"\xac\x68"
+        self.redeem = r.hex()
+        self.address = b58check(b"\x16" + ripemd160(hashlib.sha256(r).digest()))
+        self.backup = backup
+
+
+def shared_act(rnd, w, a, people):
+    """Sign an action as the shared wallet w: usually enough members, sometimes too few, an outsider, a twice-counted
+    member, a stray `sig`, or a change after signing."""
+    a = {**a, "by": w.address, "redeem": w.redeem}
+    msg = "DOGE-ACTION:v1\n" + canon(a)
+    pool = list(w.members)
+    if w.backup and rnd.random() < 0.15:
+        pool.append(w.backup)
+    if rnd.random() < 0.1:
+        pool.append(rnd.choice(people))
+    k = rnd.choice([w.m, w.m, w.m, max(0, w.m - 1), min(len(pool), w.m + 1)])
+    chosen = rnd.sample(pool, min(k, len(pool)))
+    a["sigs"] = {x.pub: (x.sign(msg) if rnd.random() < 0.95 else x.sign("x")) for x in chosen}
+    if rnd.random() < 0.04:
+        a["sig"] = "x"
+    if rnd.random() < 0.04:
+        a["nonce"] += 1
+    return a
 
 BIN = os.path.join(HERE, "..", "target", "release", "dworld")
 
@@ -27,6 +69,7 @@ class Key:
         self.d = rnd.randrange(1, N)
         Q = _mul(self.d, G)
         pub = bytes([2 + (Q[1] & 1)]) + Q[0].to_bytes(32, "big")
+        self.pub = pub.hex()
         self.address = b58check(b"\x1e" + ripemd160(hashlib.sha256(pub).digest()))
         self.rnd = rnd
 
@@ -58,6 +101,10 @@ def world(seed):
     issuer, fee = Key(rnd), Key(rnd)
     people = [Key(rnd) for _ in range(4)]
     others = [Key(rnd) for _ in range(2)]
+    wallets = [Shared(rnd, rnd.sample(people, 2), rnd.choice([1, 2])), Shared(rnd, rnd.sample(people, 3), 2, backup=rnd.choice(others)),
+               Shared(rnd, people[:1], 1)]
+    if rnd.random() < 0.3:
+        wallets.append(Shared(rnd, rnd.sample(people, 2), 1, backup=others[0], odd=rnd.choice(["unsorted-backup", "off-curve", "big-after"])))
     D = rnd.choice([3, 5, 7])
     start = rnd.randrange(0, 1000)
     inds = [{"code": c, "name": "Ð" + c.title()} for c in ["FOOD", "TECH", "RIDE"]]
@@ -68,7 +115,7 @@ def world(seed):
     newid = lambda: "%064xi%d" % (rnd.getrandbits(256), rnd.choice([0, 0, 0, 1, 12]))
     T = 1_800_000_000
     blocks = []
-    nonce = {p.address: 0 for p in people}
+    nonce = {p.address: 0 for p in people + wallets}
     places = ["w", "n1"]
     land, charters, last_mv, holder = [], [], {}, {}
     for bi in range(rnd.randrange(D, 5 * D + 1)):
@@ -88,7 +135,7 @@ def world(seed):
                 items.append({"k": "ins", "id": i, "ct": rnd.choice(["image/png", "application/json", "text/plain"]), "data": os.urandom(4).hex(), "to": rnd.choice(people + [issuer]).address, "outs": []})
             elif r < 0.3:
                 mid = rnd.choice(charters + ids + [newid()]) if charters and rnd.random() < 0.3 else rnd.choice(ids + [newid()])
-                to = last_mv.get(mid) if mid in last_mv and rnd.random() < 0.3 else rnd.choice(people + others).address
+                to = last_mv.get(mid) if mid in last_mv and rnd.random() < 0.3 else rnd.choice(people + others + wallets).address
                 last_mv[mid] = to
                 if mid in holder:
                     holder[mid] = to
@@ -129,19 +176,30 @@ def world(seed):
                     acts = []
                     pick = None
                     for _ in range(rnd.randrange(1, 5)):
-                        p = rnd.choice(people)
-                        held = [c for c in charters if holder.get(c) in [q.address for q in people]]
+                        p = rnd.choice(people + wallets)
+                        held = [c for c in charters if holder.get(c) in [q.address for q in people + wallets]]
                         if held and rnd.random() < 0.4:
                             pick = rnd.choice(held)
-                            p = next(q for q in people if q.address == holder[pick])
+                            p = next(q for q in people + wallets if q.address == holder[pick])
                         if rnd.random() < 0.8:
                             nonce[p.address] += 1
-                        a = {"action": rnd.choice(["citizen.register", "ent.register", "ent.register", "fly"]), "by": p.address, "nonce": max(1, nonce[p.address] - (rnd.random() < 0.1)), "ts": t + rnd.choice([0, 0, -300, 10000, -400000])}
-                        if a["action"] == "ent.register":
+                        choices = ["ent.register", "ent.wallet", "ent.wallet"] if held and pick and p.address == holder.get(pick) and rnd.random() < 0.8 else \
+                            ["citizen.register", "ent.register", "ent.register", "ent.wallet", "exec.wallet", "fly"]
+                        a = {"action": rnd.choice(choices), "by": p.address, "nonce": max(1, nonce[p.address] - (rnd.random() < 0.1)), "ts": t + rnd.choice([0, 0, -300, 10000, -400000])}
+                        if a["action"] in ("ent.register", "ent.wallet"):
                             a["charter"] = pick if held and pick and rnd.random() < 0.9 else (rnd.choice(charters) if charters and rnd.random() < 0.8 else rnd.choice(ids))
+                        elif a["action"] == "exec.wallet":
+                            a["n"] = rnd.randrange(0, 12)
                         else:
                             a["name"] = rnd.choice(["", "Al", "z" * 41])
-                        a["sig"] = p.sign("DOGE-ACTION:v1\n" + canon(a)) if rnd.random() < 0.9 else rnd.choice(people).sign("x")
+                        if a["action"].endswith(".wallet"):
+                            a["wallet"] = rnd.choice([w.address for w in wallets] + [rnd.choice(people).address, "nope"])
+                        if isinstance(p, Shared):
+                            a = shared_act(rnd, p, a, people)
+                        else:
+                            a["sig"] = p.sign("DOGE-ACTION:v1\n" + canon(a)) if rnd.random() < 0.9 else rnd.choice(people).sign("x")
+                            if rnd.random() < 0.03:
+                                a["redeem"] = wallets[0].redeem
                         if rnd.random() < 0.05:
                             a["name"] = "changed after signing"
                         acts.append(a)

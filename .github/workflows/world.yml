@@ -30,6 +30,9 @@ jobs:
           echo "$out"
           root=$(echo "$out" | sed -E 's/.*"root":"([0-9a-f]{64})".*/\1/')
           test "$root" = "$(tr -d '\r\n' < tests/vectors/phase1-root.txt)"
+          out=$(cargo run --release -q -- tests/vectors/phase1-genesis.json tests/vectors/shared-blocks.jsonl)
+          root=$(echo "$out" | sed -E 's/.*"root":"([0-9a-f]{64})".*/\1/')
+          test "$root" = "$(tr -d '\r\n' < tests/vectors/shared-root.txt)"
 
   browser:
     runs-on: ubuntu-latest
@@ -47,6 +50,9 @@ jobs:
           echo "$out"
           root=$(echo "$out" | sed -E 's/.*"root":"([0-9a-f]{64})".*/\1/')
           test "$root" = "$(cat world/tests/vectors/phase1-root.txt)"
+          out=$(node world/tests/wasm_run.mjs world/target/wasm32-unknown-unknown/release/dworld.wasm world/tests/vectors/phase1-genesis.json world/tests/vectors/shared-blocks.jsonl)
+          root=$(echo "$out" | sed -E 's/.*"root":"([0-9a-f]{64})".*/\1/')
+          test "$root" = "$(cat world/tests/vectors/shared-root.txt)"
       - name: Vectors still match the wallet's own signing code
         run: |
           node world/tests/make_vectors.mjs
@@ -66,5 +72,7 @@ jobs:
           out=$(python3 world/tests/reference.py world/tests/vectors/phase1-genesis.json world/tests/vectors/phase1-blocks.jsonl)
           echo "$out"
           echo "$out" | grep -q "$(cat world/tests/vectors/phase1-root.txt)"
+          out=$(python3 world/tests/reference.py world/tests/vectors/phase1-genesis.json world/tests/vectors/shared-blocks.jsonl)
+          echo "$out" | grep -q "$(cat world/tests/vectors/shared-root.txt)"
       - name: Random worlds agree in both implementations
         run: python3 world/tests/fuzz.py 60 1000
