@@ -525,7 +525,7 @@ $('#tr-offer').addEventListener('click', (e) => busy(e.target, async () => {
   const c = await V.coins(keys.spend.address);
   const avoid = new Set(give.map((d) => `${d.txid}:${d.vout}`));
   const coins = c.coins.filter((u) => W.spendable(u) && !avoid.has(`${u.txid}:${u.vout}`)).sort((x, y) => (BigInt(y.koinu) > BigInt(x.koinu) ? 1 : -1));
-  const need = dogeK + W.KOINU / 10n;                                // what I give plus room for my half of the network fee
+  const need = dogeK + 15n * W.KOINU / 100n;                                // what I give plus room for my half of the network fee
   const funding = []; let have = 0n;
   for (const u of coins) { if (have >= need || funding.length >= 20) break; funding.push({ txid: u.txid, vout: u.vout, koinu: Number(u.koinu), address: keys.spend.address }); have += BigInt(u.koinu); }
   if (have < need) throw new Error(`You need about ${doge(need)} of spendable DOGE for this offer.`);

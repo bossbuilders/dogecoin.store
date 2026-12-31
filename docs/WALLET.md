@@ -104,7 +104,8 @@ The core already signs marketplace listings (SIGHASH_SINGLE|ANYONECANPAY); the m
   holds the money. If the network ever costs more than the price, the store gets nothing and the customer sees the network's cost. The server
   refuses to begin an inscription that pays clearly too little; it can't know the wallet's exact cost, so it leaves about 10% room.
 - **Files over 500 KB and private files** still pay the network's cost plus "fee per part" (`fee_inscribe_doge`, Ð1) for each part and the manifest.
-- **Small first and last steps** pay more than the usual rate (`relayFee`). Since Core 1.14.6, nodes ask 0.01 DOGE extra for each output under
+- **Transactions that make a small coin** pay more than the usual rate (`relayFee`): inscription steps, sending a Doginal, trades,
+  moving everything to a new key, and Dunes. Purchases don't make one. Since Core 1.14.6, nodes ask 0.01 DOGE extra for each output under
   0.01 DOGE, and every step makes one. Without it those steps wouldn't be passed on.
 - **Warning:** the Inscribe button works only after the box under the warning is ticked (French or English, `_inscribe_notice.html`). The server refuses a
   new inscription without the current version (`INSCRIBE_NOTICE`), and writes down the inscription's id, wallet, version, language, type, size and fee

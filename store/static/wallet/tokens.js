@@ -167,7 +167,7 @@ async function reviewDrc20(to, n) {
   const c = await V.coins(spend.address), data = W.drc20Transfer(r.name, amt);
   const b = await W.buildInscription({ key: spend, utxos: c.coins, to: r.key.address, contentType: 'text/plain;charset=utf-8', data, storeFee: app.insPrice(data.length) });
   if (W.hex(W.readInscription(b.hexes).data) !== W.hex(data)) throw new Error('Self-check failed. Nothing was sent.');
-  const step2 = W.feeFor(W.estimateSize(2, [new Uint8Array(25), new Uint8Array(25)])), left = V.summarize(c.coins).free - b.total;
+  const step2 = W.relayFee(W.estimateSize(2, [new Uint8Array(25), new Uint8Array(25)]), 1), left = V.summarize(c.coins).free - b.total;
   if (left < step2) throw new Error(`You need about ${app.doge(b.total + step2)} for both steps.`);
   $('#tk-go').textContent = 'Set aside (step 1 of 2)';
   ready = async () => {
