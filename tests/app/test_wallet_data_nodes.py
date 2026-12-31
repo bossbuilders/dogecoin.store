@@ -186,3 +186,16 @@ def test_the_agent_sends_only_when_its_owner_allows(tmp_path, monkeypatch):
         assert "sendrawtransaction" not in mod.READ_ONLY                         # still not one of the read-only questions
     finally:
         srv.shutdown()
+
+
+def test_coins_for_og_wallet(app, client, net):
+    assert client.get(f"/network/api/v1/wallet/utxos?address={A}").status_code == 404     # closed until switched on
+    setting(app, network_wallet_data=True)
+    app.config["FAKE_CHAIN_DOWN"] = True
+    app.config["FAKE_INSCRIBED"] = {f"{TX}:1": True}
+    net["answers"][net["mac"]] = reply(coins_page([COIN]))
+    r = client.get(f"/network/api/v1/wallet/utxos?address={A}").json
+    assert r["utxos"] == [{"txid": TX, "vout": 1, "koinu": 5 * 10**8, "confirmations": 11, "inscriptions": True, "dunes": False}]
+    net["answers"][net["mac"]] = None
+    assert client.get(f"/network/api/v1/wallet/utxos?address={A}").status_code == 503
+    assert client.get("/network/api/v1/wallet/utxos?address=nope").status_code == 400

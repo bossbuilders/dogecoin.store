@@ -506,3 +506,24 @@ def shared_api(rest):
         return jsonify(ok=False, error="bad request"), 400
     return jsonify(ok=False, error="unknown"), 404
 
+
+# ---------- coins for other wallets (OG Wallet): BlockCypher or Ðnodes, as the owner set, with Doginal/Dunes marks ----------
+@bp.get("/api/v1/wallet/utxos")
+def wallet_utxos():
+    from .. import walletchain
+    from ..chain import ChainError
+    from ..doge import is_address
+    if not settings.get("network_wallet_data"):
+        return jsonify(ok=False, error="closed"), 404
+    address = (request.args.get("address") or "").strip()
+    if not is_address(address):
+        return jsonify(ok=False, error="Not a Dogecoin address."), 400
+    rate_limit("shared_relay")
+    try:
+        coins = walletchain.mark(walletchain.utxos(address))
+    except ChainError:
+        return jsonify(ok=False, error="Neither the nodes nor BlockCypher could answer. Try again in a minute."), 503
+    resp = jsonify(ok=True, address=address, utxos=coins)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
