@@ -365,3 +365,92 @@ def internal_sync():
         compute.tidy()
         cloud.check_invoices()
     return jsonify(ok=True, removed=removed, keys=network.node_keys(), audience=hub["url"])
+
+
+# ---------- shared wallets for other wallets (OG Wallet on bossbuilders.ca) ----------
+# The same shared wallets as ÐWallet's, for wallets on other sites. No browser session here: every change is signed
+# by a member's key (DOGE-ACTION), and only public data passes through (docs/protocol/SHARED-WALLETS.md).
+@bp.route("/api/v1/shared/<path:rest>", methods=["GET", "POST"])
+def shared_api(rest):
+    import re
+    from .. import treasury, walletchain
+    from .. import wallet as W
+    from ..chain import ChainError
+    from ..doge import is_address
+    if not settings.get("shared_relay_enabled"):
+        return jsonify(ok=False, error="closed"), 404
+    rate_limit("wallet_treasury")
+    body = request.get_json(silent=True) or {}
+    parts = rest.strip("/").split("/")
+    try:
+        if parts == ["treasuries"] and request.method == "GET":
+            pubs = request.args.get("pubs", "").split(",")
+            return jsonify(ok=True, items=[{"id": t["id"], "name": t["name"], "address": t["address"], "m": t["m"], "n": t["n"],
+                                            "purpose": t["purpose"], "moved": bool(t["moved_to"])} for t in treasury.of_pubs(pubs)])
+        if parts == ["coins"] and request.method == "GET":
+            address = (request.args.get("address") or "").strip()
+            if not is_address(address):
+                return jsonify(ok=False, error="Not a Dogecoin address."), 400
+            try:
+                coins = walletchain.mark(walletchain.utxos(address))
+            except ChainError:
+                return jsonify(ok=False, error="Couldn't reach the Dogecoin network. Try again in a minute."), 503
+            return jsonify(ok=True, address=address, coins=coins)
+        if parts == ["invites"] and request.method == "POST":
+            iid = treasury.invite(body)
+            audit("wallet.treasury.invite", "treasury_invite", iid, via="relay")
+            return jsonify(ok=True, **treasury.public_invite(treasury.get_invite(iid)))
+        if len(parts) in (2, 3) and parts[0] == "invites" and re.fullmatch(r"[\w-]{6,40}", parts[1]):
+            inv = treasury.get_invite(parts[1])
+            if not inv:
+                return jsonify(ok=False, error="unknown invite"), 404
+            if len(parts) == 3 and request.method == "POST" and parts[2] in ("join", "leave", "finish"):
+                if parts[2] == "join":
+                    treasury.join(inv, body)
+                elif parts[2] == "leave":
+                    treasury.leave(inv, body)
+                else:
+                    tid = treasury.finish(inv, body)
+                    audit("wallet.treasury.create", "treasury", tid, invite=inv["id"], via="relay")
+                inv = treasury.get_invite(parts[1])
+            elif len(parts) == 3 or request.method != "GET":
+                return jsonify(ok=False, error="unknown"), 404
+            return jsonify(ok=True, **treasury.public_invite(inv))
+        if len(parts) in (2, 3) and parts[0] == "treasuries" and re.fullmatch(r"[\w-]{6,40}", parts[1]):
+            t = treasury.get(parts[1])
+            if not t:
+                return jsonify(ok=False, error="unknown shared wallet"), 404
+            if len(parts) == 3 and request.method == "POST":
+                action = parts[2]
+                if action == "propose":
+                    treasury.propose(t, body)
+                elif action in ("sign", "cancel", "send"):
+                    p = treasury.proposal(t, body.get("proposal") or 0)
+                    if not p:
+                        return jsonify(ok=False, error="unknown proposal"), 404
+                    if action == "sign":
+                        treasury.add_sigs(t, p, body)
+                    elif action == "cancel":
+                        treasury.cancel(t, p, body)
+                    else:
+                        raw = treasury.check_final(t, p, str(body.get("hex") or ""))
+                        info = W.check(raw.hex(), [t["address"]])
+                        try:
+                            txid = walletchain.broadcast(raw.hex())
+                        except ChainError as e:
+                            return jsonify(ok=False, error="The Dogecoin network didn't accept it. The coins may already be spent: refresh.", detail=str(e)[:300]), 502
+                        W.record(txid, t["address"], info["out_koinu"])
+                        treasury.mark_sent(p, txid)
+                        audit("wallet.treasury.send", "treasury", t["id"], txid=txid, via="relay")
+                else:
+                    return jsonify(ok=False, error="unknown"), 404
+                t = treasury.get(parts[1])
+            elif len(parts) == 3 or request.method != "GET":
+                return jsonify(ok=False, error="unknown"), 404
+            return jsonify(ok=True, **treasury.public(t))
+    except (treasury.TreasuryError, W.WalletError) as e:
+        return jsonify(ok=False, error=str(e)), 400
+    except (TypeError, ValueError):
+        return jsonify(ok=False, error="bad request"), 400
+    return jsonify(ok=False, error="unknown"), 404
+

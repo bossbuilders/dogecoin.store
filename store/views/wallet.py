@@ -185,14 +185,7 @@ def api_coins():
         coins = walletchain.utxos(address)
     except ChainError as e:
         return jsonify(ok=False, error="Couldn't reach the Dogecoin network. Try again in a minute.", detail=str(e)[:200]), 503
-    for c in coins[:120]:
-        on = walletchain.output_info(c["txid"], c["vout"])
-        c["inscriptions"] = None if on is None else bool(on["ids"])
-        c["dunes"] = None if on is None or on["dunes"] is None else bool(on["dunes"])
-        if on is None and walletchain.disputed(c["txid"], c["vout"]):
-            c["disputed"] = True
-    for c in coins[120:]:
-        c["inscriptions"] = c["dunes"] = None
+    walletchain.mark(coins)
     return jsonify(ok=True, address=address, coins=coins, limits=W.limits(), sent_today=W.sent_today(address))
 
 
