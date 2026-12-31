@@ -103,6 +103,7 @@ class Config:
     RATE_LIMITS = {
         "login": (10, 300),          # 10 per 5 min per IP
         "network_pair": (20, 3600),
+        "indexer_relay": (600, 600),
         "drop_save": (60, 3600),
         "wallet_inscribe": (600, 600),
         "network_claim": (240, 3600),

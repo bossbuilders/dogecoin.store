@@ -487,6 +487,23 @@ export async function signAction(key, obj) {
   return { ts, sig: await signMessage(key, actionMessage({ ...obj, ts })) };
 }
 
+// ---------- ÐAWG Protocol (DogeWorld): signed world actions and issuer records, docs/protocol/DAWG-1.md ----------
+// An action is checked by every Ðnode: the signature covers "DOGE-ACTION:v1\n" + the canonical action without `sig`.
+// Each signer's nonce must go up with every action. Fees are paid, in the inscription's own transactions, to the
+// world's fee address; actions beyond what was paid don't count.
+export async function signWorldAction(key, action, fields, nonce, ts = Math.floor(Date.now() / 1000)) {
+  if (!Number.isSafeInteger(nonce) || nonce < 1) throw new Error('nonce must be a whole number from 1');
+  const body = { ...fields, action, by: key.address, nonce, ts };
+  return { ...body, sig: await signMessage(key, actionMessage(body)) };
+}
+export async function signIssuerRecord(key, rec) {
+  return { ...rec, sig: await signMessage(key, 'DAWG-1\n' + canon(rec)) };
+}
+export const actionBatch = (acts) => JSON.stringify({ p: 'dawg', v: 1, op: 'act', acts });
+export function actionFees(fees, acts) {
+  return acts.reduce((t, a) => t + BigInt(fees[a.action] ?? fees.default), 0n);
+}
+
 
 // ---------- inscribing (Doginals) ----------
 // Same format as apezord/doginals: the content is split into 240-byte parts and carried in the scriptSigs of a chain

@@ -1,0 +1,70 @@
+# The ÐWorld Engine must give the same state on every computer. This runs the tests and the same world on Linux,
+# macOS, Windows and the browser build, and fails if any state root differs from the recorded one.
+name: World engine (same state everywhere)
+
+on:
+  push:
+    paths: ['world/**', '.github/workflows/world.yml']
+  pull_request:
+    paths: ['world/**', '.github/workflows/world.yml']
+  workflow_dispatch:
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: world
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - run: cargo test --release
+      - name: Same root as recorded
+        run: |
+          out=$(cargo run --release -q -- tests/vectors/phase1-genesis.json tests/vectors/phase1-blocks.jsonl)
+          echo "$out"
+          root=$(echo "$out" | sed -E 's/.*"root":"([0-9a-f]{64})".*/\1/')
+          test "$root" = "$(tr -d '\r\n' < tests/vectors/phase1-root.txt)"
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo build --release --lib --target wasm32-unknown-unknown
+        working-directory: world
+      - name: Same root as recorded (WebAssembly)
+        run: |
+          out=$(node world/tests/wasm_run.mjs world/target/wasm32-unknown-unknown/release/dworld.wasm world/tests/vectors/phase1-genesis.json world/tests/vectors/phase1-blocks.jsonl)
+          echo "$out"
+          root=$(echo "$out" | sed -E 's/.*"root":"([0-9a-f]{64})".*/\1/')
+          test "$root" = "$(cat world/tests/vectors/phase1-root.txt)"
+      - name: Vectors still match the wallet's own signing code
+        run: |
+          node world/tests/make_vectors.mjs
+          git diff --exit-code world/tests/vectors
+
+  two-implementations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cargo build --release
+        working-directory: world
+      - name: The Python reference reaches the same root
+        run: |
+          out=$(python3 world/tests/reference.py world/tests/vectors/phase1-genesis.json world/tests/vectors/phase1-blocks.jsonl)
+          echo "$out"
+          echo "$out" | grep -q "$(cat world/tests/vectors/phase1-root.txt)"
+      - name: Random worlds agree in both implementations
+        run: python3 world/tests/fuzz.py 60 1000

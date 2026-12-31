@@ -1,0 +1,20 @@
+[package]
+name = "dworld"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "ÐWorld Engine: the deterministic DogeWorld simulation every Ðnode runs from the ÐAWG Protocol inscriptions on Dogecoin."
+
+# No outside packages on purpose, as in ÐAWG: only Rust's standard library, so every node runs exactly the same code.
+[dependencies]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "dworld"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+overflow-checks = true

@@ -365,3 +365,25 @@ def internal_sync():
         compute.tidy()
         cloud.check_invoices()
     return jsonify(ok=True, removed=removed, keys=network.node_keys(), audience=hub["url"])
+
+
+# ---------- coin checks for other wallets (ÐWorld change B10: OG Wallet on bossbuilders.ca) ----------
+@bp.get("/api/v1/indexer/output/<outpoint>")
+def indexer_output(outpoint):
+    """What a coin holds (Doginals, DRC-20 transfers, Dunes), ord-style, from our indexers then Ðnode. Read only."""
+    import re
+    from .. import walletchain
+    if not settings.get("indexer_relay_enabled"):
+        return jsonify(error="closed"), 404
+    if not re.fullmatch(r"[0-9a-f]{64}:\d{1,6}", outpoint):
+        return jsonify(error="a coin is <txid>:<output>"), 400
+    rate_limit("indexer_relay")
+    data, status = walletchain._get_json(f"/output/{outpoint}")
+    if status == 404:
+        return jsonify(error="unknown coin"), 404
+    if data is None:
+        return jsonify(error="no indexer could answer; treat the coin as unknown"), 503
+    resp = jsonify(data)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+

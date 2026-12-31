@@ -74,6 +74,8 @@ DEFAULTS = {
     "artist_cost_trait": ("int", 1, "Artist: credits for one trait or background", ""),
     "network_enabled": ("bool", False, "Ðnode open (node network)",
                         "People can connect their Dogecoin node (and Doginals indexer) to the ecosystem from /network/."),
+    "indexer_relay_enabled": ("bool", False, "Ðnode: answer coin checks for other wallets",
+                              "Lets OG Wallet on bossbuilders.ca (and other wallets) ask /network/api/v1/indexer/output/<coin> which Doginals and tokens a coin holds, answered by this store's indexers and Ðnode. Read only."),
     "network_quorum": ("int", 2, "Community indexers that must agree",
                        "When no trusted indexer answers, this many community indexers must give the same answer. Otherwise the wallet stays in safe mode."),
     "network_max_index_lag": ("int", 6, "Ðnode: blocks an indexer may be behind",

@@ -442,3 +442,18 @@ test('nodes pass on everything the wallet makes, small coins included', async ()
   travels((await W.buildPrep({ key: a, utxos: p2 })).hex, p2, 0, 'prep coins');
   travels((await W.buildPayment({ key: a, utxos: p2, to: [{ address: c.address, koinu: W.DUST }], opReturn: 'DSF:abc' })).hex, p2, 0, 'a payment with a message');
 });
+
+test('ÐAWG Protocol: world actions and issuer records are signed over the canonical form', async () => {
+  const k = await W.keyFromWIF(await W.wifEncode(Uint8Array.from({ length: 32 }, (_, i) => i + 9), true));
+  const a = await W.signWorldAction(k, 'citizen.register', { name: 'Alice' }, 1, 1_800_000_000);
+  const { sig, ...body } = a;
+  assert.equal(body.by, k.address);
+  assert.ok(await W.verifyMessage(k.address, 'DOGE-ACTION:v1\n' + W.canon(body), sig));
+  assert.ok(!(await W.verifyMessage(k.address, 'DOGE-ACTION:v1\n' + W.canon({ ...body, name: 'Bob' }), sig)));
+  await assert.rejects(W.signWorldAction(k, 'x', {}, 0));
+  const r = await W.signIssuerRecord(k, { p: 'dawg', v: 1, op: 'key', world: 'w', new: k.address });
+  assert.ok(await W.verifyMessage(k.address, 'DAWG-1\n' + W.canon({ p: 'dawg', v: 1, op: 'key', world: 'w', new: k.address }), r.sig));
+  const batch = JSON.parse(W.actionBatch([a, a]));
+  assert.equal(batch.op, 'act');
+  assert.equal(W.actionFees({ default: 1_000_000, 'citizen.register': 100_000_000 }, batch.acts), 200_000_000n);
+});
