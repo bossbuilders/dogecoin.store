@@ -52,6 +52,35 @@ and runs as its own background service (`dnode-dawg`, port 8090), so it starts a
 
 When ÐAWG becomes the default, keep ord-dogecoin on a node or two. Two different programs agreeing says more than two copies of one.
 
+## Wallet balances and sending through nodes (off by default)
+
+ÐAWG 0.6 can keep an **address index**: every address's unspent coins and history, read from block 0 into its own
+file (`addresses.sqlite`), plus Dogecoin Core's waiting transactions. Wallets can then ask your own nodes for
+balances instead of BlockCypher.
+
+On a node (ÐAWG must be the indexer):
+
+    curl -fsSL https://dogecoin.store/network/install.sh | bash -s -- --indexer dawg --addresses yes [--send-tx yes]
+
+- `--addresses yes` starts the address index. Catching up takes a day or more and tens of GB. Progress:
+  `curl -s http://127.0.0.1:8090/api/v1/address-index` (`height` against `core_height`).
+- `--send-tx yes` lets wallets send their **signed** transactions through this node's Dogecoin Core (agent 1.6.0,
+  `dnode.py set --send-tx yes|no`). It can't spend anything: the transactions are already signed, and the node has no
+  wallet. Off by default.
+
+In the store (Admin → Settings):
+
+| Setting | What it does |
+| --- | --- |
+| Ðnode: wallets read balances and send through nodes | Off: BlockCypher only. On: BlockCypher first, nodes when it can't answer |
+| Ðnode: ask nodes before BlockCypher | With the first on: nodes first, BlockCypher when they can't answer. One question in ten is also put to BlockCypher, and if the settled coins differ BlockCypher's answer is used and Admin → Ðnode says so |
+
+Rules: a trusted node answers alone; otherwise community nodes must agree. A node answers only when its address index
+is at Core's newest block (or one behind) and it read Core's waiting transactions in the last 30 seconds; an incomplete
+list is never used to pay. A transaction Core refuses (already spent, too low a fee) is reported as refused, not tried
+elsewhere. OG Wallet uses the same answers through `/network/api/v1/wallet/utxos` when the BossOS server's own node
+can't answer (BossOS `WALLET_DATA_HUB`, `off` to skip).
+
 ## How it works
 - **Agent** (`deploy/node/dnode.py`, standard library only): long-polls the hub over HTTPS (outgoing only, no
   open ports) and answers only `/output/…`, `/inscription/…`, `/content/…` and `/blockcount` from the local indexer.
