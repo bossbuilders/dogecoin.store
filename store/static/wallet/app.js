@@ -1243,6 +1243,7 @@ async function openInvite(id) {
     (inv.parent ? ' · this is a change to an existing shared wallet' : '');
   const link = `${location.origin}/wallet/#join=${inv.id}`;
   $('#ti-link').textContent = link;
+  $('#ti-link2').textContent = `https://bossbuilders.ca/wallet/shared#join=${inv.id}`;
   try { const q = qrcode(0, 'M'); q.addData(link); q.make(); $('#ti-qr').src = q.createDataURL(5, 2); } catch { /* QR optional */ }
   $('#ti-count').textContent = `Joined: ${inv.members.length} of ${inv.n}`;
   const ul = $('#ti-members'); ul.textContent = '';

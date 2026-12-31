@@ -379,7 +379,7 @@ def shared_api(rest):
     from ..doge import is_address
     if not settings.get("shared_relay_enabled"):
         return jsonify(ok=False, error="closed"), 404
-    rate_limit("wallet_treasury")
+    rate_limit("shared_relay")
     body = request.get_json(silent=True) or {}
     parts = rest.strip("/").split("/")
     try:
