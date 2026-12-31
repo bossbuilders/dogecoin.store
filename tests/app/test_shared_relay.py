@@ -31,3 +31,18 @@ def test_relay(app, client, monkeypatch):
     assert coins[0]["inscriptions"] is False and coins[0]["dunes"] is False
     assert client.post(f"{R}/invites/{iid}/finish", json={**f, "sig": a.action({"x": 1}, T0)["sig"]}).status_code == 400
     assert client.get(f"{R}/nothing").status_code == 404
+
+
+def test_an_older_dao_treasury_comes_in_as_it_is(app, client, monkeypatch):
+    import store.treasury as T
+    monkeypatch.setattr(T, "now", lambda: T0 + 5)
+    with app.app_context():
+        from store import settings
+        settings.set_value("shared_relay_enabled", "1")
+    a, b, c = Key(51), Key(52), Key(53)
+    keys = sorted([a.pub, b.pub, c.pub], reverse=True)                      # an older OG Wallet didn't sort
+    redeem = (bytes([0x52]) + b"".join(bytes([33]) + bytes.fromhex(k) for k in keys) + bytes([0x53, 0xAE])).hex()
+    body = {"redeem": redeem, "pub": b.pub, "name": "Boss DAO", "purpose": "dao", **b.action({"action": "treasury.create", "redeem": redeem}, T0)}
+    assert client.post(f"{R}/treasuries", json={**body, "pub": Key(54).pub}).status_code == 400   # not a member
+    t = client.post(f"{R}/treasuries", json=body).json
+    assert t["ok"] and t["legacy"] is True and t["purpose"] == "dao" and t["address"] == T.address_of(redeem)

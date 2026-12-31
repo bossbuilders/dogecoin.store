@@ -150,8 +150,11 @@ def create(body):
         return old["id"]
     names = body.get("names") if isinstance(body.get("names"), dict) else {}
     tid = secrets.token_urlsafe(9)
-    execute("INSERT INTO treasuries(id, address, redeem_hex, m, n, name, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
-            (tid, address, redeem, m, n, str(body.get("name") or "Shared wallet").strip()[:60] or "Shared wallet", pub, now()))
+    d = read_shared(redeem)
+    purpose = body.get("purpose") if body.get("purpose") in PURPOSES else "shared"
+    execute("INSERT INTO treasuries(id, address, redeem_hex, m, n, name, created_by, created_at, purpose, recovery_pub, recovery_after) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)", (tid, address, redeem, m, n, str(body.get("name") or "Shared wallet").strip()[:60] or "Shared wallet", pub, now(),
+                                              purpose, d["recovery"][0] if d["recovery"] else None, d["recovery"][1] if d["recovery"] else None))
     for p in pubs:
         execute("INSERT INTO treasury_members(treasury_id, pub, name) VALUES (?,?,?)", (tid, p, str(names.get(p) or "")[:40]))
     return tid

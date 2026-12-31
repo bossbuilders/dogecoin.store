@@ -387,6 +387,10 @@ def shared_api(rest):
             pubs = request.args.get("pubs", "").split(",")
             return jsonify(ok=True, items=[{"id": t["id"], "name": t["name"], "address": t["address"], "m": t["m"], "n": t["n"],
                                             "purpose": t["purpose"], "moved": bool(t["moved_to"])} for t in treasury.of_pubs(pubs)])
+        if parts == ["treasuries"] and request.method == "POST":       # bring an existing shared wallet (an older DAO treasury)
+            tid = treasury.create(body)
+            audit("wallet.treasury.create", "treasury", tid, via="relay", imported=True)
+            return jsonify(ok=True, **treasury.public(treasury.get(tid)))
         if parts == ["coins"] and request.method == "GET":
             address = (request.args.get("address") or "").strip()
             if not is_address(address):
