@@ -181,6 +181,9 @@ def order(number):
         msg = (request.form.get("message") or "").strip()[:500]
         if new not in SHIP_STATES:
             abort(400)
+        if o["status"] == "refund_requested":             # the customer is waiting for the store's answer, not the seller's
+            flash("The customer asked for a refund. The store decides that first.", "err")
+            return redirect(url_for("sell.order", number=number))
         con = get_db()
         try:
             with transaction(con):
@@ -191,7 +194,7 @@ def order(number):
             audit("order.status", "order", number, to=new, by="seller", seller=s["id"])
             flash("Order updated.", "ok")
         return redirect(url_for("sell.order", number=number))
-    nxt = [st for st in SHIP_STATES if st in orders.TRANSITIONS.get(o["status"], set())]
+    nxt = [] if o["status"] == "refund_requested" else [st for st in SHIP_STATES if st in orders.TRANSITIONS.get(o["status"], set())]
     return render_template("sell/order.html", s=s, o=o, items=orders.items(o["id"]), events=orders.events(o["id"]),
                            next_states=nxt, labels=orders.LABELS)
 

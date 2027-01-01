@@ -7,7 +7,7 @@ Every wallet checks the signatures itself before paying, so the store can't poin
 import json
 import re
 
-from .db import execute, now, query
+from .db import execute, get_db, now, query, transaction
 from .dogecrypto import b58check, ripemd160, verify_message
 from . import treasury
 
@@ -47,8 +47,8 @@ def get(tag):
     return query("SELECT * FROM pay_tags WHERE tag=?", (tag,), one=True)
 
 
-def public(row):
-    return {"tag": row["tag"], "address": row["address"], "redeem": row["redeem_hex"], "sigs": json.loads(row["sigs"]), "active": bool(row["active"])}
+def public(row, active=True):
+    return {"tag": row["tag"], "address": row["address"], "redeem": row["redeem_hex"], "sigs": json.loads(row["sigs"]), "active": active}
 
 
 def claim(body):
@@ -62,7 +62,7 @@ def claim(body):
     shared = address[0] in "9A"
     redeem = str(body.get("redeem") or "").lower() if shared else None
     sig = str(body.get("sig") or "")
-    if old and old["active"] and old["address"] != address:
+    if old and old["address"] != address:
         held = treasury.by_address(old["address"])
         moved = treasury.follow(held) if held else None
         # A shared wallet that changed form keeps its names: the new form may take them over.
@@ -82,26 +82,45 @@ def claim(body):
         pub = str(body.get("pub") or "").lower()
         if pub not in d["pubs"] or not verify_message(_addr_of_pub(pub), claim_text(tag, address, redeem), sig):
             raise TagError("That signature isn't from one of the shared wallet's members.")
-        sigs = json.loads(old["sigs"]) if old and old["address"] == address and old["redeem_hex"] == redeem else {}
-        sigs[pub] = sig
+        # While members are still signing, the claim waits beside the name. Whoever holds the name keeps it until enough have.
+        part = old if old and old["address"] == address else \
+            query("SELECT * FROM pay_tag_claims WHERE tag=? AND address=?", (tag, address), one=True)
+        sigs = {**(json.loads(part["sigs"]) if part else {}), pub: sig}
         active = len(sigs) >= d["m"]
-    execute("INSERT OR REPLACE INTO pay_tags(tag, address, redeem_hex, sigs, active, created_at) VALUES (?,?,?,?,?,?)",
-            (tag, address, redeem, json.dumps(sigs), int(active), now()))
+        if not active:
+            execute("INSERT OR REPLACE INTO pay_tag_claims(tag, address, redeem_hex, sigs, created_at) VALUES (?,?,?,?,?)",
+                    (tag, address, redeem, json.dumps(sigs), now()))
+            return public({"tag": tag, "address": address, "redeem_hex": redeem, "sigs": json.dumps(sigs)}, False)
+    con = get_db()
+    with transaction(con):
+        holder = con.execute("SELECT address FROM pay_tags WHERE tag=?", (tag,)).fetchone()
+        if (holder["address"] if holder else None) != (old["address"] if old else None):
+            raise TagError("That ÐTag is taken.")                     # someone else got it while we were checking
+        con.execute("INSERT OR REPLACE INTO pay_tags(tag, address, redeem_hex, sigs, active, created_at) VALUES (?,?,?,?,1,?)",
+                    (tag, address, redeem, json.dumps(sigs), now()))
+        con.execute("DELETE FROM pay_tag_claims WHERE tag=?", (tag,))
     return public(get(tag))
 
 
 def release(body):
+    """Let a name go. For a shared wallet that takes as many members as a payment does (`sigs`: {pub: signature}): once a name
+    is free anyone can claim it, and its payments."""
     tag = _valid_tag(body.get("tag"))
     row = get(tag)
     if not row:
         raise TagError("No such ÐTag.")
-    sig, msg = str(body.get("sig") or ""), "DOGE-ACTION:v1\n" + treasury._canon({"action": "paytag.release", "tag": tag, "address": row["address"]})
-    ok = verify_message(row["address"], msg, sig) if not row["redeem_hex"] else \
-        str(body.get("pub") or "") in treasury.read_shared(row["redeem_hex"])["pubs"] and verify_message(_addr_of_pub(str(body.get("pub"))), msg, sig)
-    if not ok:
-        raise TagError("Only its owner (or a member of the shared wallet) can let it go.")
+    msg = "DOGE-ACTION:v1\n" + treasury._canon({"action": "paytag.release", "tag": tag, "address": row["address"]})
+    if not row["redeem_hex"]:
+        if not verify_message(row["address"], msg, str(body.get("sig") or "")):
+            raise TagError("Only its owner can let it go.")
+    else:
+        d = treasury.read_shared(row["redeem_hex"])
+        sigs = body.get("sigs") if isinstance(body.get("sigs"), dict) else {}
+        if sum(1 for p in d["pubs"] if p in sigs and verify_message(_addr_of_pub(p), msg, str(sigs[p] or ""))) < d["m"]:
+            raise TagError(f"{d['m']} members of the shared wallet must sign to let it go.")
     execute("DELETE FROM pay_tags WHERE tag=?", (tag,))
 
 
 def of_address(address):
-    return [public(r) for r in query("SELECT * FROM pay_tags WHERE address=? ORDER BY created_at", (address,))]
+    return [public(r) for r in query("SELECT * FROM pay_tags WHERE address=? ORDER BY created_at", (address,))] + \
+        [public(r, False) for r in query("SELECT * FROM pay_tag_claims WHERE address=? ORDER BY created_at", (address,))]

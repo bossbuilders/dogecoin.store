@@ -130,3 +130,14 @@ test('chess rules sanity: 20 opening moves, squares named', () => {
   assert.equal(legal(initial()).length, 20);
   assert.equal(sq(0), 'a1'); assert.equal(sq(63), 'h8');
 });
+
+test('cards are dealt from secure random numbers, never Math.random', async () => {
+  const was = Math.random;
+  Math.random = () => { throw new Error('guessable'); };
+  try {
+    const { secureRandom } = await import('../../dogeworld/realtime/arcade.mjs');
+    const arcade = new Arcade({ secret: 's'.repeat(20), players: new Map(), send() {}, broadcast() {} });
+    assert.equal(arcade.rand, secureRandom);
+    for (let i = 0; i < 1000; i++) { const x = secureRandom(); assert.ok(x >= 0 && x < 1); }
+  } finally { Math.random = was; }
+});

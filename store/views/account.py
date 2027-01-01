@@ -7,7 +7,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, s
 from .. import ogwallet, orders
 from ..db import execute, now, query, transaction
 from ..doge import build_action_message, is_address, is_p2pkh, verify_message
-from ..security import (AGREE_ERROR, agreed, audit, current_user, hash_password, local_path, login_required, login_user, logout_user, password_problem,
+from ..security import (AGREE_ERROR, agreed, audit, current_user, hash_password, local_path, login_required, login_user, logout_user, password_problem, signing_domain,
                         rate_limit, verify_password)
 
 bp = Blueprint("account", __name__, url_prefix="/account")
@@ -148,7 +148,7 @@ def wallet_challenge():
                                address=address, new_wallet=True)
     nonce, t = secrets.token_hex(16), now()
     action = "store.auth.login" if purpose == "login" else "store.account.link_wallet"
-    message = build_action_message(action, address, nonce, t, domain=request.host)
+    message = build_action_message(action, address, nonce, t, domain=signing_domain())
     execute("INSERT INTO wallet_challenges(nonce, address, message, purpose, created_at, expires_at)"
             " VALUES (?,?,?,?,?,?)", (nonce, address, message, purpose, t, t + CHALLENGE_TTL))
     session["wallet_nonce"] = nonce

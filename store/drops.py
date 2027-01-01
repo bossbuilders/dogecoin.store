@@ -9,10 +9,13 @@
   * Ownership after the drop always comes from the chain (the indexer), so resales anywhere are reflected.
 """
 import hashlib
+import hmac
 import json
 import random
 import re
 import time
+
+from flask import current_app
 
 from . import doginals, walletchain
 from .db import execute, now, query
@@ -246,6 +249,9 @@ def public(d, with_items=True):
              else "ended" if (d["kind"] == "english" and t >= d["starts_at"] + d["duration_secs"]) or sold >= supply else "live")
     out = {k: d[k] for k in ("slug", "name", "description", "kind", "draw", "price_koinu", "duration_secs", "per_wallet",
                              "starts_at", "utility", "status", "creator_address")}
+    # never went live: only its creator sees it
+    out["private"] = d["status"] == "draft" or d["status"] == "cancelled" and not query(
+        "SELECT 1 FROM drop_items WHERE drop_id=? AND listing_id IS NOT NULL LIMIT 1", (d["id"],), one=True)
     out.update({"cover": d["cover_iid"], "supply": supply, "sold": sold, "phase": phase,
                 "ends_at": d["starts_at"] + d["duration_secs"] if d["kind"] == "english" else None, "fee_bps": doginals.fee_bps()})
     if with_items:
@@ -256,6 +262,28 @@ def public(d, with_items=True):
 def get(slug, with_items=True):
     d = query("SELECT * FROM drops WHERE slug=?", (slug,), one=True)
     return public(d, with_items) if d else None
+
+
+def preview_token(slug):
+    """Opens one draft. Its creator gets it after signing, and can pass the link on."""
+    key = (current_app.config.get("SECRET_KEY") or "").encode()
+    return hmac.new(key, f"drop-preview:{slug}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def visible(slug, token=None):
+    """The drop, if it's public or the preview code is right. Names are easy to guess, so a draft's address isn't a secret."""
+    d = get(slug)
+    if d and d["private"] and not hmac.compare_digest(str(token or "").encode(), preview_token(slug).encode()):
+        return None
+    return d
+
+
+def mine(body):
+    creator = str(body.get("creator") or "")
+    if not is_p2pkh(creator):
+        raise DropError("Bad creator address.")
+    _auth(creator, {"action": "drop.list", "creator": creator}, body.get("ts"), body.get("sig"))
+    return [{**d, "preview": preview_token(d["slug"])} for d in by_creator(creator)]
 
 
 def listing_all(include_drafts=False):

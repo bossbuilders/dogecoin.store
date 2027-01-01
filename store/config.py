@@ -41,6 +41,7 @@ class Config:
     MAX_CONTENT_LENGTH = 12 * 1024 * 1024  # uploads
 
     PUBLIC_BASE_URL = os.environ.get("STORE_PUBLIC_URL", "https://dogecoin.store")
+    EXTRA_HOSTS = os.environ.get("STORE_EXTRA_HOSTS", "")   # other names production answers under, comma-separated (www and the wallet's are known)
 
     # Blockchain adapters: "blockcypher", "rpc", or "blockcypher,rpc" (cross-check)
     CHAIN_ADAPTERS = os.environ.get("STORE_CHAIN_ADAPTERS", "blockcypher")

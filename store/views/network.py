@@ -404,10 +404,10 @@ def shared_api(rest):
     body = request.get_json(silent=True) or {}
     parts = rest.strip("/").split("/")
     try:
-        if parts == ["treasuries"] and request.method == "GET":
-            pubs = request.args.get("pubs", "").split(",")
-            return jsonify(ok=True, items=[{"id": t["id"], "name": t["name"], "address": t["address"], "m": t["m"], "n": t["n"],
-                                            "purpose": t["purpose"], "moved": bool(t["moved_to"])} for t in treasury.of_pubs(pubs)])
+        if parts in (["treasuries"], ["waiting"]) and request.method == "GET":
+            return jsonify(ok=False, error="Sign for your list: see docs/protocol/SHARED-WALLETS.md."), 410
+        if parts in (["treasuries", "mine"], ["waiting"]) and request.method == "POST":
+            return jsonify(ok=True, items=treasury.waiting_mine(body) if parts == ["waiting"] else treasury.list_mine(body))
         if parts == ["treasuries"] and request.method == "POST":       # bring an existing shared wallet (an older DAO treasury)
             tid = treasury.create(body)
             audit("wallet.treasury.create", "treasury", tid, via="relay", imported=True)
@@ -433,8 +433,6 @@ def shared_api(rest):
                     return jsonify(ok=False, error="No one has that ÐTag."), 404
                 return jsonify(ok=True, **paytags.public(row))
             return jsonify(ok=False, error="unknown"), 404
-        if parts == ["waiting"] and request.method == "GET":
-            return jsonify(ok=True, items=treasury.waiting(request.args.get("pubs", "").split(",")))
         if parts == ["coins"] and request.method == "GET":
             address = (request.args.get("address") or "").strip()
             if not is_address(address):

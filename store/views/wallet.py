@@ -69,7 +69,7 @@ def _host():
     if current_app.config.get("SESSION_COOKIE_SECURE") and not request.is_secure and request.path.startswith("/wallet/api/"):
         return jsonify(ok=False, error="Open ÐWallet with https://"), 403
     code = request.args.get("preview")
-    if code and hmac.compare_digest(code, preview_code()):
+    if code and hmac.compare_digest(code.encode(), preview_code().encode()):
         session["wallet_preview"] = True
 
 
@@ -514,7 +514,7 @@ def api_drop_save():
     def go(drops, b):
         slug = drops.save(b)
         audit("drop.save", "drop", slug)
-        return jsonify(ok=True, drop=drops.get(slug))
+        return jsonify(ok=True, drop={**drops.get(slug), "preview": drops.preview_token(slug)})
     return _drop(go)
 
 
@@ -522,13 +522,20 @@ def api_drop_save():
 def api_drops_mine():
     from .. import drops
     a = request.args.get("creator", "")
-    return jsonify(ok=True, drops=drops.by_creator(a) if is_p2pkh(a) else [])
+    return jsonify(ok=True, drops=[d for d in drops.by_creator(a) if not d["private"]] if is_p2pkh(a) else [])
+
+
+@bp.post("/api/drops/mine")
+def api_drops_signed():
+    """The creator's own list, drafts included, each with the code that opens its preview."""
+    rate_limit("wallet_coins")
+    return _drop(lambda drops, b: jsonify(ok=True, drops=drops.mine(b)))
 
 
 @bp.get("/api/drops/<slug>")
 def api_drop_get(slug):
     from .. import drops
-    d = drops.get(slug)
+    d = drops.visible(slug, request.args.get("code"))
     return (jsonify(ok=True, drop=d) if d else (jsonify(ok=False, error="That drop doesn't exist."), 404))
 
 
@@ -609,12 +616,22 @@ def _treasury_or_404(tid):
 
 
 @bp.get("/api/treasuries")
-def api_treasuries():
+@bp.get("/api/treasuries/waiting")
+def api_treasuries_old():
+    return jsonify(ok=False, error="ÐWallet has changed. Reload the page."), 410
+
+
+@bp.post("/api/treasuries/<any(mine, waiting):what>")
+def api_treasuries(what):
+    """The shared wallets a key is in, or what waits for its signature: only for whoever can sign with that key."""
     if not _open():
         return jsonify(ok=False, error="The wallet isn't open yet."), 403
-    pubs = request.args.get("pubs", "").split(",")
-    return jsonify(ok=True, items=[{"id": t["id"], "name": t["name"], "address": t["address"], "m": t["m"], "n": t["n"],
-                                    "purpose": t["purpose"], "moved": bool(t["moved_to"])} for t in treasury.of_pubs(pubs)])
+    rate_limit("wallet_coins")
+    body = request.get_json(silent=True) or {}
+    try:
+        return jsonify(ok=True, items=treasury.list_mine(body) if what == "mine" else treasury.waiting_mine(body))
+    except treasury.TreasuryError as e:
+        return jsonify(ok=False, error=str(e)), 403
 
 
 @bp.get("/api/paytags/<tag>")
@@ -672,14 +689,6 @@ def api_seller_payout():
         return jsonify(ok=False, error=str(e)), 400
     audit("seller.payout_address", "seller", ",".join(shops), address=body.get("address"))
     return jsonify(ok=True, shops=shops)
-
-
-@bp.get("/api/treasuries/waiting")
-def api_treasuries_waiting():
-    if not _open():
-        return jsonify(ok=False, error="The wallet isn't open yet."), 403
-    rate_limit("wallet_coins")
-    return jsonify(ok=True, items=treasury.waiting(request.args.get("pubs", "").split(",")))
 
 
 @bp.post("/api/treasuries")

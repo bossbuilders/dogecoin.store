@@ -21,6 +21,7 @@
       <div class="field"><label for="msg">Message to the customer (tracking number, carrier…)</label><input id="msg" name="message" maxlength="500"></div>
       <button class="btn block">Update order</button>
     </form>
+    {% elif o.status == 'refund_requested' %}<p class="muted">The customer asked for a refund. The store answers that first.</p>
     {% elif o.status in ('pending_payment','needs_review') %}<p class="muted">Waiting for payment to be confirmed.</p>{% endif %}
   </aside>
 </div>

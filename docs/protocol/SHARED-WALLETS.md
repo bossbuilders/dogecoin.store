@@ -69,10 +69,23 @@ tell, only coins of 1 DOGE or more are used. This is the same rule as personal w
 | Backup key | Moves everything alone after its date (`OP_CHECKLOCKTIMEVERIFY`). Members push the date back by changing the wallet | Dogecoin |
 | Daily wallet (spending tiers) | A 1-of-N wallet of the vault's members (`purpose: daily`, `daily_of` = the vault). The vault, with its full rule, tops it up to `daily_limit`; one member pays from it alone | Dogecoin (the vault's rule); the limit is what the vault sends |
 | Approval alerts | Each wallet lists open proposals that still need your signature, or are ready to send | The wallets |
-| Pay by name (ÐTag) | `@name` → an address. The owner signs `{action: "paytag.claim", tag, address}`; for a shared wallet, `redeem` is added and M members sign. A wallet that changed form keeps its names | Every wallet checks the signatures before paying |
+| Pay by name (ÐTag) | `@name` → an address. The owner signs `{action: "paytag.claim", tag, address}`; for a shared wallet, `redeem` is added and M members sign. A wallet that changed form keeps its names, and until enough of its members have signed for a name the old address holds it. Letting a shared wallet's name go takes M signatures too (`sigs: {pub: signature}` over `{action: "paytag.release", tag, address}`) | Every wallet checks the signatures before paying |
 | Planned payments | `{action: "treasury.plan", treasury, to, koinu, every, memo}`. Each month or week, any member proposes that period's payment; the others sign as usual. Nothing is signed ahead | The store (one proposal per period); the members (signing) |
 | Shop sales | The seller signs `{action: "seller.payout", address}` with their own wallet key; their shop's customers then pay the shared wallet | The store |
 | Mint into a shared wallet | A member inscribes with their own wallet and the new Doginal goes to the shared wallet; they can propose a payment back | Dogecoin |
 | View-only page and CSV statement | `/wallet/shared/<id>`: balance, holdings, members, statement. Anyone with the link can look; nobody can sign | — |
+
+## Listing your own shared wallets
+
+A wallet's id opens its page, so the store doesn't give it to whoever knows a member's public key (those can be read on the
+blockchain). The member signs `{action: "treasury.list", pub, ts}` with that key and sends `{pub, ts, sig}`; the signature
+is good for 10 minutes and for both lists. One key per request.
+
+| | ÐWallet | Relay for other wallets |
+| --- | --- | --- |
+| My shared wallets | `POST /wallet/api/treasuries/mine` | `POST /network/api/v1/shared/treasuries/mine` |
+| Waiting for my signature | `POST /wallet/api/treasuries/waiting` | `POST /network/api/v1/shared/waiting` |
+
+The older `GET ...?pubs=` answers 410.
 
 Not yet: listing a Doginal for sale from a shared wallet (it needs M members to sign the sale's partial transaction).

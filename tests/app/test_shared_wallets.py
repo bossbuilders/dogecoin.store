@@ -28,6 +28,10 @@ def invite(client, key, *, m, n, name="Ðoge Bakery", purpose="business", recove
     return body
 
 
+def listing(key, ts=T0):
+    return {"pub": key.pub, **key.action({"action": "treasury.list", "pub": key.pub}, ts)}
+
+
 def new_invite(client, key, **kw):
     """The creator makes the invite; signing its terms is also their join."""
     body = invite(client, key, **kw)
@@ -202,7 +206,7 @@ def test_waiting_for_my_signature(shop, client, app):
         pid = shop.execute("INSERT INTO treasury_proposals(treasury_id, unsigned_hex, out_koinu, fee_koinu, pays, memo, created_by, created_at, kind) "
                            "VALUES (?,?,?,?,?,?,?,?,?)", (tid, "00", 7 * 10**8, 1, "[]", "Rent", a.pub, T0, "pay")).lastrowid
         shop.execute("INSERT INTO treasury_sigs(proposal_id, pub, sigs, created_at) VALUES (?,?,?,?)", (pid, a.pub, "[]", T0))
-    w = lambda k: client.get(f"/wallet/api/treasuries/waiting?pubs={k.pub}").json["items"]
+    w = lambda k: _post(client, "/wallet/api/treasuries/waiting", listing(k)).json["items"]
     assert w(a) == []                                                          # Ana already signed
     assert [(x["memo"], x["signed"], x["needs"], x["ready"]) for x in w(b)] == [("Rent", 1, 2, False)]
     with app.app_context():

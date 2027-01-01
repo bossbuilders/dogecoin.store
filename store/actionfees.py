@@ -145,6 +145,11 @@ def claim(user, kind, token):
     return r, json.loads(r["payload"])
 
 
+def give_back(r):
+    """The action failed, so the paid fee can be used for another try."""
+    get_db().execute("UPDATE action_fees SET status='paid', used_at=NULL WHERE id=? AND status='used'", (r["id"],))
+
+
 def use(r):
     con = get_db()
     with transaction(con):

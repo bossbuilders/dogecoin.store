@@ -9,6 +9,25 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from .db import execute, get_db, now, query
 
+
+def known_hosts(config):
+    """The names this site answers under in production. Empty elsewhere (any name will do for development and tests)."""
+    if config["ENV"] != "production":
+        return frozenset()
+    from urllib.parse import urlsplit
+    main = (urlsplit(config["PUBLIC_BASE_URL"]).hostname or "").lower()
+    more = [h.strip().lower() for h in (config.get("WALLET_HOST") or "", *(config.get("EXTRA_HOSTS") or "").split(","))]
+    return frozenset(h for h in (main, "www." + main, "localhost", "127.0.0.1", *more) if h)
+
+
+def signing_domain():
+    """The site's name inside messages wallets sign. In production it's ours from the settings, never the name the request
+    came in under: whoever signs must see "dogecoin.store", even on a page that only pretends to be it."""
+    if current_app.config["ENV"] == "production":
+        from urllib.parse import urlsplit
+        return urlsplit(current_app.config["PUBLIC_BASE_URL"]).netloc
+    return request.host
+
 ROLE_RANK = {"customer": 0, "merchant": 1, "staff": 2, "admin": 3}
 
 # ---------- CSRF ----------

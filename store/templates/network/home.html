@@ -38,7 +38,7 @@
     <thead><tr><th>Node</th><th>Status</th><th>Block</th><th>Indexer</th></tr></thead>
     <tbody>
     {% for n in nodes %}
-      <tr><td>{{ n.name }}{% if n.trusted %} <span class="small net-core">core</span>{% endif %}<br><span class="small muted">{{ n.owner }}</span></td>
+      <tr><td>{{ n.name }}{% if n.trusted %} <span class="small net-core">core</span>{% endif %}</td>
         <td>{{ 'Online' if n.online else 'Offline' }}</td><td>{{ '{:,}'.format(n.height) if n.height else '—' }}</td><td>{{ 'Yes' if n.indexer else '—' }}</td></tr>
     {% endfor %}
     </tbody>

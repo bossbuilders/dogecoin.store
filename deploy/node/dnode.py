@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
 PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
@@ -482,7 +482,7 @@ def cmd_pair(a):
     secret = secrets.token_urlsafe(32)
     seed, secret_hash = node_seed(create=True), hashlib.sha256(secret.encode()).hexdigest()
     pub = ed_public(seed)
-    st, j = curl(store + "/network/api/pair", {"name": a.name or socket.gethostname(), "os": sys.platform,
+    st, j = curl(store + "/network/api/pair", {"name": a.name or "Doge node", "os": sys.platform,
                                                "version": VERSION, "secret_hash": secret_hash, "public_key": pub.hex(),
                                                "proof": base64.b64encode(ed_sign(seed, f"Dnode-Enroll-v1\n{secret_hash}".encode())).decode()})
     if st != 200 or not j or not j.get("ok"):

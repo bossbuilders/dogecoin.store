@@ -12,10 +12,9 @@ in OG Wallet. The store then verifies the signature itself and only then runs th
 import json
 import secrets
 
-from flask import request
-
 from .db import get_db, now, query, transaction
 from .doge import build_action_message, canonical_json, verify_message
+from .security import signing_domain
 
 TTL = 300
 HANDLERS = {}
@@ -41,7 +40,7 @@ def start(kind, user, payload, title):
     addr = user["wallet_address"]
     nonce, t = secrets.token_hex(16), now()
     action = "store." + kind
-    message = build_action_message(action, addr, nonce, t, domain=request.host, details=payload)
+    message = build_action_message(action, addr, nonce, t, domain=signing_domain(), details=payload)
     token = secrets.token_urlsafe(18)
     get_db().execute(
         "INSERT INTO wallet_actions(token, kind, user_id, address, message, payload, title, created_at, expires_at)"

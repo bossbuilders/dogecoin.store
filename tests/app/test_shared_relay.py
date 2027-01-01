@@ -1,6 +1,6 @@
 """OG Wallet's way in: the same shared wallets through /network/api/v1/shared/, no browser session, closed by default."""
 from shared_signer import Key
-from test_shared_wallets import T0, invite
+from test_shared_wallets import T0, invite, listing
 
 R = "/network/api/v1/shared"
 
@@ -24,7 +24,10 @@ def test_relay(app, client, monkeypatch):
     tid = client.post(f"{R}/invites/{iid}/finish", json=f).json["treasury"]
     got = client.get(f"{R}/treasuries/{tid}").json
     assert got["name"] == "Ðoge Café" and got["address"] == r["address"]
-    assert [x["id"] for x in client.get(f"{R}/treasuries?pubs={a.pub}").json["items"]] == [tid]
+    assert [x["id"] for x in client.post(f"{R}/treasuries/mine", json=listing(a)).json["items"]] == [tid]
+    assert client.get(f"{R}/treasuries?pubs={a.pub}").status_code == 410 and client.get(f"{R}/waiting?pubs={a.pub}").status_code == 410
+    assert client.post(f"{R}/treasuries/mine", json={**listing(b), "pub": a.pub}).status_code == 400
+    assert client.post(f"{R}/waiting", json={"pub": a.pub}).status_code == 400
     app.config["FAKE_UTXOS"] = {r["address"]: [{"txid": "ab" * 32, "vout": 0, "koinu": 10**8, "confirmations": 3}]}
     app.config["FAKE_INSCRIBED"] = {f"{'ab' * 32}:0": False}
     coins = client.get(f"{R}/coins?address={r['address']}").json["coins"]
