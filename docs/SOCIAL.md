@@ -9,7 +9,8 @@ follow. Rules: `dsocial/spec/DSOCIAL-1.md`. Relays: `dsocial/relay/README.md`.
 | `STORE_SOCIAL_HOST` | The app's own host, e.g. `social.dogecoin.store`. Production refuses to show the app without it, and that host serves nothing else, so other pages can't reach the app's keys |
 | `STORE_SOCIAL_RELAYS` | `wss://…/dsocial` addresses, comma-separated. Use three or more, run by two or more people |
 
-OG Wallet answers only sites named in BossBuilders.ca's `SITE_APPROVAL_ORIGINS`, so the app's host must be added there.
+OG Wallet answers only sites named in BossBuilders.ca's `SITE_APPROVAL_ORIGINS`, so the app's host must be added there. ÐWallet answers
+BossBuilders.ca's copy of the app (`scripts/copy_dsocial.sh` in that repository) only if its host is in `STORE_WALLET_ORIGINS`.
 
 **Who holds what.** The wallet signs the approval of each device and shows which address is used. The device's own signing
 key can't be read out of the browser by any page, and the app's host never sees the wallet's key. "Approved" appears only

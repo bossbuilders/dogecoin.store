@@ -24,14 +24,14 @@ for (let i = 0; i < 3; i++) { const r = new Relay({ dir: ':memory:', limits: { b
 const port = await free(), bossPort = await free(), site = `http://127.0.0.1:${port}`, boss = `http://127.0.0.1:${bossPort}`;
 python(process.env.PYTHON || 'python3', `
 from store.app import create_app
-app = create_app("testing", {"DATA_DIR": ${JSON.stringify(mkdtempSync(join(tmpdir(), 'store-')))}, "DATABASE": None, "UPLOAD_DIR": None, "SOCIAL_RELAYS": ${JSON.stringify(relays.map((r) => r.url).join())}, "BOSSOS_URL": ${JSON.stringify(boss)}})
+app = create_app("testing", {"DATA_DIR": ${JSON.stringify(mkdtempSync(join(tmpdir(), 'store-')))}, "DATABASE": None, "UPLOAD_DIR": None, "SOCIAL_RELAYS": ${JSON.stringify(relays.map((r) => r.url).join())}, "BOSSOS_URL": ${JSON.stringify(boss)}, "WALLET_ORIGINS": ${JSON.stringify(boss)}})
 with app.app_context():
     from store import settings
     from store.db import migrate
     migrate(app.config["DATABASE"])
     settings.set_value("social_enabled", "1"); settings.set_value("wallet_enabled", "1")
 app.run("127.0.0.1", ${port}, threaded=True)`, '.');
-if (o.boss) python(process.env.BOSS_PYTHON || 'python3', `from app import app\napp.run("127.0.0.1", ${bossPort}, threaded=True)`, o.boss, { BOSSOS_ENV: 'test', SITE_APPROVAL_ORIGINS: site });
+if (o.boss) python(process.env.BOSS_PYTHON || 'python3', `from app import app\napp.run("127.0.0.1", ${bossPort}, threaded=True)`, o.boss, { BOSSOS_ENV: 'test', SITE_APPROVAL_ORIGINS: `${site},${boss}`, BOSSOS_SOCIAL_RELAYS: relays.map((r) => r.url).join(), DWALLET_URL: site });
 
 const browser = await chromium.launch();
 const phone = async () => { const c = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 Safari/604.1' }); c.errors = []; c.on('page', (p) => p.on('pageerror', (e) => c.errors.push(e.message))); c.on('weberror', (e) => c.errors.push(e.error().message)); return c; };
@@ -110,6 +110,15 @@ try {
     await b.locator('#approve').click(); await b.getByText('This iPhone is approved').waitFor(); await shot(b, '14-og-approved');
     const r = JSON.parse(relays[1].store.one('SELECT item FROM records').item); ok('OG Wallet and ÐWallet make the same identity from the same key', r.by === 'DGyFSNwPoir6gWPHnAToQybYkYL45pPBAf', r.by);
     ok('the answer is gone from the address bar', !b.url().includes('#'));
+    // the same app on BossBuilders.ca: the same wallet is the same person there, as another device
+    const id = await (async () => { await b.getByRole('button', { name: 'Continue' }).click(); return b.locator('.id').textContent(); })();
+    await b.goto(`${boss}/social/`); await shot(b, '15-boss-welcome'); await b.getByRole('button', { name: 'I already have one' }).click(); await b.getByRole('button', { name: 'OG Wallet', exact: true }).click(); await b.getByRole('button', { name: 'Approve in OG Wallet' }).click();
+    await b.locator('#fresh').check(); await b.locator('#approve').click(); await b.getByText('This iPhone is approved').waitFor(); await b.getByRole('button', { name: 'Continue' }).click(); await b.getByText('You’re in.').waitFor(); await shot(b, '16-boss-home');
+    ok('the same identity on BossBuilders.ca', await b.locator('.id').textContent() === id);
+    const c5 = await phone(), d = await c5.newPage(); await d.goto(`${site}/wallet/connect`); await d.evaluate((v) => localStorage.setItem('dsw.v1', v), saved);
+    await d.goto(`${boss}/social/`); await d.getByRole('button', { name: 'I already have one' }).click(); await d.getByRole('button', { name: 'ÐWallet', exact: true }).click();
+    const [w5] = await Promise.all([c5.waitForEvent('page'), d.getByRole('button', { name: 'Approve in ÐWallet' }).click()]);
+    await w5.locator('#c-pass').fill(PASS); await w5.locator('#c-ok').click(); await d.getByText('This iPhone is approved').waitFor(); ok('ÐWallet’s window answers BossBuilders.ca too', !c5.errors.length, c5.errors.join('; '));
     ok('no page errors with OG Wallet', !c4.errors.length, c4.errors.join('; '));
   }
   ok('no page errors', ![c, c2, c3].some((x) => x.errors.length), [c, c2, c3].flatMap((x) => x.errors).join('; '));
