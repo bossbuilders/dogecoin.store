@@ -3,7 +3,8 @@ import json
 
 import pytest
 
-from conftest import csrf, pay_to
+from conftest import csrf
+from payer import HOUSE, paid
 from shared_signer import Key, canon
 from signer import address, sign
 from test_drops import CREATOR, SPEC, TS, _clean, _parcels, _save, _setup
@@ -188,17 +189,17 @@ def test_a_payout_must_be_money_sent_for_it(app, team):
     from store.db import now
     pid, sid, g, ana, bo = team
     half, t = 50 * 10**8, now()
-    for txid, kw in (("a1" * 32, {"conf": 9, "seen_at": t - 86400}), ("a2" * 32, {"conf": 0, "seen_at": t})):   # old money; not in a block yet
-        pay_to(app, ana, half, txid=txid, **kw)
+    for when, kw in (("old", {"conf": 9, "seen_at": t - 86400}), ("new", {"conf": 5, "seen_at": t})):   # old money; too new
+        txid = paid(app, [HOUSE], {ana: half}, memo=when, **kw)
         with pytest.raises(splits.SplitError):
             splits.record_payout(sid, txid, None)
-    pay_to(app, ana, half, txid="a3" * 32, conf=3, seen_at=t)
+    txid = paid(app, [HOUSE], {ana: half}, memo="change", seen_at=t)
     app.config["FAKE_CHAIN"][ana][-1]["from_self"] = True                       # Ana's own change
     with pytest.raises(splits.SplitError):
-        splits.record_payout(sid, "a3" * 32, None)
+        splits.record_payout(sid, txid, None)
     assert _owed(sid)[ana] == half
-    pay_to(app, ana, half, txid="a4" * 32, conf=1, seen_at=t)
-    assert splits.record_payout(sid, "a4" * 32, None) == [(ana, half)]
+    txid = paid(app, [HOUSE], {ana: half}, memo="payout", seen_at=t)
+    assert splits.record_payout(sid, txid, None) == ([(ana, half)], "proven")
     assert _owed(sid) == {bo: half}
 
 

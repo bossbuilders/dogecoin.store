@@ -4,6 +4,9 @@ Each adapter answers one question: which outputs has this address received?
 Configure with STORE_CHAIN_ADAPTERS ("blockcypher", "rpc", or "blockcypher,rpc").
 With two adapters, an output only counts when both report it with the same
 value, and the lower confirmation count wins.
+
+The admin settings "Ðnode: wallets and payments use nodes" and "Ðnode: ask nodes before
+BlockCypher" bring the owner's trusted nodes in, before or after the adapters above.
 """
 import datetime as dt
 import json
@@ -195,6 +198,112 @@ def tx_chain(txid):
     return d
 
 
+def raw_tx(txid, nodes_only=False):
+    """One transaction's bytes: from our own node, then Ðnodes and the explorer as the admin settings say. Hashed here, so none
+    of them can alter it."""
+    from .onchain import dsha
+    c = current_app.config
+
+    def good(raw):
+        return raw if raw and dsha(raw)[::-1].hex() == txid else None
+    if c["CHAIN_ADAPTERS"] == "fake" and not c.get("FAKE_NODE_WALLET"):
+        raw = good(bytes.fromhex(c.get("FAKE_RAW_TXS", {}).get(txid, "")))
+        if not raw:
+            raise ChainError("no fake transaction")
+        return raw
+    if c.get("DOGE_RPC_URL"):
+        try:
+            raw = good(bytes.fromhex(DogecoinRPC()._call("getrawtransaction", [txid])))
+            if raw:
+                return raw
+        except (ChainError, TypeError, ValueError):
+            pass
+    order = _node_order()
+    ways = {"first": (_raw_from_nodes, _raw_from_explorer), "after": (_raw_from_explorer, _raw_from_nodes), "": (_raw_from_explorer,)}[order]
+    for way in (_raw_from_nodes,) if nodes_only else ways:
+        raw = good(way(txid))
+        if raw:
+            return raw
+    raise ChainError("Couldn't read that transaction right now. Try again in a minute.")
+
+
+def _raw_from_nodes(txid):
+    from . import assets
+    try:
+        return assets._Txs()(txid)
+    except (assets.AssetError, ChainError):
+        return None
+
+
+def _raw_from_explorer(txid):
+    c = current_app.config
+    if c["CHAIN_ADAPTERS"] == "fake":
+        return None
+    tok = c.get("BLOCKCYPHER_TOKEN")
+    try:
+        r = requests.get(f"https://api.blockcypher.com/v1/doge/main/txs/{txid}", timeout=c["CHAIN_TIMEOUT"],
+                         params={"includeHex": "true", "limit": 1, **({"token": tok} if tok else {})})
+        return bytes.fromhex(r.json()["hex"]) if r.status_code == 200 else None
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return None
+
+
+def _node_order():
+    """'' (nodes off), 'first' or 'after': the admin settings that also decide for wallets."""
+    from . import network, settings
+    if not settings.get("network_wallet_data") or not network.enabled():
+        return ""
+    return "first" if settings.get("network_wallet_first") else "after"
+
+
+_receipts = {}                          # (address, txid) -> ([(vout, koinu)], spends from the address too). A transaction never changes.
+
+
+class TrustedNode:
+    """The owner's trusted Ðnodes (ÐAWG's address index). Community nodes are never asked about payments: several of them
+    could be one person's. Each transaction's bytes are hashed and read here; the node's word is only taken for which
+    transactions there are, when, and how deep."""
+    name = "dnode"
+    LIMIT, DAYS = 100, 60
+
+    def received(self, address):
+        from . import network
+        from .payoutproof import read
+        got = network.ask_wallet(f"/api/v1/address/{address}/history?limit={self.LIMIT}", trusted_only=True)
+        try:
+            d = json.loads(got[2]) if got else None
+            if not isinstance(d, dict) or d["address"] != address or d["mempool"] is not True:
+                raise ChainError("no trusted node could answer")
+            tip = network.chain_tip()
+            if tip and tip - int(d["core_height"]) > 6:
+                raise ChainError("the trusted node is behind")
+            rows = [(x["txid"], int(x["delta"]), int(x["confirmations"]), int(x["time"] or 0)) for x in d["history"]]
+        except (ValueError, KeyError, TypeError):
+            raise ChainError("the trusted node's answer can't be read")
+        out = []
+        for txid, delta, conf, at in rows:
+            if delta <= 0 or at and at < time.time() - self.DAYS * 86400:
+                continue                                  # not money coming in, or long settled
+            k = (address, txid)
+            if k not in _receipts:
+                _paid, senders, outs = read(txid, nodes_only=True)
+                if len(_receipts) > 20000:
+                    _receipts.clear()
+                _receipts[k] = [(n, v) for n, a, v in outs if a == address], address in senders
+            pays, own = _receipts[k]
+            if not own and sum(v for _, v in pays) != delta:
+                raise ChainError("the trusted node's answer doesn't add up")
+            out += [Output(txid, n, v, conf, _first_seen(txid, n, at), own) for n, v in pays]
+        return out
+
+
+def _first_seen(txid, vout, at):
+    """A node gives a mined transaction its block's time. If we saw it waiting before that, it was sent by then."""
+    from .db import query
+    r = query("SELECT first_seen_at FROM payments WHERE txid=? AND vout=?", (txid, vout), one=True)
+    return min(at, r["first_seen_at"]) if r and at else at
+
+
 class FakeChain:
     """Test adapter: outputs come from app.config['FAKE_CHAIN'][address]."""
     name = "fake"
@@ -209,7 +318,23 @@ ADAPTERS = {"blockcypher": BlockCypher, "rpc": DogecoinRPC, "fake": FakeChain}
 
 
 def received(address):
-    """Returns (outputs, sources). Raises ChainError only if every adapter failed."""
+    """Returns (outputs, sources). Raises ChainError only if nobody could answer. Every payment check in the store comes through
+    here: orders, tips, ads, refunds, payouts and Ðnode invoices."""
+    order = _node_order()
+    if order == "first" and "," not in current_app.config["CHAIN_ADAPTERS"]:      # a cross-check of two adapters is never skipped
+        try:
+            return TrustedNode().received(address), ["dnode"]
+        except ChainError:
+            return _adapters(address)
+    try:
+        return _adapters(address)
+    except ChainError:
+        if not order:
+            raise
+        return TrustedNode().received(address), ["dnode"]
+
+
+def _adapters(address):
     names = [n.strip() for n in current_app.config["CHAIN_ADAPTERS"].split(",") if n.strip()]
     results, errors = {}, []
     for n in names:

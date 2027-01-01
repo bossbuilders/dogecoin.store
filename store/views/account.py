@@ -228,6 +228,23 @@ def request_refund(token):
 
 
 # ---------- ÐTag earnings ----------
+@bp.post("/earnings/payouts/<int:pid>/confirm")
+@login_required
+def confirm_payout(pid):
+    from .. import splits
+    me = current_user()
+    if not me["wallet_address"]:
+        abort(404)
+    try:
+        splits.confirm_payout(pid, me["wallet_address"])
+    except splits.SplitError as e:
+        flash(str(e), "err")
+    else:
+        audit("splits.payout.confirm", "payout", pid)
+        flash("Confirmed. It now counts as paid to you.", "ok")
+    return redirect(url_for("account.earnings"))
+
+
 @bp.get("/earnings")
 @login_required
 def earnings():
@@ -238,4 +255,5 @@ def earnings():
     rows, _ = splits.ledger(address=me["wallet_address"])
     sellers = {s["id"]: s["name"] for s in query("SELECT id, name FROM sellers")}
     return render_template("account/earnings.html", rows=rows, history=splits.history(me["wallet_address"]), sellers=sellers,
+                           payouts=splits.payouts(address=me["wallet_address"]),
                            link_needed=False, totals={k: sum(r[k] for r in rows) for k in ("earned", "paid", "owed")})

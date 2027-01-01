@@ -775,11 +775,11 @@ def test_dtag_groups_share_links_earnings_and_payouts(app, client):
     assert owed[printer] == line * 1500 // 10000 and owed[sharer] == line * 1000 // 10000
 
     # Payout: one transaction paying both, verified on chain
-    pay_to(app, printer, owed[printer], txid="cd" * 32, conf=1)
-    pay_to(app, sharer, owed[sharer], txid="cd" * 32, vout=1, conf=1)
-    r = post(admin_c, "/admin/payouts", {"txid": "cd" * 32}, follow_redirects=True)
+    from payer import HOUSE, paid
+    txid = paid(app, [HOUSE], {printer: owed[printer], sharer: owed[sharer]})
+    r = post(admin_c, "/admin/payouts", {"txid": txid}, follow_redirects=True)
     assert b"Payout recorded for 2 address(es)" in r.data
-    assert b"already recorded" in post(admin_c, "/admin/payouts", {"txid": "cd" * 32}, follow_redirects=True).data
+    assert b"already recorded" in post(admin_c, "/admin/payouts", {"txid": txid}, follow_redirects=True).data
     with app.app_context():
         from store import splits
         assert all(r["owed"] == 0 for r in splits.ledger(None)[0])

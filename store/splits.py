@@ -3,17 +3,19 @@
 How money moves (non-custodial): the customer pays the seller (or the house) as usual. When the
 order is paid, each item's revenue is allocated to the product's groups. Stakeholders see what
 they've earned; the seller pays them from their own wallet and records the transaction, which
-the store checks on the blockchain.
+the store checks on the blockchain: it counts when every coin in it was spent by a wallet the seller
+has signed for, or when the person paid confirms it.
 """
 import secrets
 from collections import defaultdict
 
-from . import chain
+from . import chain, payoutproof
 from .db import get_db, now, query, transaction
 from .doge import is_address
 
 REF_COOKIE = "ds_ref"
 REF_DAYS = 30
+CONFIRMATIONS = 6          # blocks on top before a payout is recorded
 
 
 class SplitError(Exception):
@@ -225,7 +227,7 @@ def ledger(seller_id=None, address=None):
     for k, v in team.items():
         earned[k] += v
     paid = defaultdict(int)
-    pw, pa = [], []
+    pw, pa = ["proof!='unproven'"], []
     if seller_id is not None:
         pw.append("seller_id=?"); pa.append(seller_id)
     for r in query("SELECT seller_id, address, SUM(amount_koinu) AS amt FROM split_payouts" + (" WHERE " + " AND ".join(pw) if pw else "") +
@@ -252,7 +254,8 @@ def record_payout(seller_id, txid, user_id):
     txid = (txid or "").strip().lower()
     if len(txid) != 64 or any(c not in "0123456789abcdef" for c in txid):
         raise SplitError("Paste the 64-character transaction ID from your wallet.")
-    if query("SELECT 1 FROM split_payouts WHERE txid=? LIMIT 1", (txid,), one=True):
+    before = query("SELECT * FROM split_payouts WHERE txid=?", (txid,))
+    if any(r["proof"] != "unproven" for r in before):
         raise SplitError("That transaction is already recorded.")
     owed = [r for r in ledger(seller_id)[0] if r["owed"] > 0]
     if not owed:
@@ -264,20 +267,45 @@ def record_payout(seller_id, txid, user_id):
         since = _first_earned(seller_id, r["address"])
         outs, _ = chain.received(r["address"])
         outs = [o for o in outs if o.txid == txid and not o.from_self and (not o.seen_at or since is None or o.seen_at >= since - 600)]
-        waiting = waiting or any(o.confirmations < 1 for o in outs)
-        got = sum(o.value_koinu for o in outs if o.confirmations >= 1)
+        waiting = waiting or any(o.confirmations < CONFIRMATIONS for o in outs)
+        got = sum(o.value_koinu for o in outs if o.confirmations >= CONFIRMATIONS)
         if got > 0:
             found.append((r["address"], got))
     if waiting:
-        raise SplitError("That transaction isn't in a block yet. Record it after its first confirmation.")
+        raise SplitError(f"That transaction is too new. Record it once it has {CONFIRMATIONS} confirmations, in about {CONFIRMATIONS} minutes.")
     if not found:
         raise SplitError("That transaction doesn't pay any of the addresses you owe (or the network hasn't seen it yet).")
+    # The transaction itself says who signed for the coins it spent, and what it paid.
+    received, senders, _ = payoutproof.read(txid)
+    if any(received.get(a, 0) < amt for a, amt in found):
+        raise SplitError("The blockchain sources don't agree about that transaction. Try again in a few minutes.")
+    seller = query("SELECT * FROM sellers WHERE id=?", (seller_id,), one=True)
+    proven = bool(senders) and senders <= payoutproof.seller_addresses(seller)
+    proof, payer = ("proven" if proven else "unproven"), ",".join(sorted(a for a in senders if a))[:400] or None
+    if before and not proven:
+        raise SplitError("That transaction is already recorded, and waits for the person you paid to confirm it.")
     con = get_db()
     with transaction(con):
+        if proof == "proven":
+            con.execute("DELETE FROM split_payouts WHERE txid=? AND proof='unproven'", (txid,))    # proof beats an earlier claim to it
         for addr, amt in found:
-            con.execute("INSERT INTO split_payouts(seller_id, address, amount_koinu, txid, recorded_by, created_at) VALUES (?,?,?,?,?,?)",
-                        (seller_id, addr, amt, txid, user_id, now()))
-    return found
+            con.execute("INSERT INTO split_payouts(seller_id, address, amount_koinu, txid, recorded_by, created_at, proof, payer) "
+                        "VALUES (?,?,?,?,?,?,?,?)", (seller_id, addr, amt, txid, user_id, now(), proof, payer))
+    return found, proof
+
+
+def payouts(seller_id=None, address=None, limit=50):
+    """Recorded payouts, newest first: a seller's, or the ones to an earner."""
+    col, val = ("seller_id", seller_id) if address is None else ("address", address)
+    return query(f"SELECT * FROM split_payouts WHERE {col}=? ORDER BY created_at DESC, id DESC LIMIT ?", (val, limit))
+
+
+def confirm_payout(payout_id, address):
+    """The earner says an unproven payment was this seller's payout, so it counts. Only they can."""
+    cur = get_db().execute("UPDATE split_payouts SET proof='confirmed', confirmed_at=? WHERE id=? AND address=? AND proof='unproven'",
+                           (now(), payout_id, address))
+    if cur.rowcount != 1:
+        raise SplitError("That payout can't be confirmed.")
 
 
 def history(address):

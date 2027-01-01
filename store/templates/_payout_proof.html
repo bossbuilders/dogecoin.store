@@ -1,0 +1,1 @@
+{% macro proof(p) %}{{ {'proven': 'Proven on the blockchain', 'confirmed': 'Confirmed by the person paid', 'earlier': 'Recorded before proof was checked'}.get(p, 'Waiting to be confirmed') }}{% endmacro %}

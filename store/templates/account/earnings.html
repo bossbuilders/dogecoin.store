@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "base.html" %}{% import "_macros.html" as m with context %}{% from "_payout_proof.html" import proof %}
 {% block title %}My earnings — {{ S.store_name }}{% endblock %}
 {% block main %}
 <div class="wrap">
@@ -6,7 +6,7 @@
   {% if link_needed %}
   <p class="muted">Earnings are paid to your OG Wallet. <a href="{{ url_for('account.home') }}">Link your wallet</a> to see them.</p>
   {% else %}
-  <p class="muted">What you've earned from ÐTag splits on Dogecoin.Store, for <code>{{ me.wallet_address[:6] }}…{{ me.wallet_address[-4:] }}</code>. Sellers pay you from their own wallets; each payout is checked on the blockchain.</p>
+  <p class="muted">What you've earned from ÐTag splits on Dogecoin.Store, for <code>{{ me.wallet_address[:6] }}…{{ me.wallet_address[-4:] }}</code>. Sellers pay you from their own wallets; a payout counts when the blockchain shows it came from the seller, or when you confirm it.</p>
   <dl class="tj-stats">
     <div><dt>Earned</dt><dd>Ð{{ totals.earned|doge }}</dd></div>
     <div><dt>Paid to you</dt><dd>Ð{{ totals.paid|doge }}</dd></div>
@@ -16,6 +16,19 @@
   <h3 class="section-h">By seller</h3>
   <div class="scroll"><table class="tbl"><tr><th>Seller</th><th class="num">Earned</th><th class="num">Paid</th><th class="num">Owed</th></tr>
   {% for r in rows %}<tr><td>{{ sellers.get(r.seller_id, 'Dogecoin.Store') }}</td><td class="num">{{ r.earned|doge }}</td><td class="num">{{ r.paid|doge }}</td><td class="num">{{ r.owed|doge }}</td></tr>{% endfor %}
+  </table></div>
+  {% endif %}
+  {% if payouts %}
+  <h3 class="section-h">Payouts to you</h3>
+  {% for p in payouts if p.proof == 'unproven' %}
+  <form method="post" action="{{ url_for('account.confirm_payout', pid=p.id) }}">{{ m.csrf() }}
+    <p>{{ sellers.get(p.seller_id, 'Dogecoin.Store') }} says Ð{{ p.amount_koinu|doge }} sent to your wallet (<code>{{ p.txid[:12] }}…</code>) was your payout. Confirm only if it was: it then counts as paid to you.</p>
+    <p><button class="btn ghost sm">Yes, this was my payout</button></p>
+  </form>
+  {% endfor %}
+  <div class="scroll"><table class="tbl"><tr><th>When</th><th>Seller</th><th class="num">Ð</th><th>Transaction</th><th>Status</th></tr>
+  {% for p in payouts %}<tr><td>{{ p.created_at|when }}</td><td>{{ sellers.get(p.seller_id, 'Dogecoin.Store') }}</td><td class="num">{{ p.amount_koinu|doge }}</td><td><code>{{ p.txid[:12] }}…</code></td>
+  <td>{{ proof(p.proof) }}</td></tr>{% endfor %}
   </table></div>
   {% endif %}
   <h3 class="section-h">Sales you're part of</h3>

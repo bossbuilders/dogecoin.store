@@ -62,3 +62,31 @@ BossOS can use it to link an OG Wallet payment to the order once OG Wallet check
 * `POST /api/v1/integrations/bossos/order-pay-request`: server-to-server, signed. Creates an OG Wallet **To Sign** payment request on BossOS for an order (`store.order.pay` action), with the order's BossPay intent and `BUY|H:` proof.
 * `POST /api/v1/integrations/bossos/rewards`: reports verified purchases to ÐQuests / OG Points for approved promotions. No token-value promises.
 * Merchant API (API keys, scoped to a seller): products, inventory, orders, fulfillment.
+
+## Payouts to people in a revenue split
+
+Sellers pay from their own wallet and paste the transaction ID at `/sell/payouts`. `store/payoutproof.py` reads the transaction's
+own bytes (own node, then Ðnodes, then BlockCypher; hashed, so none of them can change who paid):
+
+| Status | When | Counts as paid |
+| --- | --- | --- |
+| `proven` | Every coin was spent by a wallet the seller has signed for: sign-in wallet, linked addresses, or their shop's shared wallet | Yes |
+| `unproven` | Real money to the earner, but the sender isn't shown to be the seller (an exchange, for example) | No |
+| `confirmed` | Unproven, and the earner confirmed it on `/account/earnings` | Yes |
+| `earlier` | Recorded before this check existed | Yes |
+
+All need 6 confirmations.
+
+## Where payment checks look
+
+Orders, tips, ads, refunds, seller payouts and Ðnode invoices all use `chain.received()`:
+
+| Admin settings | Payments are checked with |
+| --- | --- |
+| "Ðnode: wallets and payments use nodes" off (the default) | `STORE_CHAIN_ADAPTERS` on the server: BlockCypher unless it was changed |
+| On | The same, and the owner's trusted nodes when it can't answer |
+| On, with "Ðnode: ask nodes before BlockCypher" | The owner's trusted nodes, then `STORE_CHAIN_ADAPTERS` when they can't answer |
+
+Both need Ðnode open. Community nodes are never asked about payments. `blockcypher,rpc` stays a cross-check of both, with nodes only
+as a fallback. The chain's height and block hashes, used to check the nodes themselves, still come from `DOGE_RPC_URL` or
+BlockCypher, so a node can't vouch for itself.
