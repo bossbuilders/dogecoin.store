@@ -30,18 +30,19 @@ def sender(script):
         return None
 
 
-def read(txid):
-    """({address: koinu received}, {who paid, None for "can't tell"}) for a transaction. Raises ChainError."""
+def read(txid, nodes_only=False):
+    """({address: koinu received}, {who paid, None for "can't tell"}, [(output number, address, koinu)]) for a transaction.
+    Raises ChainError."""
     try:
-        tx = parse_tx(chain.raw_tx(txid))
+        tx = parse_tx(chain.raw_tx(txid, nodes_only))
     except (WalletError, ValueError, IndexError):
         raise chain.ChainError("that transaction can't be read")
+    outs = [(n, address_of_script(o["script"]), o["value"]) for n, o in enumerate(tx["vout"])]
     got = {}
-    for o in tx["vout"]:
-        a = address_of_script(o["script"])
+    for _, a, v in outs:
         if a:
-            got[a] = got.get(a, 0) + o["value"]
-    return got, {sender(i["script"]) for i in tx["vin"]}
+            got[a] = got.get(a, 0) + v
+    return got, {sender(i["script"]) for i in tx["vin"]}, outs
 
 
 def seller_addresses(seller):

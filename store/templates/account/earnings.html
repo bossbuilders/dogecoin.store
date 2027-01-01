@@ -20,10 +20,15 @@
   {% endif %}
   {% if payouts %}
   <h3 class="section-h">Payouts to you</h3>
+  {% for p in payouts if p.proof == 'unproven' %}
+  <form method="post" action="{{ url_for('account.confirm_payout', pid=p.id) }}">{{ m.csrf() }}
+    <p>{{ sellers.get(p.seller_id, 'Dogecoin.Store') }} says Ð{{ p.amount_koinu|doge }} sent to your wallet (<code>{{ p.txid[:12] }}…</code>) was your payout. Confirm only if it was: it then counts as paid to you.</p>
+    <p><button class="btn ghost sm">Yes, this was my payout</button></p>
+  </form>
+  {% endfor %}
   <div class="scroll"><table class="tbl"><tr><th>When</th><th>Seller</th><th class="num">Ð</th><th>Transaction</th><th>Status</th></tr>
   {% for p in payouts %}<tr><td>{{ p.created_at|when }}</td><td>{{ sellers.get(p.seller_id, 'Dogecoin.Store') }}</td><td class="num">{{ p.amount_koinu|doge }}</td><td><code>{{ p.txid[:12] }}…</code></td>
-  <td>{{ proof(p.proof) }}{% if p.proof == 'unproven' %}<div class="help">The seller says this payment to your wallet was your payout. Confirm only if it was: it then counts as paid to you.</div>
-  <form method="post" action="{{ url_for('account.confirm_payout', pid=p.id) }}">{{ m.csrf() }}<button class="btn ghost sm">Yes, this was my payout</button></form>{% endif %}</td></tr>{% endfor %}
+  <td>{{ proof(p.proof) }}</td></tr>{% endfor %}
   </table></div>
   {% endif %}
   <h3 class="section-h">Sales you're part of</h3>

@@ -75,5 +75,18 @@ own bytes (own node, then Ðnodes, then BlockCypher; hashed, so none of them can
 | `confirmed` | Unproven, and the earner confirmed it on `/account/earnings` | Yes |
 | `earlier` | Recorded before this check existed | Yes |
 
-All need 6 confirmations. Whether a transaction is in a block, and when it was first seen, still comes from `STORE_CHAIN_ADAPTERS`
-(BlockCypher unless it's set to `rpc` or `blockcypher,rpc`).
+All need 6 confirmations.
+
+## Where payment checks look
+
+Orders, tips, ads, refunds, seller payouts and Ðnode invoices all use `chain.received()`:
+
+| Admin settings | Payments are checked with |
+| --- | --- |
+| "Ðnode: wallets and payments use nodes" off (the default) | `STORE_CHAIN_ADAPTERS` on the server: BlockCypher unless it was changed |
+| On | The same, and the owner's trusted nodes when it can't answer |
+| On, with "Ðnode: ask nodes before BlockCypher" | The owner's trusted nodes, then `STORE_CHAIN_ADAPTERS` when they can't answer |
+
+Both need Ðnode open. Community nodes are never asked about payments. `blockcypher,rpc` stays a cross-check of both, with nodes only
+as a fallback. The chain's height and block hashes, used to check the nodes themselves, still come from `DOGE_RPC_URL` or
+BlockCypher, so a node can't vouch for itself.

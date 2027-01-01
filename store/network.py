@@ -475,7 +475,7 @@ def _wallet_meaning(got):
     return f"{got[0]} {hashlib.sha256(got[2]).hexdigest()}"
 
 
-def ask_wallet(path):
+def ask_wallet(path, trusted_only=False):
     """An address's coins or history from the network: a trusted node's answer, or what enough community nodes agree on.
     (status, content_type, bytes) or None. Nodes refuse by themselves while their address index is behind."""
     if not PATH_RE.match(path) or not path.startswith("/api/v1/address/") or not current_app.config.get("NETWORK_HUB_SECRET"):
@@ -488,6 +488,8 @@ def ask_wallet(path):
             got = _decode(replies.get(pid))
             if got and got[0] == 200:
                 return got
+    if trusted_only:
+        return None
     community = [r["public_id"] for r in rows if not r["trusted"] and reliable(r)]
     need = max(2, settings.get("network_quorum"))
     if len(community) < need:

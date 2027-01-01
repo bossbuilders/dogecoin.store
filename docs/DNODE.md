@@ -72,7 +72,7 @@ In the store (Admin → Settings):
 
 | Setting | What it does |
 | --- | --- |
-| Ðnode: wallets read balances and send through nodes | Off: BlockCypher only. On: BlockCypher first, nodes when it can't answer |
+| Ðnode: wallets and payments use nodes | Off: BlockCypher only. On: BlockCypher first, nodes when it can't answer |
 | Ðnode: ask nodes before BlockCypher | With the first on: nodes first, BlockCypher when they can't answer. One question in ten is also put to BlockCypher, and if the settled coins differ BlockCypher's answer is used and Admin → Ðnode says so |
 
 Rules: a trusted node answers alone; otherwise community nodes must agree. A node answers only when its address index

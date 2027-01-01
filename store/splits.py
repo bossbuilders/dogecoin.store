@@ -276,7 +276,7 @@ def record_payout(seller_id, txid, user_id):
     if not found:
         raise SplitError("That transaction doesn't pay any of the addresses you owe (or the network hasn't seen it yet).")
     # The transaction itself says who signed for the coins it spent, and what it paid.
-    received, senders = payoutproof.read(txid)
+    received, senders, _ = payoutproof.read(txid)
     if any(received.get(a, 0) < amt for a, amt in found):
         raise SplitError("The blockchain sources don't agree about that transaction. Try again in a few minutes.")
     seller = query("SELECT * FROM sellers WHERE id=?", (seller_id,), one=True)

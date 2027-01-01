@@ -236,3 +236,74 @@ def test_og_wallet_can_ask_blockcypher_alone(app, client, net):
     app.config["FAKE_CHAIN_DOWN"] = True
     assert client.get(f"/network/api/v1/wallet/utxos?address={A}&from=blockcypher").status_code == 503
     assert client.get(f"/network/api/v1/wallet/utxos?address={A}&from=elsewhere").status_code == 400
+
+
+# ---------- payment checks follow the same two settings ----------
+@pytest.fixture
+def paid_in(app, net):
+    """One payment of Ð5 to a fresh address, known to the trusted node; BlockCypher knows another."""
+    from payer import paid
+    from shared_signer import Key
+    from store import chain
+    chain._receipts.clear()
+    to = Key(401).address
+    txid = paid(app, [Key(402)], {to: 5 * 10**8})
+    app.config["FAKE_CHAIN"][to] = [dict(txid="bc" * 32, vout=0, value_koinu=7, confirmations=9, seen_at=0)]
+    import time
+    row = {"txid": txid, "height": 5_499_999, "delta": 5 * 10**8, "time": int(time.time()), "confirmations": 2}
+    page = {"address": to, "height": 5_500_000, "core_height": 5_500_000, "history_from": 0, "mempool": True, "history": [row]}
+    raw = app.config["FAKE_RAW_TXS"][txid]
+
+    def node(path):
+        return reply({"txs": [raw], "height": 5_499_999}) if path.startswith("/txchain/") else reply(page)
+    net["answers"][net["mac"]] = node
+    return {**net, "to": to, "txid": txid, "page": page, "row": row, "node": node, "raw": raw}
+
+
+def _check(app, to):
+    from store import chain
+    with app.test_request_context():
+        outs, sources = chain.received(to)
+        return [(o.txid, o.value_koinu, o.confirmations, o.from_self) for o in outs], sources
+
+
+def test_payment_checks_follow_the_admin_settings(app, paid_in):
+    p = paid_in
+    bc, node = ([("bc" * 32, 7, 9, False)], ["fake"]), ([(p["txid"], 5 * 10**8, 2, False)], ["dnode"])
+    assert _check(app, p["to"]) == bc and p["asked"] == []                      # off: nodes aren't asked
+    setting(app, network_wallet_data=True)
+    assert _check(app, p["to"]) == bc and p["asked"] == []                      # on: nodes only when BlockCypher can't answer
+    app.config["FAKE_CHAIN_DOWN"] = True
+    assert _check(app, p["to"]) == node
+    app.config["FAKE_CHAIN_DOWN"] = False
+    setting(app, network_wallet_first=True)
+    assert _check(app, p["to"]) == node                                          # nodes first
+    p["answers"][p["mac"]] = None
+    assert _check(app, p["to"]) == bc
+    setting(app, network_enabled=False)
+    p["answers"][p["mac"]] = p["node"]
+    assert _check(app, p["to"]) == bc                                            # Ðnode closed: nobody to ask
+
+
+def test_community_nodes_are_never_asked_about_payments(app, paid_in):
+    p = paid_in
+    setting(app, network_wallet_data=True, network_wallet_first=True)
+    p["answers"][p["mac"]] = None
+    for c in p["c"]:
+        p["answers"][c] = p["node"]                                              # all three agree, and it still isn't enough
+    assert _check(app, p["to"])[1] == ["fake"]
+
+
+@pytest.mark.parametrize("change", [{"core_height": 5_400_000}, {"mempool": False}, {"address": A}, {"history": "x"}, {"delta": 6 * 10**8}, {"raw": "lie"}])
+def test_a_node_answer_that_doesnt_hold_up_is_not_used(app, paid_in, change):
+    from shared_signer import Key
+    p = paid_in
+    setting(app, network_wallet_data=True, network_wallet_first=True)
+    if "raw" in change:
+        lie = p["raw"].replace(Key(402).pub, Key(403).pub)
+        p["answers"][p["mac"]] = lambda path: reply({"txs": [lie], "height": 1}) if path.startswith("/txchain/") else reply(p["page"])
+    elif "delta" in change:
+        p["row"].update(change)
+    else:
+        p["page"].update(change)
+    assert _check(app, p["to"])[1] == ["fake"]
