@@ -16,7 +16,7 @@ def known_hosts(config):
         return frozenset()
     from urllib.parse import urlsplit
     main = (urlsplit(config["PUBLIC_BASE_URL"]).hostname or "").lower()
-    more = [h.strip().lower() for h in (config.get("WALLET_HOST") or "", *(config.get("EXTRA_HOSTS") or "").split(","))]
+    more = [h.strip().lower() for h in (config.get("WALLET_HOST") or "", config.get("SOCIAL_HOST") or "", *(config.get("EXTRA_HOSTS") or "").split(","))]
     return frozenset(h for h in (main, "www." + main, "localhost", "127.0.0.1", *more) if h)
 
 

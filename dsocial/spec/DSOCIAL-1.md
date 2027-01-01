@@ -34,6 +34,11 @@ spelling: unused bits must be zero. Times are Unix seconds, at least 1.
 - `addr:<address>` for a person (D…) or a shared wallet (9… or A…)
 - `card:<inscription ID>` for a DOGExecutive
 
+An address is public for good, so a wallet offers a fresh one that holds no coins. Its private key is HMAC-SHA256 with the
+wallet's 32-byte private key as the key and `DSOCIAL-KEY:v1` as the message (compressed public key, D… address). The
+wallet's backup restores it, every wallet makes the same one, and nobody without the wallet's key can connect the two.
+Check: a wallet key of 32 bytes of `07` gives `DGyFSNwPoir6gWPHnAToQybYkYL45pPBAf`.
+
 ## 3. Checking one item
 
 An item is an **event** if it has `head`, a **record** if it has `action`, otherwise a **drop**. It has exactly the fields

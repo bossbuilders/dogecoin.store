@@ -183,6 +183,13 @@ export class Pool {
     return () => { for (const l of this.lines) { l.subs.delete(q); if (l.state === 'open') l.ws.send(canon({ t: 'unsub', q: ++this.q, of: q })); } };
   }
 
+  /** The newest event any relay has from this device: what a removal names as its last. Null if it never said anything. */
+  async lastOf(id, dev) {
+    const all = (await Promise.all(this.lines.map((l) => this.chain(l, id)))).flat().filter((e) => e.head?.dev === dev && e.head.id === id).sort((a, b) => b.head.seq - a.head.seq);
+    for (const e of all) { const ok = await this.rules.checkValue(e).catch(() => null); if (ok) return ok.id; }
+    return null;
+  }
+
   /** Where this device stands by everything the relays know: approved, expired, removed or unknown. */
   async standing(id, dev) {
     await this.records([id], true);
