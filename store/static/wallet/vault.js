@@ -152,8 +152,8 @@ export function note(fn) { const n = notes(); fn(n); try { localStorage.setItem(
 export const inscribe = (hexes, own, start = 0, more = {}) => post('/wallet/api/inscribe', { hexes, own, start, ...more });
 
 export const saveDrop = (body) => post('/wallet/api/drops', body);
-export const myDrops = (addr) => api(`/wallet/api/drops?creator=${encodeURIComponent(addr)}`);
-export const getDrop = (slug) => api(`/wallet/api/drops/${encodeURIComponent(slug)}`);
+export const myDrops = (body) => post('/wallet/api/drops/mine', body);
+export const getDrop = (slug, code = '') => api(`/wallet/api/drops/${encodeURIComponent(slug)}${code ? `?code=${encodeURIComponent(code)}` : ''}`);
 export const dropListings = (slug, listings) => post(`/wallet/api/drops/${encodeURIComponent(slug)}/listings`, { listings });
 export const cancelDrop = (slug, body) => post(`/wallet/api/drops/${encodeURIComponent(slug)}/cancel`, body);
 
@@ -251,7 +251,8 @@ export async function unlockWithPasskey() {
 export function disablePasskey() { updateAccount((a) => { delete a.passkey; }); }
 
 // ---------- shared wallets (multisig) ----------
-export const treasuries = (pubs) => api(`/wallet/api/treasuries?pubs=${encodeURIComponent(pubs.join(','))}`);
+// Both lists are only for whoever can sign with the key: { pub, ts, sig }.
+export const treasuries = (body) => post('/wallet/api/treasuries/mine', body);
 export const treasury = (id) => api(`/wallet/api/treasuries/${encodeURIComponent(id)}`);
 export const createTreasury = (body) => post('/wallet/api/treasuries', body);
 export const treasuryAct = (id, action, body) => post(`/wallet/api/treasuries/${encodeURIComponent(id)}/${action}`, body);
@@ -260,6 +261,6 @@ export const paytag = (tag) => api(`/wallet/api/paytags/${encodeURIComponent(tag
 export const paytagsOf = (address) => api(`/wallet/api/paytags?address=${encodeURIComponent(address)}`);
 export const paytagAct = (action, body) => post(`/wallet/api/paytags/${action}`, body);
 export const sellerPayout = (body) => post('/wallet/api/seller-payout', body);
-export const waiting = (pubs) => api(`/wallet/api/treasuries/waiting?pubs=${encodeURIComponent(pubs.join(','))}`);
+export const waiting = (body) => post('/wallet/api/treasuries/waiting', body);
 export const invite = (id) => api(`/wallet/api/treasury-invites/${encodeURIComponent(id)}`);
 export const inviteAct = (id, action, body) => post(`/wallet/api/treasury-invites/${encodeURIComponent(id)}/${action}`, body);

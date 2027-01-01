@@ -219,7 +219,7 @@ def internal_fight_result():
 # ---------- cities and land (every change has a platform fee, paid from ÐWallet) ----------
 def _paid(u, kind, run, check):
     """Run an action that costs a platform fee. Without a paid fee token: check it, then answer 402 with what to pay.
-    With one: run the action with the details saved when the fee was asked for, then spend the fee."""
+    With one: run the action with the details saved when the fee was asked for, and give the fee back if it fails."""
     from .. import actionfees
     b = request.get_json(silent=True) or {}
     if not actionfees.required(kind):
@@ -231,10 +231,14 @@ def _paid(u, kind, run, check):
         return jsonify({"ok": False, "pay": pay, "error": f"This costs a Ð{pay['doge']} platform fee. Approve it in ÐWallet."}), 402
     try:
         r, payload = actionfees.claim(u, kind, token)
+        actionfees.use(r)                                 # first, so two requests at once can't both run on one fee
     except actionfees.FeeError as e:
         return jsonify({"ok": False, "error": str(e)}), 409
-    out = run(payload, r["txid"])
-    actionfees.use(r)
+    try:
+        out = run(payload, r["txid"])
+    except Exception:
+        actionfees.give_back(r)
+        raise
     return jsonify({"ok": True, **(out or {})})
 
 

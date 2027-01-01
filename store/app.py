@@ -17,7 +17,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from . import catalog, chain, fx, money, orders, settings
 from .config import get_config
 from .db import close_db, migrate, now
-from .security import check_csrf, csrf_token, current_user, security_headers
+from .security import check_csrf, csrf_token, current_user, known_hosts, security_headers
 
 
 def create_app(env=None, overrides=None):
@@ -92,6 +92,16 @@ def create_app(env=None, overrides=None):
     # nginx serves this path straight from disk too (deploy/gce/nginx_add_dogeworld.py).
     app.config["ASSET_VERSION"] = _asset_version(os.path.join(app.static_folder, "dogeworld"), os.path.join(app.static_folder, "wallet"),
                                                   extra=[os.path.join(app.static_folder, "js", "storewallet.js")])
+
+    @app.before_request
+    def _known_host():
+        # Answer only under our own names. Otherwise a copy of this site on another address could pass our pages (and the
+        # messages wallets sign) through as its own.
+        known = known_hosts(app.config)
+        if known and request.path != "/healthz" and request.host.split(":")[0].lower() not in known:
+            if request.method in ("GET", "HEAD"):
+                return redirect(app.config["PUBLIC_BASE_URL"].rstrip("/") + "/", 302)
+            return {"ok": False, "error": "Open " + app.config["PUBLIC_BASE_URL"]}, 421
 
     @app.before_request
     def _wallet_host_only():

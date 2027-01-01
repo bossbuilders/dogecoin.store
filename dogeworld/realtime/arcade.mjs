@@ -12,10 +12,12 @@ export const GAMES = { chess: ChessGame, blocks: BlocksGame, poker: PokerGame };
 export const ARCADE = { zone: 'genesis-plaza', x: -54, z: 6 };     // the Doge Arcade building
 const INVITE_MS = 20000, KEEP_ENDED_MS = 30000, MAX_LOBBIES = 8;
 const DOGEAI = 'DogeAI';
+// Cards are dealt from this. Math.random can be worked out from numbers the games show, and then so can the next deck.
+export const secureRandom = () => crypto.randomBytes(6).readUIntBE(0, 6) / 2 ** 48;
 
 export class Arcade {
   constructor({ secret, storeUrl = 'http://127.0.0.1:5080', storeCall = null, players, send, broadcast, log = () => {},
-                now = () => Date.now(), rand = Math.random, rules = {} }) {
+                now = () => Date.now(), rand = secureRandom, rules = {} }) {
     this.players = players; this.send = send; this.broadcast = broadcast; this.log = log; this.now = now; this.rand = rand;
     this.rules = rules;                 // per-game rule overrides (tests)
     this.storeCall = storeCall || ((path, body) => signedPost(storeUrl + path, body, secret));

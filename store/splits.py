@@ -58,7 +58,30 @@ def update_group(product_id, group_id, name, pct):
                      ((name or "").strip()[:40] or "Group", bps, group_id, product_id))
 
 
+def _settle(product_id, group_id):
+    """Turn what a team group has earned so far into each member's own, before its members change. Without this, taking someone
+    out of a group (or adding others) would take away money they had already earned."""
+    ms = query("SELECT m.* FROM split_members m JOIN split_groups g ON g.id=m.group_id WHERE g.id=? AND g.product_id=? ORDER BY m.id",
+               (group_id, product_id))
+    total_w = sum(m["weight"] for m in ms)
+    if not total_w:
+        return                                            # nobody in it yet: it waits for the first members
+    con = get_db()
+    with transaction(con):
+        for a in con.execute("SELECT * FROM split_allocations WHERE group_id=? AND kind='team' AND address IS NULL", (group_id,)).fetchall():
+            given = 0
+            for i, m in enumerate(ms):
+                share = a["amount_koinu"] * m["weight"] // total_w if i < len(ms) - 1 else a["amount_koinu"] - given
+                given += share
+                con.execute("INSERT INTO split_allocations(order_id, order_item_id, seller_id, product_id, group_id, group_name, kind,"
+                            " address, amount_koinu, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                            (a["order_id"], a["order_item_id"], a["seller_id"], a["product_id"], a["group_id"], a["group_name"], "team",
+                             m["address"], share, a["status"], a["created_at"]))
+            con.execute("DELETE FROM split_allocations WHERE id=?", (a["id"],))
+
+
 def delete_group(product_id, group_id):
+    _settle(product_id, group_id)
     get_db().execute("DELETE FROM split_groups WHERE id=? AND product_id=?", (group_id, product_id))
 
 
@@ -73,12 +96,16 @@ def add_member(product_id, group_id, address, label="", weight=1):
         weight = max(1, min(1000, int(weight or 1)))
     except ValueError:
         weight = 1
+    _settle(product_id, group_id)
     get_db().execute("INSERT INTO split_members(group_id, address, label, weight, added_at) VALUES (?,?,?,?,?) "
                      "ON CONFLICT(group_id, address) DO UPDATE SET label=excluded.label, weight=excluded.weight",
                      (group_id, address, (label or "").strip()[:40], weight, now()))
 
 
 def remove_member(product_id, member_id):
+    m = query("SELECT group_id FROM split_members WHERE id=?", (member_id,), one=True)
+    if m:
+        _settle(product_id, m["group_id"])
     get_db().execute("DELETE FROM split_members WHERE id=? AND group_id IN (SELECT id FROM split_groups WHERE product_id=?)",
                      (member_id, product_id))
 
@@ -164,8 +191,8 @@ def void(con, order_id):
 
 # ---------- ledger ----------
 def _team_shares(seller_id=None):
-    """Divide team allocations among each group's current members. Returns ({(seller, address): koinu}, unassigned)."""
-    where, args = ["a.status='earned'", "a.kind='team'"], []
+    """Divide team allocations not yet settled on someone among each group's current members. Returns ({(seller, address): koinu}, unassigned)."""
+    where, args = ["a.status='earned'", "a.kind='team'", "a.address IS NULL"], []
     if seller_id is not None:
         where.append("a.seller_id=?"); args.append(seller_id)
     rows = query("SELECT a.seller_id, a.group_id, a.group_name, SUM(a.amount_koinu) AS amt FROM split_allocations a "
@@ -188,7 +215,7 @@ def _team_shares(seller_id=None):
 def ledger(seller_id=None, address=None):
     """Earned, paid and owed per (seller, address)."""
     earned = defaultdict(int)
-    where, args = ["status='earned'", "kind='sharers'"], []
+    where, args = ["status='earned'", "address IS NOT NULL"], []
     if seller_id is not None:
         where.append("seller_id=?"); args.append(seller_id)
     for r in query("SELECT seller_id, address, SUM(amount_koinu) AS amt FROM split_allocations WHERE " + " AND ".join(where) +
@@ -214,8 +241,14 @@ def ledger(seller_id=None, address=None):
     return rows, unassigned
 
 
+def _first_earned(seller_id, address):
+    return query("SELECT MIN(created_at) t FROM split_allocations WHERE seller_id IS ? AND status='earned' AND (address=? OR (address IS NULL "
+                 "AND group_id IN (SELECT group_id FROM split_members WHERE address=?)))", (seller_id, address, address), one=True)["t"]
+
+
 def record_payout(seller_id, txid, user_id):
-    """Check a transaction on chain and record what it paid to each address this seller owes."""
+    """Check a transaction on chain and record what it paid to each address this seller owes. Money the earner got for something
+    else (before they earned anything here, their own change, an order, a tip, a refund) isn't a payout."""
     txid = (txid or "").strip().lower()
     if len(txid) != 64 or any(c not in "0123456789abcdef" for c in txid):
         raise SplitError("Paste the 64-character transaction ID from your wallet.")
@@ -224,12 +257,19 @@ def record_payout(seller_id, txid, user_id):
     owed = [r for r in ledger(seller_id)[0] if r["owed"] > 0]
     if not owed:
         raise SplitError("Nobody is owed anything right now.")
-    found = []
+    if any(query(f"SELECT 1 FROM {t} WHERE txid=? LIMIT 1", (txid,), one=True) for t in ("payments", "tips", "ads", "refunds")):
+        raise SplitError("That transaction already paid for something else here, so it isn't a payout.")
+    found, waiting = [], False
     for r in owed:
+        since = _first_earned(seller_id, r["address"])
         outs, _ = chain.received(r["address"])
-        got = sum(o.value_koinu for o in outs if o.txid == txid)
+        outs = [o for o in outs if o.txid == txid and not o.from_self and (not o.seen_at or since is None or o.seen_at >= since - 600)]
+        waiting = waiting or any(o.confirmations < 1 for o in outs)
+        got = sum(o.value_koinu for o in outs if o.confirmations >= 1)
         if got > 0:
             found.append((r["address"], got))
+    if waiting:
+        raise SplitError("That transaction isn't in a block yet. Record it after its first confirmation.")
     if not found:
         raise SplitError("That transaction doesn't pay any of the addresses you owe (or the network hasn't seen it yet).")
     con = get_db()
@@ -244,6 +284,6 @@ def history(address):
     """An earner's sales history: each allocation that pays this address (directly or via a team group)."""
     rows = query("SELECT a.*, o.number, o.created_at AS ordered_at, s.name AS seller_name FROM split_allocations a "
                  "JOIN orders o ON o.id=a.order_id LEFT JOIN sellers s ON s.id=a.seller_id "
-                 "WHERE a.status='earned' AND (a.address=? OR (a.kind='team' AND a.group_id IN "
+                 "WHERE a.status='earned' AND (a.address=? OR (a.kind='team' AND a.address IS NULL AND a.group_id IN "
                  "(SELECT group_id FROM split_members WHERE address=?))) ORDER BY a.created_at DESC LIMIT 200", (address, address))
     return rows

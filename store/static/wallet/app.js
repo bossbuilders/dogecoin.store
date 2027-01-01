@@ -798,12 +798,14 @@ async function listDrops() {
   $('#h-drops-card').classList.toggle('hidden', !marketOpen);
   if (!marketOpen) return;
   const ul = $('#h-drops'); ul.innerHTML = '';
-  const { drops } = await V.myDrops(creatorKey().address);
+  const k = creatorKey();
+  const { drops } = await V.myDrops({ creator: k.address, ...(await W.signAction(k, { action: 'drop.list', creator: k.address })) });
+  ul.textContent = '';
   for (const d of drops) {
     const li = document.createElement('li'); const t = document.createElement('span');
     t.textContent = `${d.name} · ${d.phase} · ${d.sold}/${d.supply}`;
     const b = document.createElement('button'); b.type = 'button'; b.className = 'btn sm ghost'; b.textContent = 'Open';
-    b.addEventListener('click', () => openDrop(d.slug)); li.append(t, b); ul.appendChild(li);
+    b.addEventListener('click', () => openDrop(d.slug, d.preview)); li.append(t, b); ul.appendChild(li);
   }
 }
 $('#h-drop-new').addEventListener('click', () => openDrop(null));
@@ -831,11 +833,11 @@ $('#dr-all').addEventListener('click', () => {
   for (const d of dgItems) if (d.key.address === creatorKey().address && !d.listing) dropPicked.add(d.id);
   dropTiles();
 });
-async function openDrop(slug) {
+async function openDrop(slug, code = '') {
   show('drop'); editing = null; dropPicked = new Set();
   if (!dgItems.length) await loadDoginals().catch(() => {});
   if (slug) {
-    editing = (await V.getDrop(slug)).drop;
+    editing = { ...(await V.getDrop(slug, code)).drop, preview: code };
     for (const i of editing.items) dropPicked.add(i.inscription);
   }
   const d = editing || { name: '', description: '', utility: 'art', kind: 'fixed', draw: 'random', price_koinu: null, duration_secs: 172800, per_wallet: 0, starts_at: Math.floor(Date.now() / 1000) + 3600 };
@@ -852,7 +854,7 @@ async function openDrop(slug) {
   $('#dr-save').textContent = live ? 'Save description' : 'Save draft';
   $('#dr-live').classList.toggle('hidden', !editing || editing.status !== 'draft');
   $('#dr-cancel').classList.toggle('hidden', !editing || editing.phase === 'live' || editing.phase === 'ended' || editing.status === 'cancelled');
-  const v = $('#dr-view'); v.classList.toggle('hidden', !editing); if (editing) v.href = `${storeOrigin}/drops/${editing.slug}${editing.status === 'draft' ? '?preview=1' : ''}`;
+  const v = $('#dr-view'); v.classList.toggle('hidden', !editing); if (editing) v.href = `${storeOrigin}/drops/${editing.slug}${editing.private ? `?preview=${editing.preview}` : ''}`;
   dropTiles();
 }
 function dropSpec() {
@@ -879,10 +881,10 @@ $('#dr-save').addEventListener('click', (e) => busy(e.target, async () => {
   const k = creatorKey(), slug = editing?.slug || '';
   const { ts, sig } = await W.signAction(k, { action: 'drop.save', creator: k.address, slug, hash: await specHash(spec, items) });
   const r = await V.saveDrop({ creator: k.address, spec, items, slug, ts, sig });
-  await openDrop(r.drop.slug); msg('Saved.');
+  await openDrop(r.drop.slug, r.drop.preview); msg('Saved.');
 }));
 $('#dr-live').addEventListener('click', (e) => busy(e.target, async () => {
-  const d = (await V.getDrop(editing.slug)).drop;
+  const code = editing.preview, d = (await V.getDrop(editing.slug, code)).drop;
   if (!confirm(`Sign ${d.supply} listings and put “${d.name}” live? It opens ${new Date(d.starts_at * 1000).toLocaleString()}. After this only the description can change.`)) return;
   const k = creatorKey(), byId = new Map(dgItems.map((x) => [x.id, x]));
   const todo = d.items.filter((i) => !i.listing);
@@ -904,14 +906,14 @@ $('#dr-live').addEventListener('click', (e) => busy(e.target, async () => {
     msg(`Signed ${Math.min(i + 100, todo.length)} of ${todo.length}…`);
     if (!r.left) break;
   }
-  await openDrop(d.slug); msg('Live. Share the drop page.');
+  await openDrop(d.slug, code); msg('Live. Share the drop page.');
 }));
 $('#dr-cancel').addEventListener('click', (e) => busy(e.target, async () => {
   if (!confirm('Cancel this drop? Its listings are taken down; your Doginals stay in your wallet.')) return;
   const k = creatorKey();
   const { ts, sig } = await W.signAction(k, { action: 'drop.cancel', slug: editing.slug });
   await V.cancelDrop(editing.slug, { creator: k.address, ts, sig });
-  await openDrop(editing.slug);
+  await openDrop(editing.slug, editing.preview);
 }));
 
 // ---------- from the Studio ----------
@@ -1187,9 +1189,9 @@ async function payee(text) {
   return text;
 }
 // Payments and changes in my shared wallets that wait for my signature (or are signed and ready to send).
-async function listWaiting() {
+async function listWaiting(me) {
   let items = [];
-  try { items = (await V.waiting([W.hex(keys.spend.pub)])).items; } catch { return; }
+  try { items = (await V.waiting(me)).items; } catch { return; }
   const ul = $('#h-wait-list'); ul.textContent = '';
   $('#h-wait').classList.toggle('hidden', !items.length);
   for (const w of items) {
@@ -1219,8 +1221,9 @@ $('#tr2-tag-go').addEventListener('click', (e) => busy(e.target, async () => {
   msg(r.active ? `@${tag} now points at “${t.name}”.` : `Signed. @${tag} counts once ${t.m} members have signed it (${Object.keys(r.sigs).length} so far).`);
 }));
 async function listTreasuries() {
-  listWaiting(); showMyTags();
-  const r = await V.treasuries([W.hex(keys.spend.pub)]), ul = $('#h-tlist'); ul.textContent = '';
+  const pub = W.hex(keys.spend.pub), me = { pub, ...(await W.signAction(keys.spend, { action: 'treasury.list', pub })) };
+  listWaiting(me); showMyTags();
+  const r = await V.treasuries(me), ul = $('#h-tlist'); ul.textContent = '';
   for (const t of r.items) {
     const li = document.createElement('li'); const b = document.createElement('button'); b.type = 'button'; b.className = 'linkbtn';
     b.textContent = `${t.name} · ${t.m} of ${t.n}${t.moved ? ' · moved' : ''}`; b.addEventListener('click', () => openTreasury(t.id)); li.appendChild(b); ul.appendChild(li);

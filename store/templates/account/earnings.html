@@ -20,7 +20,7 @@
   {% endif %}
   <h3 class="section-h">Sales you're part of</h3>
   <div class="scroll"><table class="tbl"><tr><th>When</th><th>Order</th><th>Group</th><th class="num">Group share Ð</th></tr>
-  {% for h in history %}<tr><td>{{ h.created_at|when }}</td><td>{{ h.number }}</td><td>{{ h.group_name }}{% if h.kind == 'team' %} <span class="help">(split among the team)</span>{% endif %}</td><td class="num">{{ h.amount_koinu|doge }}</td></tr>
+  {% for h in history %}<tr><td>{{ h.created_at|when }}</td><td>{{ h.number }}</td><td>{{ h.group_name }}{% if h.kind == 'team' and not h.address %} <span class="help">(split among the team)</span>{% endif %}</td><td class="num">{{ h.amount_koinu|doge }}</td></tr>
   {% else %}<tr><td colspan="4" class="muted">Nothing yet. Share a product with your link to start earning.</td></tr>{% endfor %}
   </table></div>
   {% endif %}

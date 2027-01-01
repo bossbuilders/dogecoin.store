@@ -23,7 +23,8 @@ def test_shared_wallet_flow(app, client, monkeypatch):
     r = _post(client, "/wallet/api/treasuries", {**f["create"], "redeem": f["redeem"], "name": "Boss fund", "names": {f["pubs"][1]: "Ana"}}).json
     assert r["ok"] and r["m"] == 2 and r["n"] == 3 and r["address"] == f["address"]
     tid = r["id"]
-    assert [t["id"] for t in client.get(f"/wallet/api/treasuries?pubs={f['pubs'][2]}").json["items"]] == [tid]
+    with app.app_context():
+        assert [t["id"] for t in T.of_pubs([f["pubs"][2]])] == [tid]
     # coins endpoint accepts the shared (P2SH) address
     app.config["FAKE_UTXOS"] = {f["address"]: []}
     assert client.get(f"/wallet/api/coins?address={f['address']}").status_code == 200

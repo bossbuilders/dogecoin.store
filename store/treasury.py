@@ -173,6 +173,28 @@ def of_pubs(pubs):
                  "ORDER BY t.created_at", tuple(pubs))
 
 
+def _mine(body):
+    """The key asking, once it has signed for it. A public key alone isn't enough: those can be read on the blockchain, and the
+    ids listed here open a shared wallet's page (its members, notes and plans)."""
+    pub = str(body.get("pub") or "").lower()
+    if len(pub) != 66:
+        raise TreasuryError("Couldn't confirm it's you.")
+    try:
+        _auth(pub, {"action": "treasury.list", "pub": pub}, body.get("ts"), body.get("sig"))
+    except ValueError:
+        raise TreasuryError("Couldn't confirm it's you.")
+    return [pub]
+
+
+def list_mine(body):
+    return [{"id": t["id"], "name": t["name"], "address": t["address"], "m": t["m"], "n": t["n"],
+             "purpose": t["purpose"], "moved": bool(t["moved_to"])} for t in of_pubs(_mine(body))]
+
+
+def waiting_mine(body):
+    return waiting(_mine(body))
+
+
 def by_address(address):
     return query("SELECT * FROM treasuries WHERE address=?", (address,), one=True)
 

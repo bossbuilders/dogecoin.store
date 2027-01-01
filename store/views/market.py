@@ -65,8 +65,8 @@ def drop_page(slug):
     if not _open():
         abort(404)
     from .. import drops
-    d = drops.get(slug)
-    if not d or d["status"] == "draft" and request.args.get("preview") != "1":
+    d = drops.visible(slug, request.args.get("preview"))
+    if not d:
         abort(404)
     grid = None
     if d["utility"] == "land" and d["items"]:

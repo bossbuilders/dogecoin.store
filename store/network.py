@@ -323,10 +323,14 @@ def reliable(r):
     return r["trusted"] or total < 5 or r["checks_bad"] / total < 0.1
 
 
+HOME_NAME = re.compile(r"\.(local|lan|home|internal|localdomain)$", re.I)
+
+
 def public_node(r):
-    return {"id": r["public_id"], "name": r["name"], "os": r["os"], "online": online(r), "height": r["height"],
-            "indexer": index_ready(r), "trusted": bool(r["trusted"]), "since": r["created_at"],
-            "owner": r["owner_address"][:6] + "…" + r["owner_address"][-4:]}
+    """What anyone may see. Not the owner's address, not even shortened (its ends are enough to find it on the blockchain), and
+    not a computer's own name, which agents before 1.6.1 sent when nobody picked one."""
+    return {"id": r["public_id"], "name": "Doge node" if HOME_NAME.search(r["name"] or "") else r["name"], "os": r["os"], "online": online(r), "height": r["height"],
+            "indexer": index_ready(r), "trusted": bool(r["trusted"]), "since": r["created_at"]}
 
 
 def nodes(active_only=True):
