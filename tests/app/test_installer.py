@@ -20,10 +20,10 @@ NODE = Path(__file__).resolve().parents[2] / "deploy/node"
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux") or not shutil.which("cc"), reason="Linux stand-ins")
 TOOLS = {
     "dogecoind": "exit 0", "pgrep": "exit 0", "lsof": "exit 1", "pkg-config": "exit 0", "cc": "exit 0", "loginctl": "echo Linger=yes",
-    "git": 'echo "git $*" >> "$HOME/calls"; case "$1" in clone) mkdir -p "$4/.git"; echo {} > "$4/subsidies.json"; echo {} > "$4/starting_sats.json";; init) mkdir -p "$3/.git" "$3/dawg";; esac',
-    "cargo": 'case "$PWD" in */dawg) mkdir -p target/release; cp "$HOME/fake-dawg" target/release/dawg;; *) mkdir -p target/release; printf "#!/bin/sh\\n" > target/release/ord; chmod +x target/release/ord;; esac',
+    "git": 'echo "git $*" >> "$HOME/calls"; case "$1" in clone) mkdir -p "$4/.git"; echo {} > "$4/subsidies.json"; echo {} > "$4/starting_sats.json";; init) mkdir -p "$3/.git" "$3/dawg" "$3/world";; esac',
+    "cargo": 'case "$PWD" in */dawg) mkdir -p target/release; cp "$HOME/fake-dawg" target/release/dawg;; */world) mkdir -p target/release; printf "#!/bin/sh\\n# dworld\\n" > target/release/dworld; chmod +x target/release/dworld;; *) mkdir -p target/release; printf "#!/bin/sh\\n" > target/release/ord; chmod +x target/release/ord;; esac',
     "systemctl": 'echo "systemctl $*" >> "$HOME/calls"',
-    "curl": 'for a; do u="$a"; done; case "$*" in *dnode.py*) cp "$AGENT" "$4";; *) exec "$REAL_CURL" "$@";; esac',
+    "curl": 'for a; do u="$a"; done; case "$*" in *dnode.py*) cp "$AGENT" "$4";; *world/genesis.json*) [ -f "$HOME/genesis.json" ] && cp "$HOME/genesis.json" "$4" || exit 22;; *) exec "$REAL_CURL" "$@";; esac',
 }
 FAKE = '''#!%s
 import http.server, sys
@@ -241,3 +241,39 @@ def test_bad_choices(box):
 def test_the_dawg_version_is_pinned():
     s = (NODE / "install.sh").read_text()
     assert re.search(r'^DAWG_REF="[0-9a-f]{40}"', s, re.M) and "--locked --offline" in s
+
+
+def genesis(box, start, **more):
+    (box.dn.parent / "genesis.json").write_text(json.dumps({"p": "dawg", "v": 1, "op": "genesis", "world": "dogeworld", "start_height": start, **more}))
+
+
+def test_dogeworld(box):
+    assert "needs ÐAWG" in box.run("--conf", box.conf_file, "--indexer", "ord", "--world", "yes", ok=False)
+    assert "hasn't published" in box.run("--conf", box.conf_file, "--indexer", "dawg", "--world", "yes", ok=False)
+    genesis(box, 100)                                                           # ÐAWG is at block 41: in time
+    out = box.run("--conf", box.conf_file, "--indexer", "dawg", "--world", "yes")
+    assert "--world-from 100" in (box.dn / "run-dawg.sh").read_text() and "feed from block 100" in out
+    w = (box.dn / "run-world.sh").read_text()
+    assert "dworld\" follow --genesis" in w and f"--dawg \"http://127.0.0.1:{box.dport}\"" in w and "--port 8095" in w
+    assert "enable --now dnode-world" in box.calls() and box.cfg()["world"] == "http://127.0.0.1:8095"
+    assert json.loads((box.dn / "world-genesis.json").read_text())["start_height"] == 100
+    out = box.run()                                                             # again, nothing said: same, no restarts
+    assert (box.dn / "run-world.sh").read_text() == w and "restart dnode-world" not in box.calls() and "restart dnode-dawg" not in box.calls()
+    genesis(box, 100, fees={"default": 5})                                      # the store's record changed: refused, nothing touched
+    assert "is different from the one this node follows" in box.run(ok=False)
+    assert json.loads((box.dn / "world-genesis.json").read_text()).get("fees") is None
+    genesis(box, 100)
+    out = box.run("--world", "no")
+    assert "DogeWorld stopped" in out and "disable --now dnode-world" in box.calls() and box.cfg()["world"] == ""
+    assert "--world-from 100" in (box.dn / "run-dawg.sh").read_text()          # the feed itself carries on
+
+
+def test_dogeworld_too_late(box):
+    box.run("--conf", box.conf_file, "--indexer", "dawg", "--dawg-data", box.drive / "d")
+    box.start()                                                                 # ÐAWG running, at block 41
+    genesis(box, 30)
+    assert "already read block 30" in box.run("--world", "yes", ok=False)
+    assert "--world-from" not in (box.dn / "run-dawg.sh").read_text() and not (box.dn / "run-world.sh").exists()
+    assert not (box.dn / "world-genesis.json").exists()                         # nothing kept from a refused try
+    genesis(box, 41)
+    assert "already read block 41" in box.run("--world", "yes", ok=False)
