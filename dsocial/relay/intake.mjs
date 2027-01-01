@@ -115,7 +115,7 @@ export class Intake {
     if (!had) {
       if (!store.one("SELECT 1 FROM records WHERE id=? AND dev=? AND action='social.device.add' AND ts<=? AND exp>=?", h.id, h.dev, h.ts + AHEAD, h.ts)) return 'device';
       const ends = store.all("SELECT need FROM records WHERE id=? AND dev=? AND action='social.device.revoke'", h.id, h.dev);
-      if (ends.some((r) => r.need === null)) return 'ended';
+      if (ends.some((r) => r.need === null)) return 'removed';
       needed = ends.some((r) => r.need === eid);
       live = ends.length ? 0 : 1;
       if (!needed) {
@@ -165,6 +165,12 @@ export class Intake {
     return 'ok';
   }
 
+  /** Why a device may not act for an identity: 'removed' is for good, 'expired' needs a new approval, 'device' never had one. */
+  standing(id, dev, now) {
+    if (this.approved(id, dev, now)) return 'ok';
+    const had = (action) => this.store.one('SELECT 1 FROM records WHERE id=? AND dev=? AND action=?', id, dev, action);
+    return had('social.device.revoke') ? 'removed' : had('social.device.add') ? 'expired' : 'device';
+  }
   /** Is this device allowed to act for this identity right now? */
   approved(id, dev, now) {
     return !!this.store.one("SELECT 1 FROM records WHERE id=? AND dev=? AND action='social.device.add' AND ts<=? AND exp>?", id, dev, now + AHEAD, now)

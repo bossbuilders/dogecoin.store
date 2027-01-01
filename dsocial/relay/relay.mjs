@@ -291,7 +291,8 @@ const FRAMES = {
     const fail = (why) => c.say(JSON.stringify({ t: 're', q: m.q, no: why, nonce: c.nonce }));
     if (!isId(m.id) || typeof m.dev !== 'string' || typeof m.sig !== 'string' || !isInt(m.ts)) return fail('shape');
     if (Math.abs(m.ts - now) > AHEAD) return fail('time');
-    if (!this.in.approved(m.id, m.dev, now)) return fail('device');
+    const standing = this.in.standing(m.id, m.dev, now);
+    if (standing !== 'ok') return fail(standing);
     const key = await subtle.importKey('raw', Buffer.from(m.dev, 'base64url'), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
     const good = await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, Buffer.from(m.sig, 'base64url'), Buffer.from(authText(this.url, nonce, m.ts, m.id, m.dev)));
     if (!good) return fail('signature');

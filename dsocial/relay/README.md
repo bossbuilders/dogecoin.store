@@ -67,7 +67,7 @@ the same number, and `no` with a reason if it was refused. Items follow `dsocial
   encrypted before upload: anyone who knows a file's ID can fetch it.
 - **In bodies**, a relay reads only `re` (the event this one answers, reacts to or deletes) and `place` (a community or game).
 
-Reasons: those of the rules page, and `device` (not approved), `ended` (device was removed), `owner` (signed by another wallet), `secret`
+Reasons: those of the rules page, and `device` (not approved), `removed` (for good: approve a new key), `expired` (the approval's time is up), `owner` (signed by another wallet), `secret`
 (contains a private key), `chain` (needs Dogecoin to check, which relays don't do yet), `box`, `blocked`, `limit`, `full`, `slow`, `auth`, `report`.
 
 ## What it keeps

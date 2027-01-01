@@ -82,10 +82,10 @@ test('a removed device: only what led up to its last genuine post stays', async 
   assert.deepEqual(texts(await a.posts()), []);                                // "two" hasn't arrived, so nothing can be shown to lead up to it
   assert.equal(await a.put(two), 'ok');
   assert.deepEqual(texts(await a.posts()), ['one', 'two']);
-  assert.equal(await a.put(three), 'ended');
-  assert.equal(await a.put(await stolen.event(p.id, 'post', { text: 'back-dated' }, now() - 60)), 'ended');
+  assert.equal(await a.put(three), 'removed');
+  assert.equal(await a.put(await stolen.event(p.id, 'post', { text: 'back-dated' }, now() - 60)), 'removed');
   assert.equal((await a.ask('take')).no, 'auth');                              // and it is signed out at once
-  assert.equal(await a.auth(p, stolen), 'device');
+  assert.equal(await a.auth(p, stolen), 'removed');
   a.close();
 });
 
@@ -151,6 +151,8 @@ test('signing in needs this relay, this moment, this connection and an approved 
   assert.equal(await a.auth(p, p.phone, { ts: now() - 700 }), 'time');
   assert.equal(await a.auth(p, await Device.make()), 'device');
   assert.equal(await a.auth(await Person.make(), p.phone), 'device');
+  const later = await Device.make(); await a.put(await p.approve(later, { ts: now() - 5 * 86400, days: 1 }));
+  assert.equal(await a.auth(p, later), 'expired');
   const spent = a.hello.nonce;
   assert.equal(await a.auth(p), 'ok');
   assert.equal(await a.auth(p, p.phone, { nonce: spent }), 'signature');
