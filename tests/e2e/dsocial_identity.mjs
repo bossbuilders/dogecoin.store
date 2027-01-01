@@ -65,6 +65,17 @@ try {
   await p.reload(); await p.getByText('You’re in.').waitFor(); ok('still signed in after a reload', true);
   ok('the page can’t read its own key', await p.evaluate(() => new Promise((done) => { const r = indexedDB.open('dsocial'); r.onsuccess = () => { const g = r.result.transaction('keep').objectStore('keep').get('device'); g.onsuccess = () => done(!g.result.key.extractable && !g.result.lock.extractable); }; })));
 
+  // signing in to the store with the approved device. No wallet opens
+  await p.goto(`${site}/account/register`); await p.locator('input[name=email]').fill('much@example.com'); await p.locator('input[name=password]').fill('much secure wow'); await p.locator('input[name=agree]').check(); await p.locator('form button:has-text("Create")').click();
+  await p.getByRole('link', { name: 'Connect ÐSocial' }).click(); await p.getByRole('heading', { name: /Sign in to/ }).waitFor(); await shot(p, '8b-signin');
+  await p.getByRole('button', { name: 'Not now' }).click(); await p.getByText('You’re in.').waitFor();
+  await p.goto(`${site}/account/`); await p.getByRole('link', { name: 'Connect ÐSocial' }).click(); await p.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await p.getByText('ÐSocial connected. Your').waitFor(); ok('the identity is connected to a store account', true); ok('the account page fits a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await shot(p, '8c-account');
+  await p.getByRole('button', { name: 'Sign out' }).click(); await p.goto(`${site}/account/login?next=/account/earnings`); await shot(p, '8d-login');
+  await p.getByRole('link', { name: 'Sign in with ÐSocial' }).click(); await p.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await p.waitForURL('**/account/earnings'); ok('the device signs in to the store, and lands where the person was going', c.pages().length === 1);
+  await p.goto(`${site}/social/#signin=evil.example&n=${'a'.repeat(32)}`); await p.getByText('You’re in.').waitFor(); ok('a site we don’t know gets no answer', true);
+
   // a second browser with the same wallet opens the same identity, then is removed from the first
   const c2 = await phone(), q = await c2.newPage();
   const saved = await p.evaluate(() => localStorage.getItem('dsw.v1'));

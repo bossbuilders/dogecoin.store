@@ -39,6 +39,14 @@
           <div class="field"><label for="la">Dogecoin address</label><input id="la" name="address" placeholder="D…" spellcheck="false" required></div>
           <button class="btn ghost sm">Link wallet</button></form>
         {% endif %}
+        {% if (social_open or social_id) and me.role not in ('admin', 'staff') %}<h3 class="section-h">ÐSocial</h3>
+        {% if social_id %}<p><span class="pill">Connected</span></p><p class="small"><code class="addr">{{ social_id }}</code></p>
+        <p class="note">Devices your wallet approved can sign in here. Remove a device in ÐSocial and it's signed out within 15 minutes.</p>
+        <form method="post" action="{{ url_for('account.social_disconnect') }}">{{ m.csrf() }}<button class="link">Disconnect</button></form>
+        {% elif social_pending %}<p class="muted small">Connect the identity you just used?</p><p class="small"><code class="addr">{{ social_pending }}</code></p>
+        <form method="post" action="{{ url_for('account.social_connect') }}">{{ m.csrf() }}<button class="btn sm">Connect</button></form>
+        {% else %}<p class="muted small">Sign in here with any device your wallet approved for ÐSocial.</p>
+        <p><a class="btn ghost sm" href="{{ url_for('account.social_start', do='link') }}">Connect ÐSocial</a></p>{% endif %}{% endif %}
         <form method="post" action="{{ url_for('account.logout') }}" class="section-h">{{ m.csrf() }}<button class="btn ghost sm">Sign out</button></form>
       </div>
     </aside>

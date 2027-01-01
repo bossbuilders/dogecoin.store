@@ -12,7 +12,8 @@ from pathlib import Path
 from flask import Blueprint, abort, current_app, redirect, render_template, request, send_from_directory, session
 
 from .. import settings
-from ..security import current_user
+from ..ogwallet import return_page
+from ..security import current_user, signing_domain
 from .wallet import wallet_origin
 
 bp = Blueprint("social", __name__, url_prefix="/social")
@@ -47,6 +48,11 @@ def _open():
     return bool(settings.get("social_enabled") or session.get("social_preview") or (me and me["role"] == "admin"))
 
 
+def origin():
+    """Where the app is, or None while it's closed to this person."""
+    return (f"https://{host()}" if host() else request.host_url.rstrip("/")) if _open() else None
+
+
 @bp.before_request
 def _gate():
     h = host()
@@ -71,7 +77,8 @@ def _headers(resp):
 
 @bp.get("/")
 def page():
-    config = {"site": "Dogecoin.Store", "relays": relays(), "og": current_app.config["BOSSOS_URL"].rstrip("/"), "dw": wallet_origin()}
+    config = {"site": "Dogecoin.Store", "relays": relays(), "og": current_app.config["BOSSOS_URL"].rstrip("/"), "dw": wallet_origin(),
+              "signin": {signing_domain(): return_page("account.social_back")}}
     return render_template("social.html", config=json.dumps(config))
 
 

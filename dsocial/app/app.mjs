@@ -106,10 +106,36 @@ function explain(have) {
     el('p', { class: 'note' }, el('span', { class: 'warn' }, icon('alert')), el('span', {}, 'If you lose your wallet and its backup, nobody can restore your identity. Not us, not any relay.')),
     el('div', { class: 'stack end' }, btn(`Approve in ${WALLETS[wallet]}`, begin)));
 }
+
+// ---------- signing in to a website ----------
+// The website's page named a site and a number. Only the sites in our own settings are answered, and only at their own page.
+function signinAsked() {
+  const q = new URLSearchParams(location.hash.slice(1)), site = q.get('signin'), nonce = q.get('n');
+  if (site !== null) {
+    history.replaceState(null, '', location.pathname);
+    if (Object.hasOwn(cfg.signin || {}, site) && /^[0-9a-f]{32}$/.test(nonce)) sessionStorage.setItem('ds.signin', JSON.stringify({ site, nonce, at: me.now() }));
+  }
+  const s = JSON.parse(sessionStorage.getItem('ds.signin') || 'null');
+  if (s && s.at > me.now() - 600 && Object.hasOwn(cfg.signin || {}, s.site)) return s;
+  sessionStorage.removeItem('ds.signin'); return null;
+}
+function signin(s) {
+  const no = () => { sessionStorage.removeItem('ds.signin'); home(); };
+  show('approval', el('span'), el('div', { class: 'mark' }, seal(me.id, 204), el('span', { class: 'mid' }, icon('device', 58, 1.4))),
+    el('div', { class: 'say' }, el('h1', {}, `Sign in to ${s.site}?`), el('p', { class: 'lead' }, `This ${THIS} signs for you. Your wallet stays closed.`)),
+    facts([['Sees', 'Your ÐSocial identity, and that this device is yours'], ['Can’t', 'Move your Dogecoin, or read your messages']]),
+    el('div', { class: 'stack' }, btn('Sign in', async (e) => {
+      e.target.disabled = true;
+      const a = await me.siteAuth(s.site, s.nonce);
+      sessionStorage.removeItem('ds.signin');
+      location.assign(`${cfg.signin[s.site]}#${new URLSearchParams({ ds_answer: JSON.stringify(a) })}`);
+    }), btn('Not now', no, 'ghost')));
+}
 let ready = null;                                 // made before the tap, so the wallet's window opens straight from it
 function begin() { if (ready) ask(ready, 'add'); }
 
 function home() {
+  const s = signinAsked(); if (s && me.state === 'approved') return signin(s);
   const net = el('p', { class: 'net', role: 'status' });
   const count = () => { net.textContent = pool.online ? `${pool.online} of ${cfg.relays.length} relays connected` : 'No relay is answering. Trying again…'; };
   pool.onchange = count; count();
@@ -162,6 +188,7 @@ async function startOver() { await signOut(); explain(true); }
 // ---------- start ----------
 (async () => {
   await me.load();
+  signinAsked();
   const came = fromOGWallet();
   ready = await me.begin();
   pool.start();

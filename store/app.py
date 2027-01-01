@@ -190,12 +190,14 @@ def _register_context(app):
 
     @app.context_processor
     def ctx():
+        from .views.social import origin as social_origin
         cart = session.get("cart") or []
         return {
             "csrf_token": csrf_token,
             "me": current_user(),
             "dsw_origin": _dsw_origin(),
             "network_open": _network_open(),
+            "social_open": bool(social_origin()),
             "market_open": _dsw_origin() is not None and (settings.get("market_enabled") or (current_user() and current_user()["role"] == "admin")),
             "cart_count": sum(int(i.get("quantity", 0)) for i in cart),
             "S": settings.all_settings(),

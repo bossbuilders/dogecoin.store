@@ -119,7 +119,7 @@ def password_problem(pw):
 
 # ---------- sessions / auth ----------
 def login_user(user):
-    keep = {k: session[k] for k in ("cart", "my_orders") if k in session}  # bag survives sign-in
+    keep = {k: session[k] for k in ("cart", "my_orders", "social_pending") if k in session}  # bag survives sign-in
     session.clear()
     session.update(keep)
     session.permanent = True
@@ -137,6 +137,17 @@ def current_user():
     if "user" not in g:
         uid = session.get("uid")
         g.user = query("SELECT * FROM users WHERE id=? AND is_active=1", (uid,), one=True) if uid else None
+        s = session.get("social")
+        if g.user and s:                     # came in with an approved device, which its wallet can remove at any time
+            from . import socialid
+            from .views.social import relays
+            s = dict(s)
+            if socialid.still_good(s, uid, relays()):
+                if s != session["social"]:
+                    session["social"] = s
+            else:
+                session.clear()
+                g.user = None
     return g.user
 
 

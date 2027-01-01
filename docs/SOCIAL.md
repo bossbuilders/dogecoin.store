@@ -1,7 +1,7 @@
 # ÐSocial in the store
 
 The app is at `/social/`, off until "ÐSocial" is switched on in the admin settings (an admin can open it first with the
-preview link there). Today it makes an identity, approves and removes devices, and nothing else. Posts, messages and calls
+preview link there). Today it makes an identity, approves and removes devices, and signs them in to the store. Posts, messages and calls
 follow. Rules: `dsocial/spec/DSOCIAL-1.md`. Relays: `dsocial/relay/README.md`.
 
 | Setting | Meaning |
@@ -15,6 +15,17 @@ OG Wallet answers only sites named in BossBuilders.ca's `SITE_APPROVAL_ORIGINS`,
 key can't be read out of the browser by any page, and the app's host never sees the wallet's key. "Approved" appears only
 after two relays took the approval. The store serves the app's files and passes on nothing: a store that
 was broken into could still serve a bad app, so that much still depends on whoever runs it.
+
+**Signing in to the store** (`store/socialid.py`). A person connects their identity to their account once, signed in with a
+wallet or email. After that any device the wallet approved can sign in, with no wallet open.
+
+- The device signs our name and a number made for that browser, good for one try within 10 minutes. The store checks the
+  signature and the wallet's approval itself.
+- Two relays that know the device must answer, and one genuine removal from any relay means no. If too few answer, nobody
+  gets in this way; wallet and email sign-in still work.
+- It asks the relays again every 15 minutes, and a day without an answer ends the session. Disconnecting ends it at once.
+- Staff and admin accounts can't sign in with a device, and a device can't link a new wallet to an account.
+- If every relay the store asks hides a removal, the store can't know. That is why they need different operators.
 
 **Trying it here.** `node tests/e2e/dsocial_identity.mjs` starts the store and three relays on one computer and makes an
 identity in a phone-size browser. Add `--boss PATH_TO_bossbuilders-source` to try OG Wallet as well.

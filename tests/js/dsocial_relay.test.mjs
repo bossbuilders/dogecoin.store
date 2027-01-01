@@ -352,3 +352,14 @@ test('the program runs, keeps its key private, and nothing it stores or logs hol
   }
   for (const s of [wif, 'public words', p.id, p.wallet.address, '"d"']) assert.ok(!out.includes(s));
 });
+
+test('a website can ask which devices an identity has, and hears about removals', async (t) => {
+  const r = await start(t), a = await App.open(r.port), p = await join1(a, await Person.make()), other = await join1(a, await Person.make());
+  const ask = (q) => fetch(`http://127.0.0.1:${r.port}/dsocial?records=${q}`);
+  assert.deepEqual((await (await ask(p.id)).json()).items.map((x) => x.sig), [p.approval.sig]);
+  assert.equal(await a.put(await p.revoke(p.phone, null)), 'ok');
+  assert.ok((await (await ask(p.id)).json()).items.some((x) => x.action === 'social.device.revoke' && x.dev === p.phone.dev));
+  assert.ok(!(await (await ask(p.id)).text()).includes(other.id));
+  for (const bad of ['', 'ds1', `${p.id},${other.id}`, "' OR 1=1"]) assert.equal((await ask(encodeURIComponent(bad))).status, 400);
+  a.close();
+});

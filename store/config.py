@@ -120,6 +120,7 @@ class Config:
         "checkout": (20, 600),
         "payment_check": (60, 300),
         "wallet_challenge": (20, 600),
+        "social_signin": (20, 600),
         "shopbuilder": (30, 600),
         "upload": (30, 3600),
         "dogeworld_ticket": (60, 600),
