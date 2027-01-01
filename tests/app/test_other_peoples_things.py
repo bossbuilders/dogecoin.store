@@ -80,8 +80,16 @@ def test_claims_under_way_survive_the_update(tmp_path):
     con.executescript((MIGRATIONS / "0033_pay_tags.sql").read_text())
     con.executemany("INSERT INTO pay_tags VALUES (?,?,?,?,?,?)", [("one", "D1", None, "{}", 1, 1), ("two", "9x", "aa", '{"k":"s"}', 0, 2)])
     con.executescript((MIGRATIONS / "0035_pay_tag_claims.sql").read_text())
-    assert con.execute("SELECT tag FROM pay_tags").fetchall() == [("one",)]
+    assert con.execute("SELECT tag, active FROM pay_tags").fetchall() == [("one", 1), ("two", 0)]   # migrations only add
     assert con.execute("SELECT tag, sigs FROM pay_tag_claims").fetchall() == [("two", '{"k":"s"}')]
+
+
+def test_an_old_half_signed_row_holds_no_name(shop, client, app):
+    a = Key(241)
+    with app.app_context():
+        shop.execute("INSERT INTO pay_tags VALUES ('bakery','9x','aa','{}',0,1)")
+    assert _owner(client, "bakery") is None
+    assert _claim(client, "bakery", a).json["active"] and _owner(client, "bakery") == a.address
 
 
 # ---------- drops ----------

@@ -44,7 +44,7 @@ def get(tag):
         tag = _valid_tag(tag)
     except TagError:
         return None
-    return query("SELECT * FROM pay_tags WHERE tag=?", (tag,), one=True)
+    return query("SELECT * FROM pay_tags WHERE tag=? AND active=1", (tag,), one=True)
 
 
 def public(row, active=True):
@@ -58,7 +58,7 @@ def claim(body):
     tag, address = _valid_tag(body.get("tag")), str(body.get("address") or "")
     if not is_address(address):
         raise TagError("That isn't a Dogecoin address.")
-    old = query("SELECT * FROM pay_tags WHERE tag=?", (tag,), one=True)
+    old = query("SELECT * FROM pay_tags WHERE tag=? AND active=1", (tag,), one=True)
     shared = address[0] in "9A"
     redeem = str(body.get("redeem") or "").lower() if shared else None
     sig = str(body.get("sig") or "")
@@ -93,7 +93,7 @@ def claim(body):
             return public({"tag": tag, "address": address, "redeem_hex": redeem, "sigs": json.dumps(sigs)}, False)
     con = get_db()
     with transaction(con):
-        holder = con.execute("SELECT address FROM pay_tags WHERE tag=?", (tag,)).fetchone()
+        holder = con.execute("SELECT address FROM pay_tags WHERE tag=? AND active=1", (tag,)).fetchone()
         if (holder["address"] if holder else None) != (old["address"] if old else None):
             raise TagError("That ÐTag is taken.")                     # someone else got it while we were checking
         con.execute("INSERT OR REPLACE INTO pay_tags(tag, address, redeem_hex, sigs, active, created_at) VALUES (?,?,?,?,1,?)",
@@ -122,5 +122,5 @@ def release(body):
 
 
 def of_address(address):
-    return [public(r) for r in query("SELECT * FROM pay_tags WHERE address=? ORDER BY created_at", (address,))] + \
+    return [public(r) for r in query("SELECT * FROM pay_tags WHERE address=? AND active=1 ORDER BY created_at", (address,))] + \
         [public(r, False) for r in query("SELECT * FROM pay_tag_claims WHERE address=? ORDER BY created_at", (address,))]
