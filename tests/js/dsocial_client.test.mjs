@@ -6,7 +6,8 @@ import * as W from '../../store/static/wallet/core.js';
 import { rules, canon } from '../../dsocial/rules/rules.mjs';
 import { Relay } from '../../dsocial/relay/relay.mjs';
 import { MemoryKeep } from '../../dsocial/client/keep.mjs';
-import { Me, readRequest, approvalFor, x25519Public, b64u } from '../../dsocial/client/me.mjs';
+import { Me, x25519Public, b64u } from '../../dsocial/client/me.mjs';
+import * as S from '../../store/static/wallet/social.js';
 import { Pool } from '../../dsocial/client/pool.mjs';
 import { Person, Device, eid, now, until } from '../../dsocial/relay/testing/people.mjs';
 
@@ -17,7 +18,7 @@ async function relays(t, n = 3) {
   return all;
 }
 function pool(t, all) { const p = new Pool({ urls: all.map((r) => r.url), rules: R }).start(); t.after(() => p.stop()); return p; }
-const wallet = async (key, q) => { const r = await approvalFor(R, key.address, readRequest(q)); return { ...r, sig: await W.signMessage(key, R.recordText(r)) }; };
+const wallet = (key, q) => S.signDevice(key, S.readRequest(q));
 async function newMe() { const key = await W.generateKey(), me = await new Me({ keep: new MemoryKeep(), rules: R }).load(); await me.accept(await wallet(key, await me.begin())); return { key, me }; }
 
 test('the message key matches Node’s own X25519', () => {
@@ -38,7 +39,7 @@ test('making a device, and what it accepts from a wallet', async () => {
   const good = await wallet(key, q), strange = { ...q, dev: (await Device.make()).dev };
   await assert.rejects(me.accept(await wallet(key, strange)), /another device/);
   await assert.rejects(me.accept({ ...good, exp: good.exp + 1 }));
-  const wrong = { ...await approvalFor(R, other.address, q), id: good.id };
+  const { sig, ...wrong } = { ...await wallet(other, q), id: good.id };
   await assert.rejects(me.accept({ ...wrong, sig: await W.signMessage(other, R.recordText(wrong)) }), /wrong wallet/);
   await me.accept(good);
   assert.equal(me.state, 'approved');
@@ -47,7 +48,22 @@ test('making a device, and what it accepts from a wallet', async () => {
   assert.equal(again.id, good.id);                                           // still there after a reload
   me.now = () => now() + 200 * 86400; assert.equal(me.state, 'expired');
   await me.forget(); assert.equal((await new Me({ keep: me.keep, rules: R }).load()).state, 'none');
-  for (const bad of [null, {}, { ...q, v: 2 }, { ...q, days: 0 }, { ...q, days: 366 }, { ...q, ask: 'store.auth.login' }, { ...q, dev: '<b>' }]) assert.equal(readRequest(bad), null);
+  for (const bad of [null, {}, { ...q, v: 2 }, { ...q, days: 0 }, { ...q, days: 366 }, { ...q, ask: 'store.auth.login' }, { ...q, dev: '<b>' }]) assert.equal(S.readRequest(bad), null);
+});
+
+test('what the wallet signs: its own identity only, and a fresh address that comes back from any backup', async () => {
+  const key = await W.generateKey(), me = await new Me({ keep: new MemoryKeep(), rules: R }).load(), q = await me.begin();
+  const fresh = await S.socialKey(key), same = await S.socialKey(await W.keyFromWIF(await W.wifEncode(key.priv, true)));
+  assert.equal(fresh.address, same.address); assert.notEqual(fresh.address, key.address);
+  assert.equal((await S.socialKey(await W.keyFromWIF(await W.wifEncode(new Uint8Array(32).fill(7), true)))).address, 'DGyFSNwPoir6gWPHnAToQybYkYL45pPBAf');      // OG Wallet must give this too
+  await me.accept(await wallet(fresh, q));
+  assert.equal(me.id, await S.identity(fresh.address));
+  assert.equal(me.request().id, me.id);                                      // a renewal names the identity
+  await assert.rejects(wallet(key, me.request()), /doesn’t control/);
+  const off = await S.signDevice(fresh, S.readRequest({ v: 1, ask: 'social.device.revoke', dev: me.dev, last: null, id: me.id }));
+  assert.equal((await R.checkValue(off)).type, 'record');
+  assert.equal(S.readRequest({ v: 1, ask: 'social.device.revoke', dev: me.dev, last: null }), null);
+  assert.ok(S.isSocial(R.recordText(off))); assert.ok(S.isSocial('DOGE-ACTION:v1\n{"action":"\\u0073ocial.device.add"}')); assert.ok(!S.isSocial('DOGE-ACTION:v1\n{"action":"store.auth.login"}'));
 });
 
 test('a post is sent when two relays have it, and waits safely until then', async (t) => {

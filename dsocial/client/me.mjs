@@ -1,5 +1,5 @@
 // This person, on this device: making its keys, getting them approved by the wallet, and signing with them.
-import { canon, sha, AHEAD, MAX_DEVICE } from '../rules/rules.mjs';
+import { canon, sha } from '../rules/rules.mjs';
 
 const subtle = globalThis.crypto.subtle, enc = new TextEncoder();
 const EC = { name: 'ECDSA', namedCurve: 'P-256' };
@@ -30,7 +30,7 @@ export function x25519Public(secret) {
 }
 
 export class Me {
-  /** rules: rules(core). site: this page's own host, which signed sign-ins are tied to. */
+  /** rules: rules(core) from ../rules/rules.mjs. */
   constructor({ keep, rules, now = clock }) { Object.assign(this, { keep, rules, now, line: Promise.resolve() }); }
 
   async load() {
@@ -62,7 +62,7 @@ export class Me {
     return this.request();
   }
   /** What the wallet is asked. The wallet writes the record itself, and shows the person what it says. */
-  request(days = DAYS) { return { v: 1, ask: 'social.device.add', dev: this.device.dev, msg: this.device.msg, days }; }
+  request(days = DAYS) { return { v: 1, ask: 'social.device.add', dev: this.device.dev, msg: this.device.msg, days, ...(this.id ? { id: this.id } : {}) }; }
 
   /** Takes the wallet's answer. It must be a true approval of this very device, whatever brought it here. */
   async accept(record) {
@@ -115,16 +115,3 @@ export class Me {
   /** Signs out for good: the keys, the chats and the outbox on this device are gone. */
   async forget() { await this.keep.wipe(); this.device = this.approval = null; }
 }
-
-/** What a wallet must check before it shows a device request. Gives the clean fields, or null. */
-export function readRequest(q) {
-  if (!q || typeof q !== 'object' || q.v !== 1 || q.ask !== 'social.device.add') return null;
-  if (!/^[A-Za-z0-9_-]{87}$/.test(q.dev || '') || !/^[A-Za-z0-9_-]{43}$/.test(q.msg || '')) return null;
-  if (!Number.isInteger(q.days) || q.days < 1 || q.days * 86400 > MAX_DEVICE) return null;
-  return { dev: q.dev, msg: q.msg, days: q.days };
-}
-/** The record a wallet signs for it. */
-export async function approvalFor(rules, address, q, now = clock()) {
-  return { v: 1, action: 'social.device.add', id: await rules.identity(address), by: address, dev: q.dev, msg: q.msg, ts: now, exp: now + q.days * 86400 };
-}
-export { AHEAD };
