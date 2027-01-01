@@ -1,0 +1,21 @@
+[package]
+name = "dsocial-rules"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "ÐSocial rules, version 1: checks records, events and drops, who controls an identity and which events count."
+
+# No outside packages on purpose. Strict JSON, hashing, addresses and Dogecoin signatures come from our own ÐWorld engine.
+[dependencies]
+dworld = { path = "../../../world" }
+
+[lib]
+name = "dsocial_rules"
+
+[[bin]]
+name = "dsocial-rules"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+overflow-checks = true
