@@ -1,0 +1,304 @@
+{
+ "about": "ÐWeb site lists (version 1). Checked against the gateway and ÐWallet.",
+ "sites": [
+  {
+   "name": "plain",
+   "ok": true,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "no title",
+   "ok": true,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "unknown keys are ignored",
+   "ok": true,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}, \"colour\": \"gold\"}"
+  },
+  {
+   "name": "with an earlier version",
+   "ok": true,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}, \"prev\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}"
+  },
+  {
+   "name": "letters of any language",
+   "ok": true,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/메뉴/ñ.html\", \"map\": {\"/메뉴/ñ.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/메뉴/ñ.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "256 bytes",
+   "ok": true,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"map\": {\"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "title of 100 emoji",
+   "ok": true,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕🐕\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "other kind",
+   "ok": false,
+   "text": "{\"p\": \"dns\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "list",
+   "ok": false,
+   "text": "[1]"
+  },
+  {
+   "name": "text",
+   "ok": false,
+   "text": "hello"
+  },
+  {
+   "name": "empty",
+   "ok": false,
+   "text": ""
+  },
+  {
+   "name": "cut short",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd"
+  },
+  {
+   "name": "later version",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 2, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "version as text",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": \"1\", \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "no files",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {}, \"sha256\": {}}"
+  },
+  {
+   "name": "map is a list",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": [], \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "hash missing",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "hash for a file that isn't there",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/x\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "capital letters in an id",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "id of a second one",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai1\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "id with a line end",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\\n\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "hash with a line end",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\\n\"}}"
+  },
+  {
+   "name": "hash too short",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\"}}"
+  },
+  {
+   "name": "id is a number",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": 5}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "no slash",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"index.html\", \"map\": {\"index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "up a folder",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/a/../b\", \"map\": {\"/a/../b\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/a/../b\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "dot",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/./b\", \"map\": {\"/./b\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/./b\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "two slashes",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"//evil.example/x\", \"map\": {\"//evil.example/x\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"//evil.example/x\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "question mark",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/a?b\", \"map\": {\"/a?b\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/a?b\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "hash sign",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/a#b\", \"map\": {\"/a#b\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/a#b\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "percent",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/a%2fb\", \"map\": {\"/a%2fb\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/a%2fb\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "backslash",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/a\\\\b\", \"map\": {\"/a\\\\b\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/a\\\\b\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "space",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/a b\", \"map\": {\"/a b\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/a b\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "control",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/a\\u0000b\", \"map\": {\"/a\\u0000b\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/a\\u0000b\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "unusual space",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/a b\", \"map\": {\"/a b\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/a b\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "257 bytes",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"map\": {\"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\"}, \"sha256\": {\"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "first page missing",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/nope.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "no entry",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "title too long",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "title a number",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": 5, \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}"
+  },
+  {
+   "name": "bad prev",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}, \"prev\": \"x\"}"
+  },
+  {
+   "name": "prev empty",
+   "ok": false,
+   "text": "{\"p\": \"dweb\", \"v\": 1, \"title\": \"Maria\", \"entry\": \"/index.html\", \"map\": {\"/index.html\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0\", \"/menu.html\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0\", \"/shop/index.html\": \"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0\"}, \"sha256\": {\"/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/menu.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"/shop/index.html\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}, \"prev\": \"\"}"
+  }
+ ],
+ "lookups": {
+  "site": {
+   "p": "dweb",
+   "v": 1,
+   "title": "Maria",
+   "entry": "/index.html",
+   "map": {
+    "/index.html": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+    "/menu.html": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbi0",
+    "/shop/index.html": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccci0"
+   },
+   "sha256": {
+    "/index.html": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "/menu.html": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "/shop/index.html": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+   }
+  },
+  "cases": [
+   [
+    "/",
+    "/index.html",
+    null
+   ],
+   [
+    "/index.html",
+    "/index.html",
+    null
+   ],
+   [
+    "/menu",
+    "/menu.html",
+    null
+   ],
+   [
+    "/menu.html",
+    "/menu.html",
+    null
+   ],
+   [
+    "/menu/",
+    null,
+    "/menu"
+   ],
+   [
+    "/shop/",
+    "/shop/index.html",
+    null
+   ],
+   [
+    "/shop",
+    null,
+    "/shop/"
+   ],
+   [
+    "/nope",
+    null,
+    null
+   ],
+   [
+    "/Menu",
+    null,
+    null
+   ],
+   [
+    "/shop/nope",
+    null,
+    null
+   ],
+   [
+    "/index",
+    "/index.html",
+    null
+   ]
+  ]
+ },
+ "codes": [
+  [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaai0",
+   "vkvkvkvkvkvkvkvkvkvkvkvkvkvkvkvkvkvkvkvkvkvkvkvkvkva"
+  ],
+  [
+   "0000000000000000000000000000000000000000000000000000000000000000i0",
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  [
+   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefi0",
+   "aerukz4jvpg66ajdivtytk6n54asgrlhrgv433ybencwpcnlzxxq"
+  ]
+ ]
+}

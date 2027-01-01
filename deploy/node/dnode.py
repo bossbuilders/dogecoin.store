@@ -39,10 +39,10 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.6.1"
+VERSION = "1.9.0"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
-PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
+PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|api/v1/names/(?:addresses/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}|[a-z0-9-]{1,63}\.(?:doge|dogecoin))|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
 MAX_BODY = 4 * 1024 * 1024
 
 

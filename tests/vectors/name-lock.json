@@ -1,0 +1,40 @@
+{
+  "spec": "committed-envelope",
+  "vectors": [
+    {
+      "name": "plain name (all pushes literal or hashed mime)",
+      "pubkey": "021111111111111111111111111111111111111111111111111111111111111111",
+      "pushes_hex": [
+        "6f7264",
+        "01",
+        "746578742f706c61696e3b636861727365743d7574662d38",
+        "",
+        "7361746f7368692e646f6765"
+      ],
+      "redeem_hex": "21021111111111111111111111111111111111111111111111111111111111111111ad0c7361746f7368692e646f6765880088a91453703d3bf50b7cf48fe30e0d3c641ef2cfd5e369885188036f72648851",
+      "p2sh_hash160": "cfe09e0a8383c1736dcc31d4e28e31fb370ba19b"
+    },
+    {
+      "name": "json register (hashed body)",
+      "pubkey": "021111111111111111111111111111111111111111111111111111111111111111",
+      "pushes_hex": [
+        "6f7264",
+        "01",
+        "6170706c69636174696f6e2f6a736f6e",
+        "",
+        "7b2270223a22646e73222c226f70223a22726567222c226e616d65223a227361746f7368692e646f6765222c22626974776f726b63223a2230303030227d"
+      ],
+      "redeem_hex": "21021111111111111111111111111111111111111111111111111111111111111111ada91411bf4ae1a4fe0de25a1278592534e879400bc435880088106170706c69636174696f6e2f6a736f6e885188036f72648851",
+      "p2sh_hash160": "ffd9a58605b3019886116c14e02d656bbb891d24"
+    }
+  ],
+  "not_bound": [
+    {
+      "name": "classic doginals.js lock",
+      "redeem": "<pubkey33> OP_CHECKSIGVERIFY OP_DROP OP_DROP OP_DROP OP_DROP OP_DROP OP_TRUE"
+    },
+    { "name": "one push changed after the commit", "note": "redeem from vector 1, body push `elonmusk.doge`" },
+    { "name": "extra push before ord", "note": "push count no longer matches the redeem" },
+    { "name": "trailing opcode after OP_TRUE", "note": "redeem must end at OP_TRUE" }
+  ]
+}

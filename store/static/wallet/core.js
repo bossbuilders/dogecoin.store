@@ -217,7 +217,7 @@ const smallOuts = (vout) => vout.filter((o) => o.value < DUST && o.script[0] !==
 // nothing, or (indexer unavailable) when it is large enough that it can't be an inscription coin.
 export const SAFE_UNKNOWN_MIN = KOINU;         // 1 DOGE
 export function spendable(u) {
-  if (u.inscriptions === true || u.dunes === true || u.disputed) return false;   // Dunes tokens would go to whoever is paid
+  if (u.inscriptions === true || u.dunes === true || u.disputed || u.reserved) return false;   // Dunes tokens would go to whoever is paid
   if (u.inscriptions === false && u.dunes !== null) return true;
   return BigInt(u.koinu) >= SAFE_UNKNOWN_MIN;                                // null: nobody could tell
 }
@@ -563,14 +563,41 @@ export function inscriptionPieces(contentType, data) {
   return partials;
 }
 
+// What a script leaves on the stack: its pushes, in order.
+export function stackOf(s) {
+  const out = [];
+  for (let i = 0; i < s.length;) {
+    const op = s[i++];
+    if (op === 0) out.push(new Uint8Array(0));
+    else if (op >= 0x51 && op <= 0x60) out.push(Uint8Array.of(op - 0x50));
+    else if (op < 0x4c) { out.push(s.slice(i, i + op)); i += op; }
+    else if (op === 0x4c) { const l = s[i]; out.push(s.slice(i + 1, i + 1 + l)); i += 1 + l; }
+    else if (op === 0x4d) { const l = s[i] | (s[i + 1] << 8); out.push(s.slice(i + 2, i + 2 + l)); i += 2 + l; }
+    else throw new Error('unexpected opcode');
+  }
+  return out;
+}
+// The usual lock doesn't say what will be written, so whoever passes the second transaction on could change it. This one fixes
+// every byte (github.com/jonheaven/dns, committed-envelope.md): the content is settled, and has its place in line, from the first
+// transaction on. Used for names and for what their holders say about them.
+export async function fixedLock(pub, pushes) {
+  const checks = await Promise.all(stackOf(concat(...pushes)).reverse().map(async (d) => {
+    if (d.length > 20) return concat([OPC.HASH160], push(await hash160(d)), [0x88]);
+    return concat(d.length === 1 && d[0] >= 1 && d[0] <= 16 ? [0x50 + d[0]] : d.length === 1 && d[0] === 0x81 ? [0x4f] : d.length ? push(d) : [0], [0x88]);
+  }));
+  const lock = concat(push(pub), [OPC.CHECKSIGVERIFY], ...checks, [OPC.TRUE]);
+  if (lock.length > 255) throw new Error('That’s too long for a name’s record.');          // longer ones are misread by Doginals indexers
+  return lock;
+}
+
 // The price for one inscription of this size, or null when it's bigger than the last tier. prices: [[up to bytes, koinu], ...]
 export const flatPrice = (prices, size) => { const t = (prices || []).find(([max]) => size <= max); return t ? BigInt(t[1]) : null; };
 
-function inscriptionFees(contentType, data, feePerKb) {
+function inscriptionFees(contentType, data, feePerKb, lockLen = null) {       // lockLen: for a lock that isn't the usual one
   const partials = inscriptionPieces(contentType, data);
   if (partials.length + 1 > INSCRIBE.maxTxs) throw new Error('That file is too big to inscribe in one go.');
   // sizes: tx k spends the P2SH coin of tx k-1 (its scriptSig = previous partial + signature + previous lock: key, checks, drops)
-  const unlockLen = (k) => partials[k].reduce((a, c) => a + c.length, 0) + 74 + push(new Uint8Array(34 + 1 + partials[k].length + 1)).length;
+  const unlockLen = (k) => partials[k].reduce((a, c) => a + c.length, 0) + 74 + push(new Uint8Array(lockLen ?? 34 + 1 + partials[k].length + 1)).length;
   const sizeOf = (k, nFund, sf) => 10 + nFund * 148 + (k > 0 ? 41 + 3 + unlockLen(k - 1) : 0) + 32 + 34 + (k === 0 && sf ? 34 : 0);
   const n = partials.length + 1;
   const feeOf = (k, nFund, sf) => relayFee(sizeOf(k, nFund, sf), 1, feePerKb);
@@ -599,11 +626,15 @@ export function inscriptionQuote({ contentType, data, storeFee = null, feePerKb 
 // about 1.6 minutes a wait when blocks come once a minute on average. `txCounts`: the files, sent one after another.
 export const inscribeMinutes = (txCounts) => Math.ceil(1 + 1.6 * txCounts.reduce((a, n) => a + Math.max(0, Math.ceil(n / INSCRIBE.perBlock) - 1), 0));
 
-export async function buildInscription({ key, utxos, to, contentType, data, feePerKb = FEE_PER_KB, storeFee = null }) {
+// lockKey: lock with this key instead, in the way that fixes every byte (small content only).
+export async function buildInscription({ key, utxos, to, contentType, data, feePerKb = FEE_PER_KB, storeFee = null, lockKey = null }) {
   data = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (data.length > INSCRIBE.maxBytes) throw new Error(`Files up to ${INSCRIBE.maxBytes / 1000} KB.`);
-  const fees_ = inscriptionFees(contentType, data, feePerKb), { partials, n } = fees_;
-  const locks = partials.map((p) => concat(push(key.pub), [OPC.CHECKSIGVERIFY], ...p.map(() => [OPC.DROP]), [OPC.TRUE]));
+  const pieces = lockKey ? inscriptionPieces(contentType, data) : null;
+  if (pieces && pieces.length !== 1) throw new Error('That’s too long for a name’s record.');
+  const fixed = pieces && await fixedLock(lockKey.pub, pieces[0]);
+  const fees_ = inscriptionFees(contentType, data, feePerKb, fixed?.length), { partials, n } = fees_;
+  const locks = fixed ? [fixed] : partials.map((p) => concat(push(key.pub), [OPC.CHECKSIGVERIFY], ...p.map(() => [OPC.DROP]), [OPC.TRUE]));
   const p2sh = await Promise.all(locks.map(async (l) => concat([OPC.HASH160], push(await hash160(l)), [OPC.EQUAL])));
   const toScript = await scriptFor(to), change = await scriptFor(key.address);
   // Every extra coin spent costs a little more. With a flat price that comes out of the store's part, not the customer's.
@@ -630,7 +661,7 @@ export async function buildInscription({ key, utxos, to, contentType, data, feeP
     for (let i = off; i < vin.length; i++) await signInput(tx, i, key);
     if (k > 0) {
       const h = await sighash(tx, 0, locks[k - 1]);
-      const der = await secp.sign(h, key.priv, { canonical: true, der: true });
+      const der = await secp.sign(h, (lockKey || key).priv, { canonical: true, der: true });
       tx.vin[0].script = concat(...partials[k - 1], push(concat(der, [SIGHASH.ALL])), push(locks[k - 1]));
     }
     const raw = serialize(tx);
@@ -644,20 +675,7 @@ export async function buildInscription({ key, utxos, to, contentType, data, feeP
 // Read the content back out of a built inscription chain (used to double-check before sending).
 export function readInscription(hexes) {
   const items = [];
-  for (const h of hexes.slice(1)) {
-    const s = parseTx(h).vin[0].script;
-    const pushes = [];
-    for (let i = 0; i < s.length;) {
-      const op = s[i++];
-      if (op === 0) pushes.push(new Uint8Array(0));
-      else if (op >= 0x51 && op <= 0x60) pushes.push(Uint8Array.of(op - 0x50));
-      else if (op < 0x4c) { pushes.push(s.slice(i, i + op)); i += op; }
-      else if (op === 0x4c) { const l = s[i]; pushes.push(s.slice(i + 1, i + 1 + l)); i += 1 + l; }
-      else if (op === 0x4d) { const l = s[i] | (s[i + 1] << 8); pushes.push(s.slice(i + 2, i + 2 + l)); i += 2 + l; }
-      else throw new Error('unexpected opcode');
-    }
-    items.push(...pushes.slice(0, -2));                          // drop the signature and the lock script
-  }
+  for (const h of hexes.slice(1)) items.push(...stackOf(parseTx(h).vin[0].script).slice(0, -2));      // without the signature and the lock script
   if (new TextDecoder().decode(items[0]) !== 'ord') throw new Error('not an inscription');
   const ctype = new TextDecoder().decode(items[2]);
   const parts = [];

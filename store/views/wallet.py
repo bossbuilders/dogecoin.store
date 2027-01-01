@@ -7,10 +7,11 @@ can reach it. Shop pages talk to it through a popup (connect) that only answers 
 import hashlib
 import json
 import hmac
+import re
 
 from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for)
 
-from .. import doginals, money, onchain, settings, tokens, trades, treasury, walletchain
+from .. import doginals, money, names, onchain, settings, tokens, trades, treasury, walletchain
 from .. import wallet as W
 from ..chain import ChainError
 from ..db import execute, now, query
@@ -77,6 +78,8 @@ def _host():
 def _headers(resp):
     # Doginal pictures come from the store's own content address (sandboxed there), never from the wallet's.
     resp.headers["Content-Security-Policy"] = WALLET_CSP.replace("img-src 'self' data: blob:", "img-src 'self' data: blob: " + " ".join(store_origins()))
+    if request.endpoint == "wallet.app_page" and _dweb():      # to collect a shop's orders, and to read back its own sites
+        resp.headers["Content-Security-Policy"] = resp.headers["Content-Security-Policy"].replace("connect-src 'self'", "connect-src 'self' " + " ".join(_gateways("dweb_gateway", "dweb_more")))
     resp.headers["Cache-Control"] = "no-store"
     # The approval popup must keep its link to the shop page that opened it (to answer it), so only the main
     # wallet page cuts ties with other windows.
@@ -96,11 +99,34 @@ def _tokens_open():
     return _open() and (tokens.enabled() or session.get("wallet_preview") or (current_user() and current_user()["role"] == "admin"))
 
 
+def _dweb():
+    """ÐWeb's gateway address ('' if none is set), or None when publishing isn't open to this visitor."""
+    from .. import settings
+    if not _open() or not (settings.get("dweb_enabled") or session.get("wallet_preview") or (current_user() and current_user()["role"] == "admin")):
+        return None
+    return next(iter(_gateways("dweb_gateway")), "")
+
+
+def _gateways(*which):
+    urls = [u.strip().rstrip("/") for k in which for u in settings.get(k).split(",")]
+    return [u for u in urls if re.fullmatch(r"https://[a-z0-9.-]+(:\d+)?|http://[a-z0-9.-]*localhost(:\d+)?", u)]
+
+
+def _site_ai():
+    from .. import sitemaker
+    return bool(_dweb() is not None and settings.get("dogeai_enabled") and (sitemaker.enabled() or (current_user() and current_user()["role"] == "admin")))
+
+
+def _names_open():
+    return bool(_open() and (names.enabled() or session.get("wallet_preview") or (current_user() and current_user()["role"] == "admin")))
+
+
 def _ctx(**kw):
     from .. import actionfees
     fee = actionfees.required("inscribe")
     return dict(csrf=csrf_token(), is_open=_open(), limits=W.limits(), store_origins=store_origins(), market_open=_market_open(),
                 indexer=bool(current_app.config.get("DOGINALS_INDEXER_URL")),
+                dweb=_dweb(), site_ai=_site_ai(), gateways=" ".join(_gateways("dweb_gateway", "dweb_more")) if _dweb() else "", names_open=_names_open(),
                 ins_fee_koinu=str(fee[0]) if fee else "0", ins_fee_to=fee[1] if fee else "",
                 ins_fee_doge=money.doge_str(fee[0]) if fee else "0", ins_prices=[[m, str(k)] for m, k in actionfees.inscribe_prices()],
                 ins_to=actionfees.address() or "", ins_notice=actionfees.INSCRIBE_NOTICE, **kw)
@@ -231,6 +257,40 @@ def api_tokens():
     if got is None:
         return jsonify(ok=False, error="Token balances can't be confirmed right now. Your tokens are safe; try again in a few minutes."), 503
     return jsonify(ok=True, address=address, **got)
+
+
+@bp.post("/api/site-draft")
+def api_site_draft():
+    """DogeAI fills in the website form. It publishes nothing and changes nothing here."""
+    from .. import dogeai, sitemaker
+    if not _site_ai():
+        return jsonify(ok=False, error="DogeAI doesn't make websites here yet."), 403
+    rate_limit("site_ai")
+    b = request.get_json(silent=True)
+    b = b if isinstance(b, dict) else {}
+    try:
+        page, left_out = sitemaker.draft(b.get("say"), b.get("now"), (current_user() or {"id": None})["id"])
+    except dogeai.DogeAIError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, page=page, left_out=left_out)
+
+
+@bp.get("/api/names")
+@bp.get("/api/names/<name>")
+def api_names(name=None):
+    """One name, or every name on an address. Never guesses: 503 when it can't be sure."""
+    if not _names_open():
+        return jsonify(ok=False, error="Names aren't open in ÐWallet yet."), 403
+    address = (request.args.get("address") or "").strip()
+    if name is None and not is_address(address):
+        return jsonify(ok=False, error="Not a Dogecoin address."), 400
+    if name is not None and not names.normal(name):
+        return jsonify(ok=False, error="A name is letters, numbers and dashes, then .doge or .dogecoin."), 400
+    rate_limit("wallet_coins")
+    got = names.held_by(address) if name is None else names.look_up(name)
+    if got is None:
+        return jsonify(ok=False, error="Names can't be checked right now. Try again in a few minutes."), 503
+    return jsonify(ok=True, names=got) if name is None else jsonify(ok=True, **got)
 
 
 @bp.get("/api/doginals")

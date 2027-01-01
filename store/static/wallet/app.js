@@ -3,13 +3,23 @@ import * as W from './core.js';
 import * as V from './vault.js';
 import * as A from './asset.js';
 import * as T from './tokens.js';
+import * as S from './site.js';
+import * as N from './names.js';
+import * as O from './orders.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'tinvite', 'treasury', 'token'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'tinvite', 'treasury', 'token', 'site', 'names', 'name', 'order'];
 let keys = null, idle = 0, pending = null, adding = false;
 
-function show(v) { for (const x of views) $('#v-' + x).classList.toggle('hidden', x !== v); msg(''); window.scrollTo(0, 0); }
+// The warning before an inscription is one card. It moves to whichever screen is about to make one, and is ticked there again.
+const NOTICE_AT = { inscribe: '#in-notice-at', site: '#st-notice-at', names: '#nm-notice-at', name: '#nm-one-notice-at' };
+function show(v) {
+  const at = NOTICE_AT[v] && $(NOTICE_AT[v]);
+  if (at) { at.append($('#in-notice')); askAgain(); }
+  for (const x of views) $('#v-' + x)?.classList.toggle('hidden', x !== v);
+  msg(''); window.scrollTo(0, 0);
+}
 function msg(t, err = false) { const m = $('#msg'); m.textContent = t; m.classList.toggle('err', err); }
 const doge = (k) => `Ð ${Number(W.fromKoinu(k)).toLocaleString(undefined, { maximumFractionDigits: 8 })}`;
 async function busy(btn, fn) {
@@ -132,6 +142,9 @@ async function home() {
       $('#v-ins').textContent = sv.ins ? `${sv.ins} Doginal${sv.ins > 1 ? 's' : ''} in your vault` : 'No Doginals found yet.';
     }
   } catch (e) { msg(e.message, true); }
+  S.refresh().catch(() => {});
+  O.refresh().catch((e) => { $('#h-orders-note').textContent = e.message; });
+  N.refresh().then(() => N.step()).catch(() => {});
   T.refresh().catch(() => {});                                                // after the coins: that's when a disagreement would show
   loadDoginals();
 }
@@ -155,18 +168,18 @@ $('#h-send').addEventListener('click', () => { show('send'); $('#s-to').focus();
 $('#s-cancel').addEventListener('click', () => { show('home'); });
 $('#s-review').addEventListener('click', (e) => busy(e.target, async () => {
   const link = V.parsePayUri($('#s-to').value); if (link) { $('#s-to').value = link.address; if (link.amount && !$('#s-amt').value) $('#s-amt').value = link.amount; }
-  const to = await payee($('#s-to').value.trim());
+  const name = await N.resolve($('#s-to').value), to = name ? name.address : await payee($('#s-to').value.trim());
   if (to === keys.spend.address) throw new Error('That’s this wallet’s own address.');
   const koinu = W.toKoinu($('#s-amt').value);
   const p = await V.pay(keys, { to, koinu, feePerKb: BigInt($('#s-fee').value) });
   const max = BigInt(p.limits.max_send_koinu || 0), daily = BigInt(p.limits.daily_koinu || 0);
   if (max && koinu > max) throw new Error(`Payments are limited to ${doge(max)} for now.`);
   if (daily && BigInt(p.sentToday) + koinu > daily) throw new Error(`Daily limit: ${doge(daily)}.`);
-  pending = p;
+  pending = p; p.to = to; p.name = name?.name || null;
   $('#cf-sum').innerHTML = '';
-  const who = V.contacts().find((c) => c.address === to), warn = await checkAddress(to);
+  const who = V.contacts().find((c) => c.address === to), warn = name ? { text: name.warn, bad: name.bad } : await checkAddress(to);
   $('#cf-warn').textContent = warn.text; $('#cf-warn').classList.toggle('hidden', !warn.text); $('#cf-warn').classList.toggle('bad', warn.bad);
-  for (const [k, v] of [['To', who ? `${who.name} (${to})` : to], ['Amount', doge(koinu) + fiatText(koinu, ' ≈ ')], ['Network fee', doge(p.built.fee) + fiatText(p.built.fee, ' ≈ ')], ['Total', doge(koinu + p.built.fee) + fiatText(koinu + p.built.fee, ' ≈ ')]]) {
+  for (const [k, v] of [['To', name ? `${name.name} (${to})` : who ? `${who.name} (${to})` : to], ['Amount', doge(koinu) + fiatText(koinu, ' ≈ ')], ['Network fee', doge(p.built.fee) + fiatText(p.built.fee, ' ≈ ')], ['Total', doge(koinu + p.built.fee) + fiatText(koinu + p.built.fee, ' ≈ ')]]) {
     const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; $('#cf-sum').append(dt, dd);
   }
   show('confirm');
@@ -175,10 +188,10 @@ $('#cf-back').addEventListener('click', () => { pending = null; show('send'); })
 $('#cf-go').addEventListener('click', (e) => busy(e.target, async () => {
   if (!pending) return;
   const r = await V.send(pending.built.hex, pending.own, 'Sent DOGE');
-  const to = $('#s-to').value.trim();
-  V.markSent(to);
+  const { to, name } = pending;
+  V.markSent(to); if (name) N.paid(name, to);
   pending = null; $('#s-to').value = $('#s-amt').value = '';
-  if (!V.contacts().some((c) => c.address === to)) { const name = prompt('Save this address as a contact? Type a name, or leave empty.'); if (name && name.trim()) V.saveContact(name.trim(), to); }
+  if (!name && !V.contacts().some((c) => c.address === to)) { const name = prompt('Save this address as a contact? Type a name, or leave empty.'); if (name && name.trim()) V.saveContact(name.trim(), to); }
   $('#d-txid').textContent = r.txid; $('#d-link').href = V.explorer(r.txid);
   show('done');
 }));
@@ -228,7 +241,7 @@ async function loadDoginals() {
 }
 
 const amountOf = (it) => `${it.transfer.amount} ${it.transfer.ticker}`;
-const carries = (it) => [it.transfer ? `Sending this moves ${amountOf(it)}.` : '', it.dunes?.length ? `This coin also holds Dunes (${it.dunes.join(', ')}). They go with it.` : ''].filter(Boolean).join(' ');
+const carries = (it) => [N.nameOf(it.id) ? `This is the name ${N.nameOf(it.id)}. Whoever has it owns the name, and what it points at is forgotten when it goes to someone else.` : '', it.transfer ? `Sending this moves ${amountOf(it)}.` : '', it.dunes?.length ? `This coin also holds Dunes (${it.dunes.join(', ')}). They go with it.` : ''].filter(Boolean).join(' ');
 function openDoginal(it) {
   current = it; show('doginal');
   $('#dd-art').innerHTML = art(it);
@@ -596,7 +609,7 @@ const gate = () => { $('#in-go').disabled = !$('#in-agree').checked; };
 function showNotice() {
   for (const l of ['fr', 'en']) $(`#in-notice-${l}`).classList.toggle('hidden', l !== noticeLang);
   for (const b of document.querySelectorAll('[data-in-lang]')) b.setAttribute('aria-pressed', String(b.dataset.inLang === noticeLang));
-  for (const l of document.querySelectorAll('[data-in-private]')) l.classList.toggle('hidden', !$('#in-private').checked);
+  for (const l of document.querySelectorAll('[data-in-private]')) l.classList.toggle('hidden', !$('#in-private').checked || !$('#v-inscribe').contains(l));
   $('#in-agree-t').textContent = $('#in-agree-t').dataset[noticeLang]; $('#in-agree-t').lang = noticeLang;
 }
 function askAgain() { $('#in-agree').checked = false; showNotice(); gate(); }      // a new choice of files needs a new tick
@@ -1570,6 +1583,9 @@ $('#tr2-propose').addEventListener('click', (e) => busy(e.target, async () => {
   await openTreasury(t.id); msg(t.m > 1 ? `Proposed and signed. It needs ${t.m - 1} more signature${t.m > 2 ? 's' : ''}.` : 'Proposed and signed. Send it when ready.');
 }));
 
+S.setup({ keys: () => keys, show, home, msg, doge, busy, insPrice, agreed, askAgain, own: myAddrs, gateway: main.dataset.gateway || '' });
+O.setup({ keys: () => keys, show, home, msg, busy, sites: S.sites, gateways: (main.dataset.gateways || '').split(' ').filter(Boolean) });
+N.setup({ keys: () => keys, show, home, msg, doge, busy, insPrice, agreed, askAgain, own: myAddrs, sites: S.sites, gateway: main.dataset.gateway || '' });
 T.setup({ keys: () => keys, show, home, msg, doge, busy, insPrice, sendChain, checkAddress, own: myAddrs,
   sent: (id) => { $('#d-txid').textContent = id; $('#d-link').href = V.explorer(id); show('done'); } });
 start();
