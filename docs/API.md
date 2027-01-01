@@ -62,3 +62,18 @@ BossOS can use it to link an OG Wallet payment to the order once OG Wallet check
 * `POST /api/v1/integrations/bossos/order-pay-request`: server-to-server, signed. Creates an OG Wallet **To Sign** payment request on BossOS for an order (`store.order.pay` action), with the order's BossPay intent and `BUY|H:` proof.
 * `POST /api/v1/integrations/bossos/rewards`: reports verified purchases to ÐQuests / OG Points for approved promotions. No token-value promises.
 * Merchant API (API keys, scoped to a seller): products, inventory, orders, fulfillment.
+
+## Payouts to people in a revenue split
+
+Sellers pay from their own wallet and paste the transaction ID at `/sell/payouts`. `store/payoutproof.py` reads the transaction's
+own bytes (own node, then Ðnodes, then BlockCypher; hashed, so none of them can change who paid):
+
+| Status | When | Counts as paid |
+| --- | --- | --- |
+| `proven` | Every coin was spent by a wallet the seller has signed for: sign-in wallet, linked addresses, or their shop's shared wallet | Yes |
+| `unproven` | Real money to the earner, but the sender isn't shown to be the seller (an exchange, for example) | No |
+| `confirmed` | Unproven, and the earner confirmed it on `/account/earnings` | Yes |
+| `earlier` | Recorded before this check existed | Yes |
+
+All need 6 confirmations. Whether a transaction is in a block, and when it was first seen, still comes from `STORE_CHAIN_ADAPTERS`
+(BlockCypher unless it's set to `rpc` or `blockcypher,rpc`).

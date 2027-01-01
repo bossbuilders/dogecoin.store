@@ -195,6 +195,45 @@ def tx_chain(txid):
     return d
 
 
+def raw_tx(txid):
+    """One transaction's bytes: from our own node, then Ðnodes, then the explorer. Hashed here, so none of them can alter it."""
+    from .onchain import dsha
+    c = current_app.config
+
+    def good(raw):
+        return raw if raw and dsha(raw)[::-1].hex() == txid else None
+    if c["CHAIN_ADAPTERS"] == "fake":
+        raw = good(bytes.fromhex(c.get("FAKE_RAW_TXS", {}).get(txid, "")))
+        if not raw:
+            raise ChainError("no fake transaction")
+        return raw
+    if c.get("DOGE_RPC_URL"):
+        try:
+            raw = good(bytes.fromhex(DogecoinRPC()._call("getrawtransaction", [txid])))
+            if raw:
+                return raw
+        except (ChainError, TypeError, ValueError):
+            pass
+    try:
+        from . import assets, network
+        if network.enabled():
+            raw = good(assets._Txs()(txid))
+            if raw:
+                return raw
+    except (assets.AssetError, ChainError):
+        pass
+    tok = c.get("BLOCKCYPHER_TOKEN")
+    try:
+        r = requests.get(f"https://api.blockcypher.com/v1/doge/main/txs/{txid}", timeout=c["CHAIN_TIMEOUT"],
+                         params={"includeHex": "true", "limit": 1, **({"token": tok} if tok else {})})
+        raw = good(bytes.fromhex(r.json()["hex"])) if r.status_code == 200 else None
+        if raw:
+            return raw
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        pass
+    raise ChainError("Couldn't read that transaction right now. Try again in a minute.")
+
+
 class FakeChain:
     """Test adapter: outputs come from app.config['FAKE_CHAIN'][address]."""
     name = "fake"

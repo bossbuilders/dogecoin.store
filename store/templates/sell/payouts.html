@@ -1,7 +1,8 @@
-{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% block atitle %}Payouts{% endblock %}
+{% extends "admin/base.html" %}{% import "_macros.html" as m with context %}{% from "_payout_proof.html" import proof %}{% block atitle %}Payouts{% endblock %}
 {% block admin %}
 <h1>Payouts (ÐTag)</h1>
 <p class="muted">What {{ s.name }} owes the people in its revenue splits. Pay them from your own wallet (OG Wallet can send to several addresses in one transaction), then paste the transaction ID here. The store checks it on the blockchain and records what each address received.</p>
+<p class="small muted">A payout counts when all of it came from a wallet you've signed for here{% if wallets %}: {% for w in wallets %}<code>{{ w }}</code>{{ ', ' if not loop.last }}{% endfor %}{% else %}. You haven't linked one yet: do that in your account first{% endif %}. If you pay from anywhere else, such as an exchange, the person you paid has to confirm it.</p>
 <dl class="tj-stats"><div><dt>Owed in total</dt><dd>Ð{{ owed_total|doge }}</dd></div><div><dt>People</dt><dd>{{ rows|selectattr('owed')|list|length }}</dd></div><div><dt>Held for groups with no members</dt><dd>Ð{{ unassigned|sum(attribute='amount')|doge }}</dd></div></dl>
 <div class="scroll"><table class="tbl"><tr><th>Address</th><th class="num">Earned</th><th class="num">Paid</th><th class="num">Owed</th><th></th></tr>
 {% for r in rows %}<tr><td><code>{{ r.address }}</code></td><td class="num">{{ r.earned|doge }}</td><td class="num">{{ r.paid|doge }}</td><td class="num"><b>{{ r.owed|doge }}</b></td>
@@ -13,5 +14,8 @@
   <div class="field"><label for="txid">Transaction ID of your payout</label><input id="txid" name="txid" spellcheck="false" autocapitalize="off" placeholder="64 characters" required></div>
   <button class="btn">Check and record payout</button>
 </form>
+{% if payouts %}<h3 class="section-h">Recorded payouts</h3>
+<div class="scroll"><table class="tbl"><tr><th>When</th><th>To</th><th class="num">Ð</th><th>Transaction</th><th>Status</th></tr>
+{% for p in payouts %}<tr><td>{{ p.created_at|when }}</td><td><code>{{ p.address }}</code></td><td class="num">{{ p.amount_koinu|doge }}</td><td><code>{{ p.txid[:12] }}…</code></td><td>{{ proof(p.proof) }}</td></tr>{% endfor %}</table></div>{% endif %}
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/copy.js') }}"></script>{% endblock %}

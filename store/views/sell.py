@@ -219,15 +219,20 @@ def payouts_page(seller, back_endpoint):
     from .. import chain, splits
     if request.method == "POST":
         try:
-            found = splits.record_payout(seller["id"], request.form.get("txid"), current_user()["id"])
+            found, proof = splits.record_payout(seller["id"], request.form.get("txid"), current_user()["id"])
         except (splits.SplitError, chain.ChainError) as e:
             flash(str(e), "err")
         else:
-            audit("splits.payout", "seller", seller["id"], txid=request.form.get("txid"), outputs=len(found))
-            flash(f"Payout recorded for {len(found)} address(es).", "ok")
+            audit("splits.payout", "seller", seller["id"], txid=request.form.get("txid"), outputs=len(found), proof=proof)
+            if proof == "proven":
+                flash(f"Payout recorded for {len(found)} address(es).", "ok")
+            else:
+                flash("The payment is real, but it didn't come from a wallet you've signed for here, so it isn't counted yet. It counts when the "
+                      "person you paid confirms it on their earnings page, or when you link that wallet and record it again.", "err")
         return redirect(url_for(back_endpoint))
     rows, unassigned = splits.ledger(seller["id"])
-    return render_template("sell/payouts.html", s=seller, rows=rows, unassigned=unassigned,
+    from .. import payoutproof
+    return render_template("sell/payouts.html", s=seller, payouts=splits.payouts(seller["id"]), wallets=sorted(payoutproof.seller_addresses(seller)), rows=rows, unassigned=unassigned,
                            owed_total=sum(r["owed"] for r in rows), og_send="https://bossbuilders.ca/wallet/hub#wallet-send")
 
 
