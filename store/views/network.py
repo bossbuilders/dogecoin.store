@@ -135,6 +135,27 @@ def api_media_nodes():
     return r
 
 
+@bp.post("/api/v1/media-nodes/members")
+def api_media_members():
+    """The members list for ÐMedia: coordinator addresses included. Only for a request signed by a trusted Ðnode
+    (Dnode-Signed-v1) or by a registered app's key (Dmedia-App-v1, for LiveÐ). Never cached, never public."""
+    if not _open():
+        abort(404)
+    rate_limit("dnode_api")
+    try:
+        if request.headers.get("X-Dmedia-App"):
+            dnode_auth.require_app(_base(), network.media_apps())
+        else:
+            node, _ = dnode_auth.require_node(_base())
+            if not node["trusted"]:
+                raise dnode_auth.AuthError("Only trusted nodes get this list.")
+    except dnode_auth.AuthError as e:
+        return jsonify(ok=False, error=str(e), time=int(time.time())), 401
+    r = jsonify(network.media_members_directory())
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
 @bp.post("/api/v1/offer")
 @node_api
 def api_offer(node, b):

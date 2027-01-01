@@ -35,6 +35,24 @@ python3 ~/.dnode/dnode.py share --media yes      # the agent then starts and wat
   key (`Dnode-Media-v1\n` + text). The anchor reads it every minute (`DMEDIA_NODES_URL`, `DMEDIA_NODES_DIRECTORY_KEY`).
 - Private (end-to-end encrypted) rooms go only to nodes in `NETWORK_MEDIA_PRIVATE_NODES`. Keep that to the owner's own
   Mac until the encryption has been proven in real use.
+- Setting up first says what it means for the owner's computer and internet address, and nothing runs until they accept
+  it (`--accept-risks`). Calls connect straight to the computer: anyone admitted to a room it holds (in a public
+  room, anyone) can find the address with browser tools. Roles set up with an agent before 1.8.0 must be set up again.
+
+### Coordinators (takeover)
+```
+python3 ~/.dnode/dnode.py media --dmedia ~/dmedia --public-url wss://<name>/v1/signal --public-ip <ip> --accept-risks
+```
+- With `--public-url` the node is a **coordinator**: it holds rooms itself and takes over for coordinators that go down
+  (ÐMedia `DMEDIA_MODE=anchor`, `DMEDIA_MESH=1`, signing in with `node.key`). The owner puts an HTTPS proxy for that name
+  in front of `127.0.0.1:7880` (`--port`) and forwards TCP 443 as well as the media ports.
+- The address goes to the store in the offer (`media_url`, `wss://` only, kept only while media is on). It is **never**
+  in a public list. `POST /network/api/v1/media-nodes/members` returns it, with the apps' public keys
+  (`NETWORK_MEDIA_APPS` = `id:hexkey,…`), only for a request signed by a trusted node (Dnode-Signed-v1) or by a
+  registered app (`X-Dmedia-App`, `-Ts`, `-Nonce`, `-Sig` over `Dmedia-App-v1\naudience\napp\npath\nts\nnonce\nsha256(body)`).
+  It is signed with `Dnode-Media-Members-v1\n` + text, so the public list can't stand in for it.
+- Coordinators keep the last good list on disk (`~/.dnode/media-nodes.json`), so a takeover works while the store is offline.
+- HTTPS certificates are in public logs: use a host name that doesn't point back to the owner, on a wildcard certificate.
 
 ## More hubs
 On another server run `deploy/network/hub.mjs` behind HTTPS with `NETWORK_HUB_ID=hub2`, `NETWORK_HUB_REMOTE=1`,

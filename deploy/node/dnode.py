@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.6.1"
+VERSION = "1.8.0"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
 PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
@@ -892,7 +892,8 @@ def send_offer(cfg):
     o = cfg.get("share") or {}
     st, j = call(cfg, cfg["store"], "/network/api/v1/offer", {"hardware": hardware() if o else {}, "offer": {
         "cpu": o.get("cpu", 0), "ram_mb": o.get("ram_mb", 0), "storage_gb": o.get("storage_gb", 0), "gpu": o.get("gpu", 0),
-        "bandwidth_gb_day": o.get("bandwidth_gb_day", 0), "kinds": o.get("kinds", []), "media": bool(o.get("media"))}})
+        "bandwidth_gb_day": o.get("bandwidth_gb_day", 0), "kinds": o.get("kinds", []), "media": bool(o.get("media")),
+        **({"media_url": media_url(cfg)} if o.get("media") and media_url(cfg) else {})}})
     return st == 200
 
 
@@ -923,15 +924,51 @@ def refresh_hubs(cfg):
 ID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
+MEDIA_NOTICE = """
+  Before you turn on ÐMedia, please read this. It means:
+    * You have to open ports on your router, so people on the internet can reach this computer.
+    * It runs the ÐMedia program, whose code isn't public, as your user: it could read your files.
+    * It gets this node's key, to sign in with. It never gets a wallet key.
+  Use a computer without a wallet or personal files on it.
+
+  Calls connect straight to this computer. There is no relay in between, so your internet address is not hidden
+  from everyone:
+    * Anyone who joins a PUBLIC room this computer holds can find your address with ordinary browser tools.
+      (Private rooms are only given to people the room's host lets in, but they can find it too.)
+    * As a coordinator (--public-url), the other Ðnode owners who run coordinators learn your address, and so do
+      the people LiveÐ lets into rooms you hold.
+    * Your address is never shown on Dogecoin.Store or BossBuilders.ca, and it is not in any public list.
+    * HTTPS certificates are listed in public logs. If your coordinator's name is one you use elsewhere, anyone
+      can look up the address behind it. Use a name that doesn't point back to you, on a wildcard certificate.
+  Calls are unpaid. You can turn the role off at any time: dnode.py share --media no
+"""
+
+
+def media_url(cfg):
+    return ((cfg.get("media") or {}).get("public_url") or "").strip()
+
+
 def media_env(cfg):
-    """The ÐMedia node's settings. It signs in to the anchor with this Ðnode's own key file, so no new key is made."""
+    """The ÐMedia process's settings. It signs in with this Ðnode's own key file, so no new key is made.
+    With a public address it is a coordinator (anchor): it holds rooms itself and takes over for coordinators
+    that go down. Without one it is a media node that connects out to a coordinator."""
     m = cfg.get("media") or {}
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}      # nothing else from this computer's settings
-    env.update({"DMEDIA_ENV": "production", "DMEDIA_MODE": "node", "DMEDIA_NODE_ID": cfg["node"], "DMEDIA_NODE_PRIVATE_KEY_FILE": KEYFILE,
-                "DMEDIA_ANCHOR_URL": m["anchor"], "DMEDIA_ANCHOR_PUBLIC_KEY": m["anchor_key"], "DMEDIA_HOST": "127.0.0.1",
+    env.update({"DMEDIA_ENV": "production", "DMEDIA_NODE_ID": cfg["node"], "DMEDIA_HOST": "127.0.0.1",
                 "DMEDIA_RTC_LISTEN_IP": "0.0.0.0", "DMEDIA_RTC_ANNOUNCED_ADDRESS": m["public_ip"],
                 "DMEDIA_RTC_PORT_BASE": str(m.get("port_base", 40000)), "DMEDIA_WORKERS": str(m.get("workers", 2)),
                 "DMEDIA_REGION": m.get("region") or "home", "DMEDIA_SERVE_DEMO": "0"})
+    if m.get("public_url"):
+        # Coordinator: the store's members list (coordinator addresses, app keys) is fetched with a request signed by
+        # this Ðnode's key and kept on disk, so a takeover still works while the store is offline.
+        env.update({"DMEDIA_MODE": "anchor", "DMEDIA_MESH": "1", "DMEDIA_ANCHOR_PRIVATE_KEY_FILE": KEYFILE, "DMEDIA_ANCHOR_LOCAL_MEDIA": "all",
+                    "DMEDIA_PORT": str(m.get("port", 7880)),
+                    "DMEDIA_NODES_URL": cfg["store"].rstrip("/") + "/network/api/v1/media-nodes/members",
+                    "DMEDIA_NODES_DIRECTORY_KEY": cfg.get("directory_key") or "",
+                    "DMEDIA_NODES_CACHE_FILE": os.path.join(HOME, "media-nodes.json")})
+    else:
+        env.update({"DMEDIA_MODE": "node", "DMEDIA_NODE_PRIVATE_KEY_FILE": KEYFILE,
+                    "DMEDIA_ANCHOR_URL": m["anchor"], "DMEDIA_ANCHOR_PUBLIC_KEY": m["anchor_key"]})
     if m.get("turn_urls") and m.get("turn_secret_file"):
         with open(m["turn_secret_file"]) as f:
             env.update({"DMEDIA_TURN_URLS": m["turn_urls"], "DMEDIA_TURN_SECRET": f.read().strip()})
@@ -940,6 +977,7 @@ def media_env(cfg):
 
 def media_wanted(cfg):
     return bool((cfg.get("share") or {}).get("media") and cfg.get("media") and cfg.get("signed")
+                and cfg["media"].get("notice_accepted")                # set up before the notice existed: set up again
                 and not cfg.get("paused") and not cfg.get("withdrawn"))
 
 
@@ -961,7 +999,7 @@ class MediaRole:
             entry = os.path.join(cfg["media"]["dmedia"], "server", "src", "index.js")
             try:
                 self.proc = self.popen(["node", entry], env=media_env(cfg), cwd=cfg["media"]["dmedia"])
-                log(f"ÐMedia node started for {cfg['media']['anchor']}")
+                log("ÐMedia started as " + ("a coordinator" if media_url(cfg) else f"a media node for {cfg['media']['anchor']}"))
                 self.started = time.time()
             except (OSError, KeyError) as e:
                 log(f"couldn't start the ÐMedia node: {e}")
@@ -1000,22 +1038,23 @@ def cmd_media(a):
     if not a.dmedia:
         sys.exit("--dmedia is the folder with the ÐMedia code.")
     if not a.accept_risks:
-        sys.exit("Before you set this up, know that:\n"
-                 "  - you have to open ports on your router, so people on the internet can reach this computer;\n"
-                 "  - it runs the ÐMedia program, whose code isn't public, as your user: it could read your files;\n"
-                 "  - it gets this node's key, to sign in with. It never gets a wallet key;\n"
-                 "  - callers see your home's internet address.\n"
-                 "Use a computer without a wallet or personal files on it. If that's all right, run this again with --accept-risks.")
-    if not a.anchor.startswith("wss://") or not re.fullmatch(r"[A-Za-z0-9_-]{43}|[0-9a-f]{64}", a.anchor_key or ""):
-        sys.exit("--anchor must be a wss:// address and --anchor-key the anchor's public key.")
+        sys.exit(MEDIA_NOTICE + "\nIf that's all right, run the same command again with --accept-risks.")
+    if a.public_url:
+        if not re.fullmatch(r"wss://[A-Za-z0-9.-]{1,190}(:\d{2,5})?(/[A-Za-z0-9/_-]{0,60})?", a.public_url):
+            sys.exit("--public-url is the wss:// address (with HTTPS) where people reach this computer's coordinator.")
+        if not cfg.get("directory_key"):
+            sys.exit("This node has no directory key yet. Run the installer again, then retry.")
+    elif not a.anchor.startswith("wss://") or not re.fullmatch(r"[A-Za-z0-9_-]{43}|[0-9a-f]{64}", a.anchor_key or ""):
+        sys.exit("--anchor must be a wss:// address and --anchor-key the anchor's public key (or give --public-url to be a coordinator).")
     if not os.path.isfile(os.path.join(a.dmedia, "server", "src", "index.js")):
         sys.exit(f"{a.dmedia} doesn't look like a ÐMedia folder (server/src/index.js is missing).")
     if not re.fullmatch(r"[0-9a-fA-F:.]{2,45}", a.public_ip or ""):
         sys.exit("--public-ip is the address other people reach this computer at.")
-    if not (1024 <= a.port_base <= 65000) or not (1 <= a.workers <= 16):
-        sys.exit("--port-base must be 1024 to 65000 and --workers 1 to 16.")
+    if not (1024 <= a.port_base <= 65000) or not (1 <= a.workers <= 16) or not (1024 <= a.port <= 65535):
+        sys.exit("--port-base must be 1024 to 65000, --port 1024 to 65535 and --workers 1 to 16.")
     cfg["media"] = {"dmedia": os.path.abspath(a.dmedia), "anchor": a.anchor, "anchor_key": a.anchor_key, "public_ip": a.public_ip,
-                    "port_base": a.port_base, "workers": a.workers, "region": (a.region or "")[:32]}
+                    "port_base": a.port_base, "workers": a.workers, "region": (a.region or "")[:32],
+                    "public_url": a.public_url or "", "port": a.port, "notice_accepted": int(time.time())}
     if a.turn_urls:
         if not a.turn_secret_file or not os.path.isfile(a.turn_secret_file):
             sys.exit("--turn-urls needs --turn-secret-file (the same secret as your coturn's static-auth-secret).")
@@ -1023,6 +1062,9 @@ def cmd_media(a):
     save(cfg)
     ports = f"{a.port_base}-{a.port_base + a.workers - 1}"
     print(f"Media role set up. Open (forward) UDP and TCP ports {ports} to this computer for the calls' audio and video.")
+    if a.public_url:
+        print(f"Coordinator: put an HTTPS proxy (for example Caddy) for {a.public_url.split('/')[2]} in front of 127.0.0.1:{a.port},"
+              " with WebSocket support, and forward TCP 443 to it.")
     if not (cfg.get("share") or {}).get("media"):
         print("It starts once you turn it on: dnode.py share --media yes")
 
@@ -1049,8 +1091,9 @@ def cmd_run(a):
         if cfg.get("signed") and time.time() - last_dir > 21600:
             last_dir = time.time()
             refresh_hubs(cfg)
-        if cfg.get("signed") and last_offer != cfg.get("share") and send_offer(cfg):
-            last_offer = cfg.get("share")
+        offer_key = (json.dumps(cfg.get("share"), sort_keys=True), media_url(cfg))   # also resent when the coordinator address changes
+        if cfg.get("signed") and last_offer != offer_key and send_offer(cfg):
+            last_offer = offer_key
         paused = bool(cfg.get("paused"))
         idx = None if paused else index_height(cfg)
         st, j = call(cfg, cfg["hub"], "/poll", {"height": node_height(cfg), "indexer": idx is not None, "index_height": idx, "software": _indexer.get("kind", ""),
@@ -1111,8 +1154,9 @@ def cmd_status(a):
     print(f"State: {state} · identity: {'own key' if cfg.get('signed') else 'older token (run the installer again to get a key)'}")
     print("Sharing: " + (json.dumps(cfg["share"]) if cfg.get("share") else "nothing (see: dnode.py share --help)"))
     if cfg.get("media"):
-        print(f"Media role: {'on' if media_wanted(cfg) else 'set up, not running'} · anchor {cfg['media']['anchor']}"
-              " · calls are given only to trusted nodes")
+        print(f"Media role: {'on' if media_wanted(cfg) else 'set up, not running'} · "
+              + ("coordinator (address shared only with trusted Ðnodes and LiveÐ)" if media_url(cfg) else f"anchor {cfg['media']['anchor']}")
+              + " · calls are given only to trusted nodes")
     print(f"Node {cfg['node']} · owner {cfg['owner']} · hub {cfg['hub']}")
     print(f"Dogecoin node height: {node_height(cfg)}")
     node, idx = node_height(cfg), index_height(cfg)
@@ -1325,6 +1369,8 @@ def main():
     m.add_argument("--anchor-key", help="the anchor's public key"); m.add_argument("--public-ip")
     m.add_argument("--port-base", type=int, default=40000); m.add_argument("--workers", type=int, default=2)
     m.add_argument("--region"); m.add_argument("--turn-urls"); m.add_argument("--turn-secret-file")
+    m.add_argument("--public-url", help="be a coordinator: wss:// address people reach this computer at (behind your HTTPS proxy)")
+    m.add_argument("--port", type=int, default=7880, help="local port the coordinator listens on (127.0.0.1)")
     m.add_argument("--accept-risks", action="store_true", help="you have read what it does; run without this to see it")
     m.add_argument("--off", action="store_true", help="remove the media role")
     s = sub.add_parser("core-ready"); s.add_argument("--conf", required=True)
