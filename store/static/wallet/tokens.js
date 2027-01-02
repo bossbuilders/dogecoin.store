@@ -49,6 +49,7 @@ async function nodes() {
     const li = el('li'), box = el('div'), sync = n.height == null ? 'no Dogecoin height yet' : !n.tip ? `block ${num(n.height)}`
       : n.tip - n.height <= 2 ? 'fully synced' : `syncing: ${num(n.height)} of ${num(n.tip)} (${Math.floor(100 * n.height / n.tip)}%)`;
     box.append(el('b', n.name), el('div', sync, 'small muted'));
+    if (n.media) box.append(el('div', { on: 'Carries ÐMedia calls', coordinator: 'Carries ÐMedia calls · coordinator', waiting: 'ÐMedia on · waiting to be trusted' }[n.media] || '', 'small muted'));
     if (n.indexer && n.index_behind != null) box.append(el('div', n.index_behind <= 2 ? 'Indexer up to date' : `Indexer ${num(n.index_behind)} blocks behind`, 'small muted'));
     li.append(box, el('span', n.online ? 'Online' : 'Offline', `small ${n.online ? 'dsw-on' : 'muted'}`)); ul.append(li);
   }

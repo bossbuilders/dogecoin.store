@@ -277,3 +277,21 @@ def test_dogeworld_too_late(box):
     assert not (box.dn / "world-genesis.json").exists()                         # nothing kept from a refused try
     genesis(box, 41)
     assert "already read block 41" in box.run("--world", "yes", ok=False)
+
+
+def test_media_is_an_install_option(box):
+    """--media yes: the notice first, then the agent's one-step setup. A problem there never breaks the rest of the install."""
+    assert "goes with --media yes" in box.run("--conf", box.conf_file, "--media-domain", "calls.example.net", ok=False)
+    out = box.run("--conf", box.conf_file, "--media", "yes")
+    assert "needs Node.js 20" in out and "media" not in box.cfg()                  # no Node.js here (and no Homebrew): says so
+    bin_ = box.dn.parents[1] / "bin"
+    (bin_ / "node").write_text('#!/bin/bash\n[ "$1" = --version ] && echo v22.13.0\nexit 0\n'); (bin_ / "node").chmod(0o755)
+    out = box.run("--conf", box.conf_file, "--media", "yes")
+    assert "internet address" in out and "not turned on" in out and "media" not in box.cfg()   # no terminal to say yes in
+    out = box.run("--conf", box.conf_file, "--media", "yes", "--accept-media-notice")
+    assert "wasn't set up" in out and "Done" in out                                # the store (a stand-in here) didn't answer
+    cfg = box.cfg()
+    cfg["media"] = {"auto": True, "upnp": False}
+    (box.dn / "config.json").write_text(json.dumps(cfg))
+    box.run("--conf", box.conf_file, "--media", "no")
+    assert "media" not in box.cfg()

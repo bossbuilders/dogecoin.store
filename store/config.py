@@ -81,6 +81,9 @@ class Config:
     # ÐMedia apps (public keys only, "id:hexkey,..."): their passes are honoured, and they may fetch the members list
     # with coordinator addresses. Example: lived:<LiveÐ's 64-hex Ed25519 public key>
     NETWORK_MEDIA_APPS = os.environ.get("NETWORK_MEDIA_APPS", "")
+    # The ÐMedia server bundle (deploy/dnode/bundle.sh in the dmedia repo) that trusted Ðnodes install with
+    # `dnode.py media --setup`. Empty: nobody can set ÐMedia up from the store.
+    DMEDIA_BUNDLE_FILE = os.environ.get("DMEDIA_BUNDLE_FILE", "")
     NETWORK_PUBLIC_HUB_URL = os.environ.get("NETWORK_PUBLIC_HUB_URL")      # default: <site>/network/hub (nginx -> hub)
 
     # DogeAI (AI executive). The key lives only in store.env on the server. No key = DogeAI says it isn't connected.
@@ -114,6 +117,7 @@ class Config:
         "wallet_inscribe": (600, 600),
         "network_claim": (240, 3600),
         "dnode_api": (1200, 600),
+        "dnode_media_setup": (30, 3600),   # ÐMedia bundle downloads and port checks, per address
         "dnode_asset": (30, 3600),
         "dnode_txchain": (300, 600),
         "dnode_service": (600, 600),

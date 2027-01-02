@@ -17,12 +17,24 @@
       <div class="net-cmd"><code id="net-cmd">{{ install }}</code><button class="btn sm ghost" type="button" data-copy="{{ install }}">Copy</button></div>
       <span class="small muted">You need Dogecoin Core installed. The installer checks everything first and never changes an existing setup without asking.</span></li>
     <li>It shows a link and a code. Open the link and approve with ÐWallet. That address owns the node.</li>
-    <li>That's it. Your node connects outward to the network, so you don't open any ports on your router. (Only carrying live calls, which is off and by invitation, needs that.)</li>
+    <li>That's it. Your node connects outward to the network, so you don't open any ports on your router. (Only carrying live calls, which is off and only for trusted Ðnodes, needs that.)</li>
   </ol>
   <details class="net-more"><summary>Add a Doginals indexer (on trial)</summary>
     <p class="small">ÐAWG, our own indexer, reads every Doginal, DRC-20 token and Dune from your node. It's on trial: the network doesn't use its answers yet, and an update may mean reading the chain again. It needs an SSD, and starts when Dogecoin Core has finished syncing.</p>
     <div class="net-cmd"><code>{{ install_dawg }}</code><button class="btn sm ghost" type="button" data-copy="{{ install_dawg }}">Copy</button></div>
   </details>
+  {% if media_ready %}
+  <details class="net-more"><summary>Carry live calls with ÐMedia (trusted Ðnodes)</summary>
+    <p class="small">Your computer can hold LiveÐ rooms: people's audio and video go through it, so calls don't depend on one company's servers. Calls are unpaid, and only Ðnodes that Dogecoin.Store has marked trusted are given any. To add it to a node, run the installer with <code>--media yes</code>, or on a node that's already set up: <code>python3 ~/.dnode/dnode.py media --setup</code>.</p>
+    <div class="net-cmd"><code>{{ install_media }}</code><button class="btn sm ghost" type="button" data-copy="{{ install_media }}">Copy</button></div>
+    <ul class="small">
+      <li>First it tells you what it means and waits for your yes. There is no relay: people in a room can find your internet address. It is never shown on Dogecoin.Store or BossBuilders.ca, and it isn't in any public list.</li>
+      <li>It gets ÐMedia from the store, installs Node.js with Homebrew on a Mac, asks your router to open its ports (if the router allows that) and checks from outside that they answer. A Mac is kept from sleeping while it runs.</li>
+      <li>Left for you: open the ports by hand if your router refuses (it tells you which), and keep the computer on. To also be a coordinator, add <code>--media-domain</code> with a name you own and point that name at your computer; the HTTPS certificate is then automatic.</li>
+      <li>Turn it off at any time: <code>python3 ~/.dnode/dnode.py share --media no</code>. See how it's doing: <code>python3 ~/.dnode/dnode.py media --check</code>.</li>
+    </ul>
+  </details>
+  {% endif %}
   <details class="net-more"><summary>What it runs and what it never does</summary>
     <ul class="small">
       <li>Your Dogecoin node, a small agent, and a Doginals indexer only if you add one. A new setup has no wallet. If your Dogecoin Core has its own wallet on, the installer stops and tells you why: use a computer without coins on it.</li>

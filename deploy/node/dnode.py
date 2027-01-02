@@ -7,7 +7,7 @@
   dnode.py share --cpu 2 --ram 4 --storage 50 --hours 22-7         # choose what this computer contributes (nothing by default)
   dnode.py rebuild <manifest id> --out file                        # rebuild an asset from your own Dogecoin node alone
   dnode.py pause | resume | withdraw                               # stop for now, carry on, or leave the network
-  dnode.py share --media yes; dnode.py media --dmedia DIR ...      # optional: carry ÐMedia calls (trusted nodes only)
+  dnode.py media --setup [--domain NAME] --accept-risks            # optional: carry ÐMedia calls (trusted nodes only)
 
 What it does and doesn't do
   * It only makes OUTGOING HTTPS connections to the store's hub (no open ports, no inbound connections).
@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
 PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount|world/v1/(?:status|places|enterprises|days(?:\?from=\d{1,9})?|address/[1-9A-HJ-NP-Za-km-z]{25,40}|rejected/[0-9a-f]{64}i\d{1,6}|state/(?:meta|exec|col|ent|cit|geo|nonce)/[0-9A-Za-z-]{1,80}))$")
@@ -934,7 +934,8 @@ ID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 MEDIA_NOTICE = """
   Before you turn on ÐMedia, please read this. It means:
-    * You have to open ports on your router, so people on the internet can reach this computer.
+    * Ports on your router are opened, so people on the internet can reach this computer (--setup asks the
+      router to do it; if it refuses, you do it by hand).
     * It runs the ÐMedia program, whose code isn't public, as your user: it could read your files.
     * It gets this node's key, to sign in with. It never gets a wallet key.
   Use a computer without a wallet or personal files on it.
@@ -943,7 +944,7 @@ MEDIA_NOTICE = """
   from everyone:
     * Anyone who joins a PUBLIC room this computer holds can find your address with ordinary browser tools.
       (Private rooms are only given to people the room's host lets in, but they can find it too.)
-    * As a coordinator (--public-url), the other Ðnode owners who run coordinators learn your address, and so do
+    * As a coordinator (--domain), the other Ðnode owners who run coordinators learn your address, and so do
       the people LiveÐ lets into rooms you hold.
     * Your address is never shown on Dogecoin.Store or BossBuilders.ca, and it is not in any public list.
     * HTTPS certificates are listed in public logs. If your coordinator's name is one you use elsewhere, anyone
@@ -977,6 +978,8 @@ def media_env(cfg):
     else:
         env.update({"DMEDIA_MODE": "node", "DMEDIA_NODE_PRIVATE_KEY_FILE": KEYFILE,
                     "DMEDIA_ANCHOR_URL": m["anchor"], "DMEDIA_ANCHOR_PUBLIC_KEY": m["anchor_key"]})
+    if m.get("ffmpeg"):
+        env["DMEDIA_FFMPEG"] = m["ffmpeg"]                          # for broadcasts (OBS, HLS); calls don't need it
     if m.get("turn_urls") and m.get("turn_secret_file"):
         with open(m["turn_secret_file"]) as f:
             env.update({"DMEDIA_TURN_URLS": m["turn_urls"], "DMEDIA_TURN_SECRET": f.read().strip()})
@@ -990,30 +993,79 @@ def media_wanted(cfg):
 
 
 class MediaRole:
-    """Starts the ÐMedia node when the owner has turned the role on, restarts it if it stops, and stops it on pause or withdraw."""
+    """Starts the ÐMedia node when the owner has turned the role on, restarts it if it stops, and stops it on pause or withdraw.
+    For a node set up with --setup it also follows this computer's internet address and picks a coordinator, keeps the
+    router's ports open (UPnP), runs Caddy for a coordinator's HTTPS, and keeps a Mac from idle sleep while it runs."""
 
-    def __init__(self, popen=subprocess.Popen):
+    def __init__(self, popen=subprocess.Popen, refresh=None, upnp=None):
         self.popen, self.proc, self.started, self.wait = popen, None, 0, 5
+        self.refresh, self.upnp = refresh or media_refresh, upnp or upnp_open
+        self.live, self.refreshed, self.upnp_at, self.env, self.caddy = {}, 0, 0, None, None
+
+    def effective(self, cfg):
+        if not (cfg.get("media") or {}).get("auto"):
+            return cfg
+        if time.time() - self.refreshed > 600:
+            self.refreshed = time.time()
+            try:
+                got = self.refresh(cfg)
+            except Exception as e:                           # keep what it had: the store may be away for a while
+                log(f"media role: couldn't ask the store ({e.__class__.__name__})")
+                got = {}
+            if got.get("public_ip") and self.live.get("public_ip") and got["public_ip"] != self.live["public_ip"] and media_url(cfg):
+                log(f"This computer's internet address changed. Point {cfg['media'].get('domain')} at the new one (dnode.py media --check shows it).")
+            self.live.update(got)
+        return {**cfg, "media": {**cfg["media"], **self.live}}
+
+    def command(self, cfg):
+        entry = os.path.join(cfg["media"]["dmedia"], "server", "src", "index.js")
+        return (["caffeinate", "-i"] if platform.system() == "Darwin" and cfg["media"].get("auto") else []) + [cfg["media"].get("node_bin") or "node", entry]
 
     def tick(self, cfg):
         want = media_wanted(cfg)
+        if want:
+            cfg = self.effective(cfg)
+            m = cfg["media"]
+            if m.get("auto") and m.get("upnp") and time.time() - self.upnp_at > 3600:
+                self.upnp_at = time.time()                     # routers forget after a restart: ask again every hour
+                try:
+                    self.upnp(m)
+                except Exception as e:
+                    log(f"media role: UPnP: {e.__class__.__name__}")
+            if not media_url(cfg) and not m.get("anchor"):
+                want = False                                   # no coordinator to connect to yet; asked again in 10 minutes
         if self.proc and self.proc.poll() is not None:
             log(f"ÐMedia node stopped (exit {self.proc.returncode}); restarting in {self.wait}s")
             self.proc, self.started = None, time.time() + self.wait
             self.wait = min(self.wait * 2, 300)
-        if not want and self.proc:
-            self.stop()
-        elif want and not self.proc and time.time() >= self.started:
-            entry = os.path.join(cfg["media"]["dmedia"], "server", "src", "index.js")
+        env = media_env(cfg) if want else None
+        if self.proc and (not want or env != self.env):
+            self.stop()                                        # off, or its address or coordinator changed
+            self.started = 0
+        if want and not self.proc and time.time() >= self.started:
             try:
-                self.proc = self.popen(["node", entry], env=media_env(cfg), cwd=cfg["media"]["dmedia"])
+                self.proc, self.env = self.popen(self.command(cfg), env=env, cwd=cfg["media"]["dmedia"]), env
                 log("ÐMedia started as " + ("a coordinator" if media_url(cfg) else f"a media node for {cfg['media']['anchor']}"))
                 self.started = time.time()
             except (OSError, KeyError) as e:
                 log(f"couldn't start the ÐMedia node: {e}")
                 self.started = time.time() + 300
+        self.tick_caddy(cfg if want else None)
         if self.proc and time.time() - self.started > 600:
             self.wait = 5                                     # ran fine for a while: next restart is quick again
+
+    def tick_caddy(self, cfg):
+        want = bool(cfg and cfg["media"].get("auto") and cfg["media"].get("domain"))
+        if self.caddy and (not want or self.caddy.poll() is not None):
+            if self.caddy.poll() is None:
+                self.caddy.terminate()
+            self.caddy = None
+        if want and not self.caddy:
+            try:
+                env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
+                self.caddy = self.popen([cfg["media"].get("caddy_bin") or "caddy", "run", "--config", os.path.join(HOME, "Caddyfile"), "--adapter", "caddyfile"], env=env, cwd=HOME)
+            except OSError as e:
+                log(f"couldn't start Caddy for the coordinator's HTTPS: {e}")
 
     def stop(self):
         if self.proc:
@@ -1023,7 +1075,7 @@ class MediaRole:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
             log("ÐMedia node stopped")
-        self.proc = None
+        self.proc = self.env = None
 
 
 def media_loop(role):
@@ -1139,11 +1191,17 @@ def cmd_relay(a):
 
 def cmd_media(a):
     """Set up the media role. It still only runs after `share --media yes`, and only trusted nodes are given calls."""
+    if a.setup:
+        return cmd_media_setup(a)
+    if a.check:
+        return cmd_media_check(a)
     cfg = load()
     if a.off:
-        cfg.pop("media", None)
+        m = cfg.pop("media", None) or {}
+        if m.get("upnp"):
+            upnp_open(m, remove=True)                          # close what the setup opened on the router
         save(cfg)
-        print("Media role removed.")
+        print("Media role removed." + (f" ÐMedia's files are still in {MEDIA_DIR}; delete that folder if you like." if m.get("auto") else ""))
         return
     if not a.dmedia:
         sys.exit("--dmedia is the folder with the ÐMedia code.")
@@ -1177,6 +1235,284 @@ def cmd_media(a):
               " with WebSocket support, and forward TCP 443 to it.")
     if not (cfg.get("share") or {}).get("media"):
         print("It starts once you turn it on: dnode.py share --media yes")
+
+
+# ---------- ÐMedia in one step: dnode.py media --setup ----------
+# The store gives trusted Ðnodes the ÐMedia server, says which internet address it sees them at, and checks from
+# outside whether their ports answer. The router is asked to open the ports (UPnP) when it allows that. What is
+# left for the owner: a name and DNS record for a coordinator, and opening ports by hand on routers that refuse.
+MEDIA_DIR = os.path.join(HOME, "dmedia")
+HTTPS_PORTS = (8080, 8443)          # Caddy listens here; the router sends outside 80 and 443 to them (no admin rights needed)
+
+
+def node_version():
+    try:
+        out = subprocess.run(["node", "--version"], capture_output=True, text=True, timeout=20).stdout.strip()
+        return tuple(int(x) for x in out.lstrip("v").split(".")[:2])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ()
+
+
+def media_store(cfg, path, body=None):
+    st, j = call(cfg, cfg["store"].rstrip("/"), "/network/api/v1/media/" + path, body or {}, timeout=120)
+    return st, j if isinstance(j, dict) else {}
+
+
+def install_bundle(cfg, info):
+    """Download the ÐMedia bundle from the store, check it against the SHA-256 the store announced, unpack it into
+    ~/.dnode/dmedia/<name> and install its two libraries there. An installed one is reused. Returns its folder."""
+    if not re.fullmatch(r"dmedia-server-\d{1,3}\.\d{1,3}\.\d{1,3}-[0-9a-f]{7,40}", str(info.get("name"))) or not re.fullmatch(r"[0-9a-f]{64}", str(info.get("sha256"))):
+        raise ValueError("the store's answer about the ÐMedia bundle isn't one this agent understands")
+    dest = os.path.join(MEDIA_DIR, info["name"])
+    if os.path.isfile(os.path.join(dest, "server", "src", "index.js")) and os.path.isdir(os.path.join(dest, "node_modules", "mediasoup")):
+        return dest
+    st, j = media_store(cfg, "bundle")
+    data = base64.b64decode(j.get("data") or "") if st == 200 else b""
+    if hashlib.sha256(data).hexdigest() != info["sha256"] or j.get("name") != info["name"]:
+        raise ValueError(f"the ÐMedia bundle didn't arrive intact (HTTP {st}); nothing was installed")
+    import io
+    import tarfile
+    os.makedirs(MEDIA_DIR, mode=0o700, exist_ok=True)
+    tmp = tempfile.mkdtemp(dir=MEDIA_DIR)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        for m in tar.getmembers():                         # only plain files and folders, all inside the bundle's own folder
+            parts = m.name.split("/")
+            if parts[0] != info["name"] or ".." in parts or m.name.startswith("/") or not (m.isfile() or m.isdir()):
+                raise ValueError(f"the ÐMedia bundle holds something it shouldn't ({m.name})")
+        tar.extractall(tmp, members=tar.getmembers(), **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+    src = os.path.join(tmp, info["name"])
+    print("Installing ÐMedia's libraries (mediasoup and ws) with npm. This takes a minute or two...")
+    p = subprocess.run(["npm", "ci", "--omit=dev", "--no-audit", "--no-fund"], cwd=src, timeout=1800)
+    if p.returncode:
+        raise ValueError("npm couldn't install ÐMedia's libraries. See the messages above")
+    import shutil
+    if os.path.exists(dest):                               # a half-finished earlier try
+        shutil.rmtree(dest)
+    os.replace(src, dest)
+    shutil.rmtree(tmp, ignore_errors=True)
+    return dest
+
+
+# --- UPnP: ask the router to open the ports. Many routers allow it; some have it turned off. ---
+def upnp_control(timeout=3):
+    """Find the router's UPnP port service. Returns (control_url, service_type, this_computer's_lan_address) or None."""
+    import xml.etree.ElementTree as ET
+    search = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n"
+              "ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n").encode()
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(timeout)
+    try:
+        s.sendto(search, ("239.255.255.250", 1900))
+        data, (router, _) = s.recvfrom(4096)
+    except OSError:
+        return None
+    finally:
+        s.close()
+    loc = re.search(rb"(?im)^location:\s*(\S+)", data)
+    if not loc:
+        return None
+    url = loc.group(1).decode()
+    p = urllib.parse.urlsplit(url)
+    if p.scheme != "http" or p.hostname != router:                # only the router that answered, on the local network
+        return None
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            root = ET.fromstring(r.read(200_000))
+    except (OSError, ET.ParseError, ValueError):
+        return None
+    for svc in root.iter():
+        if not svc.tag.endswith("service"):
+            continue
+        kids = {c.tag.split("}")[-1]: (c.text or "").strip() for c in svc}
+        if re.fullmatch(r"urn:schemas-upnp-org:service:WAN(IP|PPP)Connection:\d", kids.get("serviceType", "")):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as t:
+                t.connect((router, 1900))
+                lan = t.getsockname()[0]
+            return urllib.parse.urljoin(url, kids.get("controlURL", "")), kids["serviceType"], lan
+    return None
+
+
+def upnp_call(ctl, action, args, timeout=5):
+    url, stype, _ = ctl
+    body = "".join(f"<{k}>{v}</{k}>" for k, v in args)
+    env = (f'<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+           f's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:{action} xmlns:u="{stype}">{body}</u:{action}></s:Body></s:Envelope>')
+    req = urllib.request.Request(url, data=env.encode(), headers={"Content-Type": 'text/xml; charset="utf-8"', "SOAPAction": f'"{stype}#{action}"'})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read(100_000).decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return None
+
+
+def media_ports(m):
+    """(outside port, this computer's port, protocol) for everything ÐMedia needs opened."""
+    out = []
+    for port in range(m.get("port_base", 40000), m.get("port_base", 40000) + m.get("workers", 2)):
+        out += [(port, port, "UDP"), (port, port, "TCP")]
+    if m.get("domain"):
+        out += [(80, HTTPS_PORTS[0], "TCP"), (443, HTTPS_PORTS[1], "TCP")]
+    return out
+
+
+def upnp_open(m, remove=False, ctl=None):
+    """Ask the router to forward the ports to this computer (or to stop). Returns (done, refused), or None without UPnP."""
+    ctl = ctl or upnp_control()
+    if not ctl:
+        return None
+    done, refused = [], []
+    for outside, inside, proto in media_ports(m):
+        if remove:
+            ok = upnp_call(ctl, "DeletePortMapping", [("NewRemoteHost", ""), ("NewExternalPort", outside), ("NewProtocol", proto)])
+        else:
+            ok = upnp_call(ctl, "AddPortMapping", [("NewRemoteHost", ""), ("NewExternalPort", outside), ("NewProtocol", proto),
+                                                   ("NewInternalPort", inside), ("NewInternalClient", ctl[2]), ("NewEnabled", 1),
+                                                   ("NewPortMappingDescription", "Dnode DMedia"), ("NewLeaseDuration", 0)])
+        (done if ok is not None else refused).append(f"{proto} {outside}")
+    return done, refused
+
+
+def upnp_outside_ip(ctl):
+    got = upnp_call(ctl, "GetExternalIPAddress", [])
+    m = re.search(r"<NewExternalIPAddress>([0-9a-fA-F:.]{2,45})</NewExternalIPAddress>", got or "")
+    return m.group(1) if m else None
+
+
+def caddyfile(m):
+    return (f"# Ðnode: HTTPS for this computer's ÐMedia coordinator. Made by dnode.py media --setup.\n"
+            f"{{\n\thttp_port {HTTPS_PORTS[0]}\n\thttps_port {HTTPS_PORTS[1]}\n\tadmin off\n}}\n"
+            f"{m['domain']} {{\n\treverse_proxy 127.0.0.1:{m.get('port', 7880)}\n}}\n")
+
+
+def check_media_ports(cfg, m):
+    """Ask the store to try this computer's TCP ports from outside. UDP can't be tried this way; routers forward both."""
+    ports = sorted({o for o, _, proto in media_ports(m) if proto == "TCP"})
+    st, j = media_store(cfg, "check", {"ports": ports})
+    return {int(k): v for k, v in (j.get("open") or {}).items()} if st == 200 else None
+
+
+def cmd_media_setup(a):
+    cfg = load()
+    if not cfg.get("signed"):
+        sys.exit("This node has no key of its own yet. Run the installer again first.")
+    if a.domain and not re.fullmatch(r"(?=.{4,190}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}", a.domain.lower()):
+        sys.exit("--domain is a name like media.example.net that you control (only letters, digits, - and dots).")
+    if not a.accept_risks:
+        sys.exit(MEDIA_NOTICE + "\nIf that's all right, run the same command again with --accept-risks.")
+    if node_version() < (20, 0):
+        sys.exit("ÐMedia needs Node.js 20 or newer. macOS: brew install node@22   Linux: https://nodejs.org")
+    if a.domain and not shutil_which("caddy"):
+        sys.exit("A coordinator needs Caddy for its HTTPS certificate. macOS: brew install caddy   Linux: https://caddyserver.com/docs/install")
+    st, j = media_store(cfg, "setup")
+    if st != 200:
+        sys.exit(f"The store didn't answer ({st}). Try again in a few minutes.")
+    if not j.get("trusted"):
+        sys.exit("This Ðnode isn't trusted yet, so it can't carry calls. Dogecoin.Store marks a node trusted after checking it;\n"
+                 "run this again once it is. Nothing was changed.")
+    if not j.get("bundle"):
+        sys.exit("The store has no ÐMedia version to give out yet. Nothing was changed.")
+    if not j.get("your_ip"):
+        sys.exit("The store can't see a public internet address for this computer, so people couldn't reach it.")
+    try:
+        folder = install_bundle(cfg, j["bundle"])
+    except ValueError as e:
+        sys.exit(f"ÐMedia wasn't installed: {e}.")
+    old = cfg.get("media") or {}
+    m = {"dmedia": folder, "auto": True, "public_ip": j["your_ip"], "anchor": "", "anchor_key": "",
+         "port_base": a.port_base, "workers": a.workers, "region": (a.region or "")[:32], "port": a.port,
+         "domain": (a.domain or "").lower(), "public_url": f"wss://{a.domain.lower()}" if a.domain else "",
+         "ffmpeg": shutil_which("ffmpeg") or "", "upnp": not a.no_upnp,
+         # Full paths: the agent runs as a background service, which doesn't see Homebrew's folder on its PATH.
+         "node_bin": shutil_which("node") or "node", "caddy_bin": (shutil_which("caddy") or "caddy") if a.domain else "", "notice_accepted": int(time.time())}
+    if m["domain"]:
+        with open(os.path.join(HOME, "Caddyfile"), "w") as f:
+            f.write(caddyfile(m))
+    # UPnP: forget what an older setup opened, then open what this one needs.
+    opened = None
+    if m["upnp"]:
+        ctl = upnp_control()
+        if ctl and old.get("upnp"):
+            upnp_open(old, remove=True, ctl=ctl)
+        if ctl:
+            opened = upnp_open(m, ctl=ctl)
+            outside = upnp_outside_ip(ctl)
+            if outside and outside != j["your_ip"]:
+                print(f"Warning: your router's own internet address isn't the one the store sees. Your internet provider probably\n"
+                      "shares one address between many homes (CGNAT). People can't reach this computer then; ask your provider\n"
+                      "for a public address.")
+    cfg["media"] = m
+    cfg.setdefault("share", {})["media"] = True
+    save(cfg)
+    print(f"\nÐMedia {j['bundle']['name'].split('-', 2)[2]} is installed in {folder} and turned on.")
+    print("It runs as " + (f"a coordinator at {m['public_url']}" if m["domain"] else "a media node: it connects to a coordinator chosen from the store's list") + ".")
+    if opened:
+        print(f"Your router opened: {', '.join(opened[0]) or 'nothing'}." + (f" It refused: {', '.join(opened[1])}." if opened[1] else ""))
+    todo = []
+    if not opened or opened[1]:
+        ports = f"{m['port_base']}-{m['port_base'] + m['workers'] - 1}"
+        todo.append(f"In your router, forward UDP and TCP {ports} to this computer"
+                    + (f", and TCP 80 to port {HTTPS_PORTS[0]} and 443 to port {HTTPS_PORTS[1]}" if m["domain"] else "") + ".")
+    if m["domain"]:
+        todo.append(f"At your DNS provider, point {m['domain']} at this computer's internet address (an A record). It's shown\n"
+                    "     by: dnode.py media --check. If that address changes now and then, use your provider's dynamic DNS.")
+    if not m["ffmpeg"]:
+        todo.append("Optional: install ffmpeg (macOS: brew install ffmpeg) so rooms on this computer can be broadcast (OBS, HLS).")
+    if todo:
+        print("\nLeft for you:\n" + "\n".join(f"  {i}. {t}" for i, t in enumerate(todo, 1)))
+    print("\nThe agent starts ÐMedia within a few seconds. Then check from outside: python3 ~/.dnode/dnode.py media --check")
+
+
+def cmd_media_check(a):
+    cfg = load()
+    m = cfg.get("media") or {}
+    if not m:
+        sys.exit("ÐMedia isn't set up. See: dnode.py media --setup")
+    st, j = media_store(cfg, "setup")
+    if st == 200 and j.get("your_ip"):
+        print(f"The store sees this computer at {j['your_ip']} (shown only here, to you).")
+    got = check_media_ports(cfg, m)
+    if got is None:
+        sys.exit("The store couldn't check the ports right now.")
+    for port, ok in sorted(got.items()):
+        print(f"  TCP {port}: {'reachable' if ok else 'NOT reachable'}")
+    if not all(got.values()):
+        print("Some ports don't answer. Is the agent running (dnode.py status), and are they forwarded in your router?")
+
+
+def shutil_which(name):
+    import shutil
+    return shutil.which(name)
+
+
+def pick_anchor(cfg, members):
+    """A coordinator for a media node: from the store's signed members list, the same pick every time for this node."""
+    key = cfg.get("directory_key") or ""
+    try:
+        if not ed_verify(bytes.fromhex(key), b"Dnode-Media-Members-v1\n" + members["directory"].encode(), bytes.fromhex(members["signature"])):
+            return None
+        nodes = json.loads(members["directory"])["nodes"]
+    except (KeyError, TypeError, ValueError):
+        return None
+    options = [n for n in nodes if isinstance(n, dict) and str(n.get("anchorUrl", "")).startswith("wss://") and n.get("id") != cfg.get("node")
+               and re.fullmatch(r"[0-9a-f]{64}", str(n.get("publicKey", "")))]
+    if not options:
+        return None
+    best = max(options, key=lambda n: hashlib.sha256(f"{cfg.get('node')}|{n['id']}".encode()).digest())
+    return re.sub(r"/v1/signal$", "", best["anchorUrl"]).rstrip("/") + "/v1/node", best["publicKey"]
+
+
+def media_refresh(cfg):
+    """For a node set up with --setup: its current internet address and, for a media node, its coordinator."""
+    live = {}
+    st, j = media_store(cfg, "setup")
+    if st == 200 and j.get("your_ip"):
+        live["public_ip"] = j["your_ip"]
+    if not media_url(cfg):
+        st, members = call(cfg, cfg["store"].rstrip("/"), "/network/api/v1/media-nodes/members", {})
+        got = pick_anchor(cfg, members) if st == 200 and isinstance(members, dict) else None
+        if got:
+            live["anchor"], live["anchor_key"] = got
+    return live
 
 
 def cmd_run(a):
@@ -1266,7 +1602,8 @@ def cmd_status(a):
     print("Sharing: " + (json.dumps(cfg["share"]) if cfg.get("share") else "nothing (see: dnode.py share --help)"))
     if cfg.get("media"):
         print(f"Media role: {'on' if media_wanted(cfg) else 'set up, not running'} · "
-              + ("coordinator (address shared only with trusted Ðnodes and LiveÐ)" if media_url(cfg) else f"anchor {cfg['media']['anchor']}")
+              + ("coordinator (address shared only with trusted Ðnodes and LiveÐ)" if media_url(cfg)
+                 else "media node, coordinator picked from the store's list" if cfg["media"].get("auto") else f"anchor {cfg['media']['anchor']}")
               + " · calls are given only to trusted nodes")
     if cfg.get("relay"):
         print(f"Relay role: {'on' if relay_wanted(cfg) else 'set up, not running'} · {cfg['relay'].get('url') or 'home node, connects outward only'}")
@@ -1491,6 +1828,10 @@ def main():
     m.add_argument("--port", type=int, default=7880, help="local port the coordinator listens on (127.0.0.1)")
     m.add_argument("--accept-risks", action="store_true", help="you have read what it does; run without this to see it")
     m.add_argument("--off", action="store_true", help="remove the media role")
+    m.add_argument("--setup", action="store_true", help="the easy way: get ÐMedia from the store, open the router's ports, turn it on")
+    m.add_argument("--domain", help="with --setup: also be a coordinator at this name (you point its DNS at this computer)")
+    m.add_argument("--no-upnp", action="store_true", help="with --setup: don't ask the router to open the ports")
+    m.add_argument("--check", action="store_true", help="ask the store whether people on the internet can reach this computer's ÐMedia ports")
     rl = sub.add_parser("relay", help="set up the ÐSocial relay this agent runs when sharing --relay yes")
     rl.add_argument("--code", help="folder with the code from GitHub"); rl.add_argument("--url", default="", help="wss://…/dsocial, for a public relay")
     rl.add_argument("--peer", action="append", help="another relay to copy from; may be repeated"); rl.add_argument("--port", type=int, default=5090)
