@@ -997,6 +997,108 @@ def media_loop(role):
         time.sleep(5)
 
 
+# ---------- relay role: an ÐSocial relay beside the agent ----------
+def relay_wanted(cfg):
+    return bool((cfg.get("share") or {}).get("relay") and cfg.get("relay") and not cfg.get("paused") and not cfg.get("withdrawn"))
+
+
+def relay_command(cfg):
+    """The relay keeps its own key in its own folder. It gets neither this node's key nor anything about a wallet."""
+    r, o = cfg["relay"], cfg.get("share") or {}
+    cmd = ["node", "--no-warnings=ExperimentalWarning", os.path.join(r["code"], "dsocial", "relay", "main.mjs"), "run", "--data", os.path.join(HOME, "relay"),
+           "--port", str(r["port"]), "--copy", r["copy"], "--storage", str(o.get("storage_gb") or 5), "--traffic", str(o.get("bandwidth_gb_day") or 20)]
+    for p in r["peers"]:
+        cmd += ["--peer", p]
+    return cmd + (["--url", r["url"], "--proxy"] if r.get("url") else [])
+
+
+class RelayRole:
+    """Starts the relay when the owner has turned the role on, and again after a stop or a changed setting. Stops it on pause or withdraw."""
+
+    def __init__(self, popen=subprocess.Popen):
+        self.popen, self.proc, self.cmd, self.at, self.wait = popen, None, None, 0, 5
+
+    def tick(self, cfg):
+        cmd = relay_command(cfg) if relay_wanted(cfg) else None
+        if self.proc and self.proc.poll() is not None:
+            log(f"ÐSocial relay stopped (exit {self.proc.returncode}); restarting in {self.wait}s")
+            self.proc, self.at, self.wait = None, time.time() + self.wait, min(self.wait * 2, 300)
+        if self.proc and cmd != self.cmd:
+            self.stop()
+            self.at = 0
+        if cmd and not self.proc and time.time() >= self.at:
+            try:
+                env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
+                self.proc, self.cmd, self.at = self.popen(cmd, env=env, cwd=cfg["relay"]["code"]), cmd, time.time()
+                log("ÐSocial relay started")
+            except OSError as e:
+                log(f"couldn't start the ÐSocial relay: {e}")
+                self.at = time.time() + 300
+        if self.proc and time.time() - self.at > 600:
+            self.wait = 5
+
+    def stop(self):
+        if self.proc:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+            log("ÐSocial relay stopped")
+        self.proc = None
+
+
+def relay_loop(role):
+    while True:
+        try:
+            role.tick(load())
+        except Exception as e:                             # like the media role, it must never take the agent down
+            log(f"relay role: {e.__class__.__name__}: {e}")
+        time.sleep(5)
+
+
+def cmd_relay(a):
+    """Set up the relay role. It still only runs after `share --relay yes`."""
+    cfg = load()
+    if a.off:
+        cfg.pop("relay", None)
+        save(cfg)
+        print(f"Relay role removed. What it kept is still in {os.path.join(HOME, 'relay')}; delete that folder if you don't want it.")
+        return
+    if not a.code or not os.path.isfile(os.path.join(a.code, "dsocial", "relay", "main.mjs")):
+        sys.exit(f"--code is a folder with the code from https://github.com/{GITHUB} (dsocial/relay/main.mjs is missing).")
+    try:
+        ver = tuple(int(x) for x in subprocess.run(["node", "--version"], capture_output=True, text=True, timeout=20).stdout.strip().lstrip("v").split(".")[:2])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        ver = ()
+    if ver < (22, 13):
+        sys.exit("The relay needs Node.js 22.13 or newer.")
+    address = re.compile(r"wss://[A-Za-z0-9.-]+(:\d{1,5})?/[A-Za-z0-9/_-]*")
+    for u in [a.url] * bool(a.url) + (a.peer or []):
+        if not address.fullmatch(u):
+            sys.exit(f"{u} isn't a relay address. They look like wss://relay.example/dsocial")
+    if not a.url and not a.peer:
+        sys.exit("Give --peer for a home node (the relays it copies from and feeds), or --url for a public relay.")
+    if not 1024 <= a.port <= 65535:
+        sys.exit("--port must be 1024 to 65535.")
+    if not re.fullmatch(r"all|records|ds1[0-9a-f]{40}(,ds1[0-9a-f]{40})*", a.copy):
+        sys.exit("--copy takes all, records, or identity IDs separated by commas.")
+    if not a.accept_risks:
+        sys.exit("Before you set this up, know that:\n"
+                 "  - this computer will keep and pass on what other people post. You can refuse or remove anything on your own relay;\n"
+                 "  - it also keeps private messages for people. They are encrypted and you can't read them, but you can see when\n"
+                 "    a mailbox gets something and how large it is;\n"
+                 + ("  - a public relay needs your own domain and certificate, and sees its visitors' internet addresses;\n" if a.url else
+                    "  - nothing is opened on your router: it only connects outward. The relays it uses see your internet address;\n")
+                 + "  - it runs as your user. It never asks for a wallet key and doesn't get this node's key.\n"
+                 "If that's all right, run this again with --accept-risks.")
+    cfg["relay"] = {"code": os.path.abspath(a.code), "url": a.url or "", "peers": a.peer or [], "port": a.port, "copy": a.copy}
+    save(cfg)
+    print("Relay role set up." + (f" Point {a.url} at 127.0.0.1:{a.port} (see dsocial/relay/README.md)." if a.url else ""))
+    if not (cfg.get("share") or {}).get("relay"):
+        print("It starts once you turn it on: dnode.py share --relay yes")
+
+
 def cmd_media(a):
     """Set up the media role. It still only runs after `share --media yes`, and only trusted nodes are given calls."""
     cfg = load()
@@ -1043,6 +1145,7 @@ def cmd_run(a):
     pool = ThreadPoolExecutor(max_workers=4)
     threading.Thread(target=job_loop, daemon=True).start()
     threading.Thread(target=media_loop, args=(MediaRole(),), daemon=True).start()
+    threading.Thread(target=relay_loop, args=(RelayRole(),), daemon=True).start()
     wait, seen, last_dir, last_offer = 2, None, 0, None
     while True:
         try:                                             # pause, resume, share and withdraw take effect without a restart
@@ -1121,6 +1224,8 @@ def cmd_status(a):
     if cfg.get("media"):
         print(f"Media role: {'on' if media_wanted(cfg) else 'set up, not running'} · anchor {cfg['media']['anchor']}"
               " · calls are given only to trusted nodes")
+    if cfg.get("relay"):
+        print(f"Relay role: {'on' if relay_wanted(cfg) else 'set up, not running'} · {cfg['relay'].get('url') or 'home node, connects outward only'}")
     print(f"Node {cfg['node']} · owner {cfg['owner']} · hub {cfg['hub']}")
     print(f"Dogecoin node height: {node_height(cfg)}")
     node, idx = node_height(cfg), index_height(cfg)
@@ -1171,6 +1276,10 @@ def cmd_share(a):
             o["media"] = a.media == "yes"
             if o["media"] and not cfg.get("media"):
                 print("Note: set the media role up too: dnode.py media --help")
+        if a.relay is not None:
+            o["relay"] = a.relay == "yes"
+            if o["relay"] and not cfg.get("relay"):
+                print("Note: set the relay role up too: dnode.py relay --help")
         if a.on_battery is not None:
             o["on_battery"] = a.on_battery == "yes"
         if a.min_battery is not None:
@@ -1327,6 +1436,7 @@ def main():
     c.add_argument("--jobs", help="job types to accept, separated by commas, or all, or none")
     c.add_argument("--shared-kernel", choices=("yes", "no"), help="let jobs run in plain Docker, which shares this computer's kernel")
     c.add_argument("--media", choices=("yes", "no"), help="carry ÐMedia live calls (unpaid; trusted nodes only)")
+    c.add_argument("--relay", choices=("yes", "no"), help="run an ÐSocial relay (unpaid)")
     c.add_argument("--off", action="store_true", help="share nothing")
     m = sub.add_parser("media", help="set up the ÐMedia node this agent runs when sharing --media yes")
     m.add_argument("--dmedia", help="folder with the ÐMedia code"); m.add_argument("--anchor", default="", help="wss://…/v1/node")
@@ -1335,6 +1445,12 @@ def main():
     m.add_argument("--region"); m.add_argument("--turn-urls"); m.add_argument("--turn-secret-file")
     m.add_argument("--accept-risks", action="store_true", help="you have read what it does; run without this to see it")
     m.add_argument("--off", action="store_true", help="remove the media role")
+    rl = sub.add_parser("relay", help="set up the ÐSocial relay this agent runs when sharing --relay yes")
+    rl.add_argument("--code", help="folder with the code from GitHub"); rl.add_argument("--url", default="", help="wss://…/dsocial, for a public relay")
+    rl.add_argument("--peer", action="append", help="another relay to copy from; may be repeated"); rl.add_argument("--port", type=int, default=5090)
+    rl.add_argument("--copy", default="all", help="all, records, or identity IDs separated by commas")
+    rl.add_argument("--accept-risks", action="store_true", help="you have read what it does; run without this to see it")
+    rl.add_argument("--off", action="store_true", help="remove the relay role")
     s = sub.add_parser("core-ready"); s.add_argument("--conf", required=True)
     s = sub.add_parser("update", help="get the newest version, if the store and GitHub agree on it"); s.add_argument("--yes", action="store_true")
     s = sub.add_parser("set")
@@ -1345,7 +1461,7 @@ def main():
     s.add_argument("--send-tx", choices=("yes", "no"), help="pass signed transactions from wallets on to the network (default no)")
     a = ap.parse_args()
     {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "update": cmd_update, "core-ready": cmd_core_ready, "share": cmd_share, "rebuild": cmd_rebuild,
-     "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw, "media": cmd_media}[a.cmd](a)
+     "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw, "media": cmd_media, "relay": cmd_relay}[a.cmd](a)
 
 
 if __name__ == "__main__":

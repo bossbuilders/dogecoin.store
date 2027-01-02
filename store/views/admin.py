@@ -643,8 +643,11 @@ def settings_page():
     from .wallet import preview_code
     h = (current_app.config.get("WALLET_HOST") or "").strip()
     wallet_test = (f"https://{h}" if h else request.host_url.rstrip("/")) + "/wallet/?preview=" + preview_code()
+    from . import social
+    h = social.host()
+    social_test = (f"https://{h}" if h else request.host_url.rstrip("/")) + "/social/?preview=" + social.preview_code() if social.relays() else None
     from .. import actionfees
-    return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings(), wallet_test=wallet_test,
+    return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings(), wallet_test=wallet_test, social_test=social_test,
                            fees=actionfees.collected(50), fee_to=actionfees.address(), made=actionfees.inscriptions(50))
 
 

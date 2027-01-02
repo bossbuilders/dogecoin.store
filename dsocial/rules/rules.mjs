@@ -20,7 +20,8 @@ const no = (why, detail) => { throw new Refused(why, detail); };
 
 // ---------- strict JSON ----------
 // JSON.parse keeps the last of two equal keys and rounds large numbers, so the text is read here instead.
-export function parse(text) {
+// `depth` is only for a frame that carries an item; items themselves are held to DEPTH again when they are checked.
+export function parse(text, depth = DEPTH) {
   let i = 0;
   const bad = (m) => no('json', m);
   const ws = () => { while (' \n\t\r'.includes(text[i] || 'x')) i++; };
@@ -45,8 +46,8 @@ export function parse(text) {
       } else bad('bad escape');
     }
   }
-  function value(depth) {
-    if (!depth) bad('nested too deeply');
+  function value(left) {
+    if (!left) bad('nested too deeply');
     const c = text[i];
     if (c === '"') return string();
     if (c === '{' || c === '[') {
@@ -55,14 +56,14 @@ export function parse(text) {
       if (text[i] === end) { i++; return out; }
       for (;;) {
         ws();
-        if (arr) out.push(value(depth - 1));
+        if (arr) out.push(value(left - 1));
         else {
           if (text[i] !== '"') bad('keys must be strings');
           const k = string();
           if (!KEY.test(k)) bad('bad key');
           if (k in out) bad('a key appears twice');
           ws(); if (text[i++] !== ':') bad('not JSON');
-          ws(); out[k] = value(depth - 1);
+          ws(); out[k] = value(left - 1);
         }
         ws();
         const d = text[i++];
@@ -81,7 +82,7 @@ export function parse(text) {
     return Number(n) || 0;                       // -0 reads as 0
   }
   if (typeof text !== 'string') bad('not text');
-  ws(); const v = value(DEPTH); ws();
+  ws(); const v = value(depth); ws();
   return i === text.length ? v : bad('extra text');
 }
 
@@ -151,7 +152,7 @@ const RECORDS = {
   'social.id.rotate': ['seq', 'prev', 'to', 'keep'],
   'social.id.recover': ['seq', 'prev', 'to', 'keep'],
 };
-const REPLACED = { profile: 'id', relays: 'id', follow: 'id', keys: 'dev' };
+export const REPLACED = { profile: 'id', relays: 'id', follow: 'id', keys: 'dev', relay: 'dev' };
 
 export function rules(core) {
   const isAddress = async (a) => typeof a === 'string' && /^[1-9A-HJ-NP-Za-km-z]{34}$/.test(a) && core.isAddress(a);
@@ -255,7 +256,14 @@ export function rules(core) {
     return drop(v, now);
   }
   const check = async (text, now) => checkValue(parse(text), now);
-  const tried = async (v) => { try { return await checkValue(v); } catch (x) { if (x instanceof Refused) return null; throw x; } };
+  const seen = new WeakMap();                     // frozen items can't change, so their signatures are checked once
+  const tried = async (v) => {
+    if (seen.has(v)) return seen.get(v);
+    let r = null;
+    try { r = await checkValue(v); } catch (x) { if (!(x instanceof Refused)) throw x; }
+    if (Object.isFrozen(v) && Object.isFrozen(v.head)) seen.set(v, r);
+    return r;
+  };
 
   /**
    * Who controls an identity, from its records on Dogecoin in chain order: entries = [{height, rec}], up to block `at`.

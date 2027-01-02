@@ -14,6 +14,7 @@
     {% if dsw_origin and not new_wallet %}<button class="btn ghost block" type="button" data-dsw="address" data-fill="addr" data-submit="1">Use my ÐWallet</button>
     <p class="note">No wallet yet? <a href="{{ dsw_origin }}/wallet/" target="_blank" rel="noopener">Create a free ÐWallet</a>: your keys stay on your device.</p>{% endif %}
   </form>
+  {% if social_open %}<a class="btn ghost block" href="{{ url_for('account.social_start', next=next) }}">Sign in with ÐSocial</a>{% endif %}
   <p class="note">You can also check out as a guest without signing in.</p>
 
   <details class="alt-login">

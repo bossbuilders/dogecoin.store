@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}Signing in — {{ S.store_name }}{% endblock %}
+{% block main %}
+<div class="wrap narrow">
+  <h1>Checking your device</h1>
+  <p class="wait" id="social-note" role="status" aria-live="polite">Asking the relays that it hasn't been removed…</p>
+  <form method="post" action="{{ url_for('account.social_finish') }}" id="social-form" hidden>{{ m.csrf() }}<input type="hidden" name="answer" id="social-answer"></form>
+  <p class="note"><a href="{{ url_for('account.login') }}">Sign in another way</a></p>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/social-back.js') }}"></script>{% endblock %}
