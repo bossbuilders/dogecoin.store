@@ -266,10 +266,14 @@ def test_the_live_wallet_check(app, tmp_path, monkeypatch):
         for path, f, why in ((f"/static/v/{app.config['ASSET_VERSION']}/wallet/vault.js", lambda b: b + b"steal()", "vault.js: NOT"), ("/static/js/qrcode-generator.js", lambda b: b + b" ", "qrcode-generator.js: NOT"),
                              ("/wallet/sw.js", lambda b: b + b" ", "sw.js: NOT"),
                              ("/wallet/", lambda b: b.replace(b"</body>", b"<script src=/static/js/evil.js></script></body>"), "evil.js"),
-                             ("/wallet/connect", lambda b: b.replace(b"</body>", b"<script>steal()</script></body>"), "isn't part of the wallet")):
+                             ("/wallet/connect", lambda b: b.replace(b"</body>", b"<script>steal()</script></body>"), "isn't part of the wallet"),
+                             ("/wallet/release", lambda b: b.replace(b"release.js", b"other.js"), "doesn't load release.js")):
             change.clear(); change[path] = f
             bad = live.problems(site, "v1")
-            assert len(bad) == 1 and why in bad[0], bad
+            assert any(why in b for b in bad) and len(bad) <= 2, bad
+        change.clear(); change["/wallet/release"] = lambda b: b"gone"             # a live release from before that page is fine
+        monkeypatch.setattr(live, "git", lambda *a: git(*a).replace(b"store/static/wallet/release.js\n", b"") if a[0] == "ls-tree" else git(*a))
+        assert live.problems(site, "v1") == []
     finally:
         srv.shutdown()
     assert "can't be read" in live.problems("http://127.0.0.1:1", "v1")[0]

@@ -14,7 +14,7 @@
 - **Who is asking comes from the browser, never from the request.** The popup takes a request only by message, from the window
   that opened it, while that window is on a store origin. Links can't ask for anything. Test: `tests/e2e/wallet_connect.py`.
 - **What a web wallet can't protect against.** Its code comes from the server at every visit. Whoever controls the server, or
-  the release pipeline, could take keys at the next unlock. Every hour GitHub compares the live wallet with the last release
+  the release pipeline, could take keys at the next unlock. Several times a day GitHub compares the live wallet with the last release
   (`wallet-watch.yml`) and emails the owner if they differ. It notices a change, it doesn't prevent one, and it can miss one
   that's only shown to some people. So: pocket money only. The cure is an app or extension that doesn't load its code
   from the server. Also not built: seed words (each account has two separate keys and a backup file).
