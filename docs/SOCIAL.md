@@ -22,7 +22,7 @@ wallet or email. After that any device the wallet approved can sign in, with no 
 
 - The device signs our name and a number made for that browser, good for one try within 10 minutes. The store checks the
   signature and the wallet's approval itself.
-- Two relays that know the device must answer, and one genuine removal from any relay means no. If too few answer, nobody
+- Two relays that know the device and read Dogecoin must answer. One genuine removal, or a move to another wallet, from any relay means no. If too few answer, nobody
   gets in this way; wallet and email sign-in still work.
 - It asks the relays again every 15 minutes, and a day without an answer ends the session. Disconnecting ends it at once.
 - Staff and admin accounts can't sign in with a device, and a device can't link a new wallet to an account.

@@ -9,24 +9,32 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) STRICT;
 -- everything that gets copied between relays, in the order it arrived here
 CREATE TABLE IF NOT EXISTS log (n INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, id TEXT NOT NULL UNIQUE) STRICT;
--- wallet-signed device approvals and removals, kept in full by every relay. need: where a removed device's chain breaks off
+-- wallet-signed device approvals and removals, kept in full by every relay. need: where a removed device's chain breaks off.
+-- live: signed by the wallet that is in control now
 CREATE TABLE IF NOT EXISTS records (
   rid TEXT PRIMARY KEY, id TEXT NOT NULL, dev TEXT NOT NULL, action TEXT NOT NULL,
-  ts INTEGER NOT NULL, exp INTEGER, last TEXT, need TEXT, item TEXT NOT NULL) STRICT;
+  ts INTEGER NOT NULL, exp INTEGER, last TEXT, need TEXT, item TEXT NOT NULL, by TEXT NOT NULL, live INTEGER NOT NULL DEFAULT 1) STRICT;
 CREATE INDEX IF NOT EXISTS records_id ON records(id, dev, action);
 CREATE INDEX IF NOT EXISTS records_dev ON records(dev);
 CREATE INDEX IF NOT EXISTS records_ts ON records(ts);
 -- A header is kept after its body is gone, because the device's chain runs through it.
--- live: 0 until it is known to lead up to a removed device's last genuine event.  gone: 1 body never seen, 2 removed for good
+-- live: 0 until it is known to lead up to a removed device's last genuine event.  gone: 1 body never seen, 2 removed for good.
+-- off: since when it can't count any more, unless the identity is brought back
 CREATE TABLE IF NOT EXISTS events (
   eid TEXT PRIMARY KEY, id TEXT NOT NULL, dev TEXT NOT NULL, seq INTEGER NOT NULL, prev TEXT, kind TEXT NOT NULL, ts INTEGER NOT NULL,
-  re TEXT, place TEXT, live INTEGER NOT NULL, gone INTEGER NOT NULL, head TEXT NOT NULL, sig TEXT NOT NULL, body TEXT) STRICT;
+  re TEXT, place TEXT, live INTEGER NOT NULL, gone INTEGER NOT NULL, head TEXT NOT NULL, sig TEXT NOT NULL, body TEXT, off INTEGER) STRICT;
 CREATE INDEX IF NOT EXISTS events_id ON events(id, kind, ts);
 CREATE INDEX IF NOT EXISTS events_kind ON events(kind, ts);
 CREATE INDEX IF NOT EXISTS events_dev ON events(dev, id);
 CREATE INDEX IF NOT EXISTS events_re ON events(re, ts) WHERE re IS NOT NULL;
 CREATE INDEX IF NOT EXISTS events_place ON events(place, ts) WHERE place IS NOT NULL;
 CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
+-- recovery records, as ÐAWG read them from Dogecoin. counted: this one changed something
+CREATE TABLE IF NOT EXISTS chain (height INTEGER NOT NULL, place INTEGER NOT NULL, rid TEXT NOT NULL, id TEXT NOT NULL, item TEXT NOT NULL, counted INTEGER NOT NULL, PRIMARY KEY (height, place)) STRICT;
+CREATE INDEX IF NOT EXISTS chain_id ON chain(id, height, place);
+-- who is in control of an identity that has any, and the devices it kept when it moved
+CREATE TABLE IF NOT EXISTS control (id TEXT PRIMARY KEY, controller TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS kept (id TEXT NOT NULL, dev TEXT NOT NULL, last TEXT NOT NULL, need TEXT, PRIMARY KEY (id, dev, last)) STRICT;
 -- a mailbox belongs to one device. Nobody else can ask for it
 CREATE TABLE IF NOT EXISTS boxes (box TEXT PRIMARY KEY, dev TEXT NOT NULL, seen INTEGER NOT NULL) STRICT;
 CREATE INDEX IF NOT EXISTS boxes_dev ON boxes(dev);
@@ -45,7 +53,7 @@ CREATE TABLE IF NOT EXISTS reports (about TEXT NOT NULL, id TEXT NOT NULL, reaso
 
 /** Kinds whose text is not kept: seconds until only the header stays. */
 export const ENDS = { story: 86400, relay: 604800 };
-const BOX_IDLE = 90 * 86400;
+const BOX_IDLE = 90 * 86400, OFF_KEEP = 60 * 86400;
 
 const B32 = 'abcdefghijklmnopqrstuvwxyz234567';
 /** The same ID BossOS (utils/content_store.py) gives these bytes. */
@@ -84,8 +92,8 @@ export class Store {
   top() { return this.one('SELECT coalesce(max(n),0) n FROM log').n; }
 
   item(type, id) {
-    if (type === 'record') return this.one('SELECT item FROM records WHERE rid=?', id)?.item;
-    const e = this.one('SELECT head,sig,body FROM events WHERE eid=?', id);
+    if (type === 'record') return this.one('SELECT item FROM records WHERE rid=? AND live=1', id)?.item;
+    const e = this.one('SELECT head,sig,body FROM events WHERE eid=? AND off IS NULL', id);
     return e && eventText(e);
   }
 
@@ -129,6 +137,8 @@ export class Store {
   sweep(now) {
     this.run('DELETE FROM drops WHERE exp<=?', now);
     this.run('DELETE FROM taken WHERE exp<=?', now);
+    this.run('DELETE FROM log WHERE id IN (SELECT eid FROM events WHERE off<=?)', now - OFF_KEEP);
+    this.run('DELETE FROM events WHERE off<=?', now - OFF_KEEP);
     this.run('DELETE FROM boxes WHERE seen<=? AND box NOT IN (SELECT box FROM drops)', now - BOX_IDLE);
     for (const { cid, id } of this.all('SELECT cid,id FROM files WHERE until<=?', now)) this.dropFile(cid, id);
     for (const [kind, age] of Object.entries(ENDS)) this.run('UPDATE events SET body=NULL, gone=2 WHERE kind=? AND gone<2 AND ts<=?', kind, now - age);

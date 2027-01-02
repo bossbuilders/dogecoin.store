@@ -11,7 +11,7 @@ import * as S from '../../store/static/wallet/social.js';
 import { Pool } from '../../dsocial/client/pool.mjs';
 import * as Profile from '../../dsocial/client/profile.mjs';
 import { hasSecret } from '../../dsocial/client/secret.mjs';
-import { Person, Device, eid, now, until } from '../../dsocial/relay/testing/people.mjs';
+import { Person, Device, Dogecoin, eid, now, until } from '../../dsocial/relay/testing/people.mjs';
 
 const R = rules(W), EASY = { burst: 1e6, perSecond: 1e6 };
 async function relays(t, n = 3) {
@@ -161,4 +161,28 @@ test('a profile can’t carry a trick, a bad address or a private key', async ()
   const { key, me } = await newMe(); me.secret = (s) => hasSecret(s, W);
   await assert.rejects(me.event('profile', { about: `mine is ${await W.wifEncode(key.priv, true)}` }), /private key/);
   assert.equal((await me.outbox()).length, 0);
+});
+
+test('an identity that moved: believed when two relays read it on Dogecoin, and never on one relay’s word', async (t) => {
+  const d = await Dogecoin.start(t), all = []; let chained = 0;
+  for (let i = 0; i < 3; i++) { const r = new Relay({ dir: ':memory:', limits: EASY, dawg: d.url }); r.port = await r.listen(0); r.url = `ws://127.0.0.1:${r.port}/dsocial`; await r.chain.turn; clearTimeout(r.chain.timer); all.push(r); t.after(() => r.stop()); }
+  const p = pool(t, all), who = await Person.make(), next = await W.generateKey(), lost = await Device.make();
+  const reach = async (n) => { for (chained = 0; chained < n; chained++) await all[chained].chain.read(); await p.records([who.id], true); return p.control(who.id); };
+  const mine = await who.post('mine'), other = await lost.event(who.id, 'post', { text: 'left behind' });
+  for (const x of [who.approval, await who.approve(lost), mine, other]) await p.put(x);
+  assert.deepEqual([(await reach(0)).controller, (await p.control(who.id)).sure], [who.wallet.address, true]);
+  d.add(await who.onChain('social.id.rotate', { to: next.address, keep: [{ dev: who.phone.dev, last: await eid(mine) }] }));
+  assert.equal((await reach(1)).controller, who.wallet.address);               // one relay can't move anybody
+  const c = await reach(2); assert.deepEqual([c.controller, c.moved, c.sure], [next.address, true, true]);
+  assert.deepEqual((await p.get({ kinds: ['post'] })).items.map((e) => e.item.body.text), ['mine']);
+  assert.equal(await p.standing(who.id, who.phone.dev), 'moved');
+  await reach(3); const old = who.wallet; who.wallet = next; await p.put(await who.approve(who.phone));
+  assert.equal(await p.standing(who.id, who.phone.dev), 'approved');
+  await p.put(await who.post('from the new wallet')); assert.equal((await p.get({ kinds: ['post'] })).items.length, 2);
+  // this browser, when the wallet answers
+  const me = await new Me({ keep: new MemoryKeep(), rules: R }).load(); await me.begin();
+  const d2 = { dev: me.device.dev, msg: me.device.msg };
+  const fromNew = await who.approve(d2); who.wallet = old; const fromOld = await who.approve(d2);
+  await assert.rejects(me.accept(fromNew), /wrong wallet/); await assert.rejects(me.accept(fromOld, next.address), /moved to another wallet/);
+  await me.accept(fromNew, next.address); assert.equal(me.id, who.id);
 });

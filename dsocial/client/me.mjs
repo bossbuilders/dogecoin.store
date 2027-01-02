@@ -64,12 +64,12 @@ export class Me {
   /** What the wallet is asked. The wallet writes the record itself, and shows the person what it says. */
   request(days = DAYS) { return { v: 1, ask: 'social.device.add', dev: this.device.dev, msg: this.device.msg, days, ...(this.id ? { id: this.id } : {}) }; }
 
-  /** Takes the wallet's answer. It must be a true approval of this very device, whatever brought it here. */
-  async accept(record) {
+  /** Takes the wallet's answer. It must be a true approval of this very device, whatever brought it here. controller: the wallet the identity moved to, if it did. */
+  async accept(record, controller = null) {
     const t = this.now(), { type } = await this.rules.checkValue(record, t);
     if (type !== 'record' || record.action !== 'social.device.add') throw new Error('That isn’t a device approval.');
     if (record.dev !== this.device?.dev || record.msg !== this.device.msg) throw new Error('That approval is for another device.');
-    if (await this.rules.identity(record.by) !== record.id) throw new Error('That approval is signed by the wrong wallet.');
+    if (controller ? record.by !== controller : await this.rules.identity(record.by) !== record.id) throw new Error(controller ? 'This identity has moved to another wallet. Use that one.' : 'That approval is signed by the wrong wallet.');
     if (record.exp <= t || record.ts < t - 3600) throw new Error('That approval is too old. Ask the wallet again.');
     if (this.approval && this.approval.id !== record.id) throw new Error('This device already belongs to another identity. Sign out first.');
     await this.keep.set('approval', record);

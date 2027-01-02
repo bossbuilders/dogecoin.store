@@ -54,10 +54,13 @@ async function finish(record) {
   const t = task || JSON.parse(sessionStorage.getItem('ds.task') || 'null');
   if (!t) throw new Error('That answer doesn’t belong to a question from this page. Start again.');
   approval('checking', t);
-  if (t.kind === 'add') await me.accept(record);
+  const id = typeof record?.id === 'string' ? record.id : '';
+  await pool.records([id], true);
+  const c = await pool.control(id), controller = c.moved ? c.controller : null;
+  if (t.kind === 'add') await me.accept(record, controller);
   else {
     const { type } = await R.checkValue(record, me.now());
-    if (type !== 'record' || record.action !== 'social.device.revoke' || record.dev !== t.request.dev || record.id !== me.id || await R.identity(record.by) !== me.id) throw new Error('That isn’t the removal this page asked for.');
+    if (type !== 'record' || record.action !== 'social.device.revoke' || record.dev !== t.request.dev || record.id !== me.id || (controller ? record.by !== controller : await R.identity(record.by) !== me.id)) throw new Error('That isn’t the removal this page asked for.');
   }
   sessionStorage.removeItem('ds.task');
   await spread(record, t);
@@ -82,6 +85,7 @@ function approval(state, { request = me.request(), why = '', have = 0, kind = ta
     failed: { h: 'That didn’t work', p: why, i: 'alert', tone: 'warn', go: ['Try again', again], alt: swap },
     unsent: { h: have ? 'One relay has it' : 'No relay answered', p: `Your approval is safe on this ${THIS}. It counts once two relays have it.`, i: 'clock', tone: 'warn', go: ['Try again', retrySpread], alt: ['Not now', home] },
     expired: { h: `Approve this ${THIS} again`, p: 'Its approval ended. Approvals run out so that a lost phone can’t speak for you forever.', i: 'clock', tone: 'warn', facts: [['Still here', 'Your identity and your public posts'], ['Paused', 'Posting and messages from here']], go: [`Approve in ${name}`, () => ask(me.request(), 'add')], alt: swap && [`Use ${WALLETS[other()]}`, () => { wallet = other(); ask(me.request(), 'add'); }] },
+    moved: { h: `This ${THIS} isn’t approved`, p: 'Your identity has moved to another wallet, and that wallet hasn’t approved this one.', i: 'wallet', tone: 'warn', facts: [['You did it', 'Only the new wallet can approve devices now'], ['You didn’t', 'Recovery wallets can bring it back, if you chose any']], alt: [`Erase ÐSocial from this ${THIS}`, signOut] },
     removed: { h: `This ${THIS} was removed`, p: 'Your wallet ended its approval for good. It can’t post or message as you.', i: 'device', tone: 'err', facts: [['You did it', 'You can add it again as a new device'], ['You didn’t', 'Someone may have your wallet. Check it now']], go: ['Add it as a new device', startOver], alt: [`Erase ÐSocial from this ${THIS}`, signOut] },
   }[state];
   show('approval', ['waiting', 'refused', 'failed'].includes(state) ? back(me.id ? home : welcome) : el('span'),
@@ -156,7 +160,7 @@ function home() {
 async function check() {
   if (!me.id) return;
   const s = await pool.standing(me.id, me.dev);
-  if (s === 'removed') approval('removed'); else if (me.state === 'expired') approval('expired');
+  if (s === 'removed' || s === 'moved') approval(s); else if (me.state === 'expired') approval('expired');
   else if (s === 'unknown' && pool.online) pool.put(me.approval);
 }
 
@@ -166,7 +170,7 @@ async function devices(said = '') {
     el('div', { class: 'card pad warnbox' }, el('span', { class: 'warn' }, icon('alert', 23)), el('div', {}, el('strong', {}, 'See one you don’t know?'), el('p', {}, 'Then someone has used your wallet. Remove it, and move your Dogecoin to a new wallet.'))),
     el('button', { type: 'button', class: 'link', onclick: askOut }, `Sign out on this ${THIS}`));
   await pool.records([me.id], true);
-  const recs = []; for (const r of pool.people.get(me.id)?.list || []) if (r.by === me.approval.by && await R.checkValue(r).catch(() => null)) recs.push(r);
+  const recs = []; for (const r of pool.people.get(me.id)?.list || []) if (r.by === (await pool.control(me.id)).controller && await R.checkValue(r).catch(() => null)) recs.push(r);
   const off = new Set(recs.filter((r) => r.action === 'social.device.revoke').map((r) => r.dev)), devs = new Map();
   for (const r of [me.approval, ...recs]) if (r.action === 'social.device.add' && !off.has(r.dev) && !(devs.get(r.dev)?.exp > r.exp)) devs.set(r.dev, r);
   const rows = await Promise.all([...devs.values()].sort((a, b) => (b.dev === me.dev) - (a.dev === me.dev) || b.ts - a.ts).map(async (r) => {

@@ -110,6 +110,9 @@ changes nothing. At first the address the ID came from is in control.
   stops counting for `keep`, and a waiting list is cancelled.
 - After a recovery, one signed against an older `prev` no longer counts.
 
+Apps and websites don't read the chain themselves. They compare relays: a record is believed when two relays give the same one at
+the same height and place. Relays serve at most 1,000,000 characters of counted records for one identity; later ones are left out.
+
 The recovery list stays in force after a move. Someone who takes over an identity from another person should set a new
 list first and wait for it.
 

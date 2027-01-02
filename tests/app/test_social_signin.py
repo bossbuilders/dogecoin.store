@@ -53,7 +53,9 @@ def social(app, monkeypatch):
         settings.set_value("social_enabled", "1")
     p = Phone()
     p.held = {u: [p.approval] for u in RELAYS}
-    monkeypatch.setattr(socialid, "fetch", lambda u, i: p.held.get(u))
+    p.chain = dict.fromkeys(RELAYS, [])                # what each relay read on Dogecoin. None: it doesn't read it
+    monkeypatch.setattr(socialid, "fetch", lambda u, i: u in p.held and {
+        "items": p.held[u], "chain": None if p.chain[u] is None else {"at": 900, "entries": [{"height": h, "place": 1, "rec": r} for h, r in p.chain[u]]}} or None)
     return p
 
 
@@ -140,6 +142,36 @@ def test_removed_or_unsure_means_no(app, client, social):
     assert not gone[0] and "was removed" in gone[1]                                             # one true removal is enough
     fake = {**social.removal(), "sig": Phone(wallet=8).removal()["sig"]}
     assert tried({a: yes, b: yes, c_: yes + [fake, "x", {"dev": social.dev}]})[0]               # a forged one isn't
+
+
+def test_an_identity_that_moved_to_another_wallet(app, client, social):
+    connected(app, client, social)
+    a, b, c_ = RELAYS
+    new, yes = Phone(wallet=8, device=13), [social.approval]
+    new.id, old_id = social.id, new.id
+    new.approval = new.record(action="social.device.add", dev=new.dev, msg=b64u(b"m" * 32), exp=now() + 999)
+    move = [(100, social.record(action="social.id.rotate", seq=1, prev=None, to=new.address, keep=[]))]
+    forged = [(100, {**move[0][1], "sig": new.record(action="social.id.rotate", seq=1, prev=None, to=new.address, keep=[])["sig"]})]
+
+    def tried(who, held, chain):
+        social.held, social.chain, c = held, chain, app.test_client()
+        app.config["RATE_LIMITS"] = {**app.config["RATE_LIMITS"], "login": (1000, 300), "social_signin": (1000, 300)}
+        page = finish(c, who.answer(begin(c)))
+        return uid(c) is not None, page
+    both = [social.approval, new.approval]
+    everywhere = dict.fromkeys(RELAYS, both)
+    assert tried(social, everywhere, {a: [], b: [], c_: []})[0]
+    assert not tried(new, everywhere, {a: [], b: [], c_: []})[0]                                # not moved: the other wallet is nobody
+    assert tried(new, everywhere, {a: move, b: move, c_: []})[0]                                # one relay is behind
+    assert not tried(new, everywhere, {a: move, b: [], c_: []})[0]                              # only one says so
+    assert not tried(new, everywhere, {a: forged, b: forged, c_: forged})[0]
+    old = tried(social, everywhere, {a: move, b: [], c_: []})
+    assert not old[0] and "control this identity any more" in old[1]                            # for the old wallet, one is enough
+    assert tried(social, everywhere, {a: forged, b: [], c_: []})[0]
+    assert not tried(social, dict.fromkeys(RELAYS, yes), {a: [], b: None, c_: None})[0]         # two have to read Dogecoin
+    gone = {**everywhere, c_: both + [new.removal()]}
+    assert "was removed" in tried(new, gone, {a: move, b: move, c_: move})[1]
+    assert tried(new, {**everywhere, c_: both + [{**social.removal(), "dev": new.dev}]}, {a: move, b: move, c_: move})[0]
 
 
 def test_a_removed_device_is_signed_out(app, client, social, monkeypatch):

@@ -1001,6 +1001,8 @@ def relay_command(cfg):
            "--port", str(r["port"]), "--copy", r["copy"], "--storage", str(o.get("storage_gb") or 5), "--traffic", str(o.get("bandwidth_gb_day") or 20)]
     for p in r["peers"]:
         cmd += ["--peer", p]
+    if r.get("dawg"):
+        cmd += ["--dawg", r["dawg"]]
     return cmd + (["--url", r["url"], "--proxy"] if r.get("url") else [])
 
 
@@ -1075,6 +1077,8 @@ def cmd_relay(a):
         sys.exit("--port must be 1024 to 65535.")
     if not re.fullmatch(r"all|records|ds1[0-9a-f]{40}(,ds1[0-9a-f]{40})*", a.copy):
         sys.exit("--copy takes all, records, or identity IDs separated by commas.")
+    if a.dawg and not re.fullmatch(r"http://(127\.0\.0\.1|localhost):\d{1,5}", a.dawg):
+        sys.exit("--dawg is ÐAWG on this computer, like http://127.0.0.1:8090")
     if not a.accept_risks:
         sys.exit("Before you set this up, know that:\n"
                  "  - this computer will keep and pass on what other people post. You can refuse or remove anything on your own relay;\n"
@@ -1084,9 +1088,11 @@ def cmd_relay(a):
                     "  - nothing is opened on your router: it only connects outward. The relays it uses see your internet address;\n")
                  + "  - it runs as your user. It never asks for a wallet key and doesn't get this node's key.\n"
                  "If that's all right, run this again with --accept-risks.")
-    cfg["relay"] = {"code": os.path.abspath(a.code), "url": a.url or "", "peers": a.peer or [], "port": a.port, "copy": a.copy}
+    cfg["relay"] = {"code": os.path.abspath(a.code), "url": a.url or "", "peers": a.peer or [], "port": a.port, "copy": a.copy, "dawg": a.dawg}
     save(cfg)
     print("Relay role set up." + (f" Point {a.url} at 127.0.0.1:{a.port} (see dsocial/relay/README.md)." if a.url else ""))
+    if a.url and not a.dawg:
+        print("Without --dawg this relay can't see on Dogecoin who controls an identity. Apps and websites need two relays that can.")
     if not (cfg.get("share") or {}).get("relay"):
         print("It starts once you turn it on: dnode.py share --relay yes")
 
@@ -1442,6 +1448,7 @@ def main():
     rl.add_argument("--peer", action="append", help="another relay to copy from; may be repeated"); rl.add_argument("--port", type=int, default=5090)
     rl.add_argument("--copy", default="all", help="all, records, or identity IDs separated by commas")
     rl.add_argument("--accept-risks", action="store_true", help="you have read what it does; run without this to see it")
+    rl.add_argument("--dawg", default="", help="ÐAWG on this computer, like http://127.0.0.1:8090, so the relay can follow identities to a new wallet")
     rl.add_argument("--off", action="store_true", help="remove the relay role")
     s = sub.add_parser("core-ready"); s.add_argument("--conf", required=True)
     s = sub.add_parser("update", help="get the newest version, if the store and GitHub agree on it"); s.add_argument("--yes", action="store_true")

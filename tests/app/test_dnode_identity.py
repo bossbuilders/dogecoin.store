@@ -341,7 +341,7 @@ def test_agent_relay_role(tmp_path, monkeypatch, capsys):
         run(*good)
     assert "relay" not in mod.load()
     good.append("--accept-risks")
-    for bad in (["--peer", "ws://relay.example/x"], ["--peer", "wss://x/;rm"], ["--url", "https://x"], ["--copy", "some"], ["--port", "80"], ["--code", str(tmp_path)]):
+    for bad in (["--peer", "ws://relay.example/x"], ["--peer", "wss://x/;rm"], ["--url", "https://x"], ["--copy", "some"], ["--port", "80"], ["--dawg", "http://dawg.example:8090"], ["--code", str(tmp_path)]):
         with pytest.raises(SystemExit):
             run(*good, *bad)
     with pytest.raises(SystemExit):
@@ -361,7 +361,7 @@ def test_agent_relay_role(tmp_path, monkeypatch, capsys):
     run("share", "--relay", "yes", "--storage", "7")
     role.tick(mod.load())
     first, cmd = role.proc, role.proc.cmd
-    assert cmd[cmd.index("--storage") + 1] == "7" and "--url" not in cmd
+    assert cmd[cmd.index("--storage") + 1] == "7" and "--url" not in cmd and "--dawg" not in cmd
     assert mod.KEYFILE not in " ".join(cmd) + " ".join(first.env.values()) and "SOME_SECRET" not in first.env
     first.returncode = 1                                          # it crashed: restarted after a wait
     role.tick(mod.load())

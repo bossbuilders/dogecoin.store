@@ -4,6 +4,7 @@ import json
 import random
 import re
 import sqlite3
+import subprocess
 import sys
 
 import pytest
@@ -213,6 +214,14 @@ def test_records_count_from_their_first_block(exe, tmp_path):  # noqa: F811
         d.kill()
 
 
+def node_runs():
+    try:
+        v = subprocess.run(["node", "--version"], capture_output=True, text=True).stdout.strip().lstrip("v").split(".")
+        return (int(v[0]), int(v[1])) >= (22, 13)
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 def test_signed_records_bring_an_identity_back(exe, tmp_path):  # noqa: F811
     """Real signed records, put on the chain and read back, must name the same wallet as the rules do."""
     cases = [json.loads(x) for x in (HERE.parent / "dsocial/spec/vectors.jsonl").read_text().split("\n") if x]
@@ -227,7 +236,7 @@ def test_signed_records_bring_an_identity_back(exe, tmp_path):  # noqa: F811
             continue
         want[me] = (q["address"], entries, c["want"]["controller"])
         for r in entries:
-            ch.grow(put=[scripts(json.dumps({"p": "dsocial", "rec": r}, separators=(",", ":"), ensure_ascii=False).encode(), 3)])
+            ch.grow(put=[scripts(dsocial_rules.canon({"p": "dsocial", "rec": r}).encode(), 3)])
     assert want
     node.set(ch.blocks)
     d = Dawg(exe, node, tmp_path)
@@ -241,6 +250,13 @@ def test_signed_records_bring_an_identity_back(exe, tmp_path):  # noqa: F811
             assert now["controller"] == controller
             moved += now["controller"] != address
         assert moved
+        if node_runs():                                       # and the relay, reading the same ÐAWG, comes to the same answer
+            js = '''import { Relay } from "%s/dsocial/relay/relay.mjs";
+                const r = new Relay({ dir: ":memory:", dawg: "%s" }); await r.chain.read();
+                console.log(JSON.stringify(Object.fromEntries(r.store.all("SELECT id,controller FROM control").map((x) => [x.id, x.controller]))));'''
+            out = subprocess.run(["node", "--no-warnings", "--input-type=module", "-e", js % (HERE.parent, f"http://127.0.0.1:{d.port}")], capture_output=True, text=True, timeout=60)
+            assert out.returncode == 0, out.stderr
+            assert json.loads(out.stdout) == {me: controller for me, (_, _, controller) in want.items()}
     finally:
         d.kill()
 

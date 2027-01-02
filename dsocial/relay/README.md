@@ -12,6 +12,7 @@ check its status again before opening the network.
 | `main.mjs` | the program: `run`, `key`, `status`, `reports`, `block`, `unblock` |
 | `relay.mjs` | connections, questions and answers, files, limits |
 | `intake.mjs` | every check an item passes before it is kept |
+| `chain.mjs` | reading from ÐAWG who controls an identity |
 | `peer.mjs` | copying from other relays |
 | `store.mjs` | SQLite, and files named by their hash |
 | `ws.mjs` | WebSocket, from DogeWorld's live server |
@@ -24,7 +25,7 @@ check its status again before opening the network.
   anything they lost.
 
 ```
-node dsocial/relay/main.mjs run --url wss://relay.example/dsocial --proxy --peer wss://other.example/dsocial
+node dsocial/relay/main.mjs run --url wss://relay.example/dsocial --proxy --dawg http://127.0.0.1:8090 --peer wss://other.example/dsocial
 node dsocial/relay/main.mjs run --peer wss://relay.example/dsocial          # a home node
 ```
 Or let the node agent run it: `docs/DNODE_SERVICES.md`.
@@ -47,7 +48,7 @@ the same number, and `no` with a reason if it was refused. Items follow `dsocial
 | `put` | `item` | `r`: `ok` or `have` |
 | `get` | any of `authors`, `kinds`, `re`, `place`, `since`, `until`; `limit`, `before: {ts, id}`, `current`, `heads` | `items`, newest first, and `more` |
 | `sub`, `unsub` | the same filter; `of` | then `{"t":"event","q":…,"item":…}` as they arrive |
-| `records` | `ids` of identities | their device approvals and removals |
+| `records` | `ids` of identities | `items`: the approvals and removals of the wallet in control. `chain`: below. `left`: how many of the last `ids` didn't fit, to ask again |
 | `peers` | | signed notices of other relays from the last 7 days |
 | `auth` | `id`, `dev`, `ts`, `sig` over `DSOCIAL-AUTH:v1`, a newline, and canonical `{relay, nonce, ts, id, dev}` | `ok` |
 | `box`* | `salt`, or with `shut: true` | the mailbox's name |
@@ -63,13 +64,16 @@ the same number, and `no` with a reason if it was refused. Items follow `dsocial
 
 - **Mailbox:** SHA-256 of `DSOCIAL-BOX:v1`, a newline, the device key, a newline, and the salt. An empty salt is the request box that
   strangers can work out. Any other salt is a pass, known only to the people it was given to.
-- **For websites:** `GET /dsocial?records=<identity>` gives the same signed records as `records`, so a site can check a device.
+- **Who is in control:** `chain` is `{at, entries: [{height, place, rec}]}`, the recovery records that count (rules page, section 4) and the
+  block this relay has read up to. It is null when the relay has no ÐAWG, or ÐAWG gave no good answer for 30 minutes. Apps
+  check every signature and believe only what two relays say alike.
+- **For websites:** `GET /dsocial?records=<identity>` gives the same `items` and `chain`, so a site can check a device.
 - **Files:** `GET /f/<cid>`, and `PUT /f/<cid>` with `Authorization: Bearer <ticket>`. At most 256 KB each. Private files must be
   encrypted before upload: anyone who knows a file's ID can fetch it.
 - **In bodies**, a relay reads only `re` (the event this one answers, reacts to or deletes) and `place` (a community or game).
 
 Reasons: those of the rules page, and `device` (not approved), `removed` (for good: approve a new key), `expired` (the approval's time is up), `owner` (signed by another wallet), `secret`
-(contains a private key), `chain` (needs Dogecoin to check, which relays don't do yet), `box`, `blocked`, `limit`, `full`, `slow`, `auth`, `report`.
+(contains a private key), `moved` (another wallet controls this identity now), `chain` (only Dogecoin can say, and this relay doesn't read it, or takes it only from there), `box`, `blocked`, `limit`, `full`, `slow`, `auth`, `report`.
 
 ## What it keeps
 

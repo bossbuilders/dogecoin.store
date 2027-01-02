@@ -9,7 +9,9 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import net from 'node:net';
 import * as W from '../../store/static/wallet/core.js';
+import * as S from '../../store/static/wallet/social.js';
 import { Relay } from '../../dsocial/relay/relay.mjs';
+import { Dogecoin } from '../../dsocial/relay/testing/people.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const { values: o } = parseArgs({ options: { boss: { type: 'string' }, shots: { type: 'string' } } });
@@ -19,8 +21,8 @@ const free = () => new Promise((done) => { const s = net.createServer().listen(0
 const kids = [], until = async (f, ms = 20000) => { const end = Date.now() + ms; for (;;) { try { if (await f()) return; } catch { /* not yet */ } if (Date.now() > end) throw new Error('waited too long'); await new Promise((r) => setTimeout(r, 100)); } };
 const python = (py, code, cwd, env = {}) => { const p = spawn(py, ['-c', code], { cwd, env: { ...process.env, ...env }, stdio: ['ignore', 'ignore', 'pipe'] }); p.err = ''; p.stderr.on('data', (d) => { p.err += d; }); kids.push(p); return p; };
 
-const relays = [];
-for (let i = 0; i < 3; i++) { const r = new Relay({ dir: ':memory:', limits: { burst: 1e6, perSecond: 1e6 } }); r.port = await r.listen(0); r.url = `ws://127.0.0.1:${r.port}/dsocial`; relays.push(r); }
+const relays = [], doge = await Dogecoin.start();                                 // an empty chain: nobody has moved
+for (let i = 0; i < 3; i++) { const r = new Relay({ dir: ':memory:', dawg: doge.url, limits: { burst: 1e6, perSecond: 1e6 } }); r.port = await r.listen(0); r.url = `ws://127.0.0.1:${r.port}/dsocial`; relays.push(r); }
 const port = await free(), bossPort = await free(), site = `http://127.0.0.1:${port}`, boss = `http://127.0.0.1:${bossPort}`;
 python(process.env.PYTHON || 'python3', `
 from store.app import create_app
@@ -117,7 +119,7 @@ try {
 
   if (o.boss) {
     await until(async () => (await fetch(`${boss}/wallet/approve-device`)).ok, 60000);
-    for (let i = 1; i < 3; i++) { const r = new Relay({ dir: ':memory:', limits: { burst: 1e6, perSecond: 1e6 } }); await r.listen(relays[i].port); r.url = relays[i].url; relays[i] = r; }
+    for (let i = 1; i < 3; i++) { const r = new Relay({ dir: ':memory:', dawg: doge.url, limits: { burst: 1e6, perSecond: 1e6 } }); await r.listen(relays[i].port); r.url = relays[i].url; relays[i] = r; }
     const c4 = await phone(), wif = await W.wifEncode(new Uint8Array(32).fill(7), true);
     await c4.addInitScript((k) => Object.defineProperty(window, 'getWIFInteractive', { get: () => async () => k, set: () => {} }), wif);
     const b = await c4.newPage(); await b.goto(`${site}/social/`); await b.getByRole('button', { name: 'Create my identity' }).click(); await b.getByRole('button', { name: 'OG Wallet', exact: true }).click();
@@ -131,6 +133,12 @@ try {
     await b.goto(`${boss}/social/`); await shot(b, '15-boss-welcome'); await b.getByRole('button', { name: 'I already have one' }).click(); await b.getByRole('button', { name: 'OG Wallet', exact: true }).click(); await b.getByRole('button', { name: 'Approve in OG Wallet' }).click();
     await b.locator('#fresh').check(); await b.locator('#approve').click(); await b.getByText('This iPhone is approved').waitFor(); await b.getByRole('button', { name: 'Continue' }).click(); await b.getByText('You’re in.').waitFor(); await shot(b, '16-boss-home');
     ok('the same identity on BossBuilders.ca', await b.locator('.id').textContent() === id);
+    // that identity moves to another wallet, on a made-up Dogecoin: this browser may no longer speak for it
+    const key = await S.socialKey(await W.keyFromWIF(await W.wifEncode(new Uint8Array(32).fill(7), true))), to = (await W.generateKey()).address;
+    const move = { v: 1, action: 'social.id.rotate', id, by: key.address, ts: Math.floor(Date.now() / 1000), seq: 1, prev: null, to, keep: [] };
+    move.sig = await W.signMessage(key, W.actionMessage(move)); doge.add(move); for (const r of relays) await r.chain.read();
+    await b.reload(); await b.getByText('moved to another wallet').waitFor(); await shot(b, '17-moved'); ok('after the identity moved, this device is told it isn’t approved', true);
+    doge.drop(1); doge.wait(1); for (const r of relays) await r.chain.read();
     const c5 = await phone(), d = await c5.newPage(); await d.goto(`${site}/wallet/connect`); await d.evaluate((v) => localStorage.setItem('dsw.v1', v), saved);
     await d.goto(`${boss}/social/`); await d.getByRole('button', { name: 'I already have one' }).click(); await d.getByRole('button', { name: 'ÐWallet', exact: true }).click();
     const [w5] = await Promise.all([c5.waitForEvent('page'), d.getByRole('button', { name: 'Approve in ÐWallet' }).click()]);

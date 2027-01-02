@@ -1,5 +1,6 @@
 // Talking to several relays at once, and believing none of them.
 import { parse, canon } from '../rules/rules.mjs';
+import { agreed, controlOf } from './chain.mjs';
 
 const ENOUGH = 2;                                 // an item counts as sent when this many relays have it
 const freeze = (v) => { if (v && typeof v === 'object') { Object.values(v).forEach(freeze); Object.freeze(v); } return v; };
@@ -103,20 +104,46 @@ export class Pool {
     })().finally(() => { this.flushing = null; }));
   }
 
-  /** The device approvals and removals of these people, from every relay together. Kept for five minutes. */
+  /** The device approvals and removals of these people, and what the chain says about them, from every relay. Kept for five minutes. */
   async records(ids, fresh = false) {
     const need = [...new Set(ids)].filter((i) => fresh || !(this.people.get(i)?.at > Date.now() - 300000));
     for (let i = 0; i < need.length; i += 100) {
-      const some = need.slice(i, i + 100), all = await Promise.all(this.lines.map((l) => l.ask('records', { ids: some })));
-      const got = new Map(some.map((id) => [id, new Map((this.people.get(id)?.list || []).map((r) => [canon(r), r]))]));
-      for (const a of all) for (const r of Array.isArray(a.items) ? a.items : []) { const m = got.get(r?.id); if (m && m.size < 500) { const k = canon(r); if (!m.has(k)) m.set(k, freeze(r)); } }
-      if (all.some((a) => a.items)) for (const [id, m] of got) this.people.set(id, { at: Date.now(), list: [...m.values()] });
+      const some = need.slice(i, i + 100), all = await Promise.all(this.lines.map((l) => this.recordsFrom(l, some)));
+      const got = new Map(some.map((id) => [id, { list: new Map((this.people.get(id)?.list || []).map((r) => [canon(r), r])), chains: new Map(this.people.get(id)?.chains) }]));
+      for (const { url, items, chain, asked } of all) {
+        for (const r of items) { const m = got.get(r?.id)?.list; if (m && m.size < 500) { const k = canon(r); if (!m.has(k)) m.set(k, freeze(r)); } }
+        for (const id of asked) got.get(id).chains.delete(url);
+        for (const [id, c] of chain) got.get(id).chains.set(url, c);
+      }
+      if (all.some((a) => a.asked.length)) for (const [id, { list, chains }] of got) this.people.set(id, { at: Date.now(), list: [...list.values()], chains });
     }
   }
-  /** The wallet address an identity's ID came from, read from its own approvals. */
-  async addressOf(id) {
-    for (const r of this.people.get(id)?.list || []) if (typeof r.by === 'string' && await this.rules.identity(r.by).catch(() => null) === id) return r.by;
-    return null;
+  /** One relay's answer. Someone with very much gets an answer of their own. */
+  async recordsFrom(line, ids) {
+    const out = { url: line.url, items: [], chain: new Map(), asked: [] };
+    for (let left = ids; left.length;) {
+      const a = await line.ask('records', { ids: left });
+      if (!Array.isArray(a.items)) break;
+      const n = Number.isSafeInteger(a.left) && a.left > 0 && a.left < left.length ? left.length - a.left : left.length, did = left.slice(0, n);
+      out.items.push(...a.items); out.asked.push(...did);
+      if (Number.isSafeInteger(a.chain?.at) && Array.isArray(a.chain.entries)) for (const id of did) out.chain.set(id, { at: a.chain.at, entries: a.chain.entries.filter((e) => e?.rec?.id === id) });
+      left = left.slice(n);
+    }
+    return out;
+  }
+  /**
+   * Who controls an identity, by what the relays said last. moved: no longer the wallet its ID came from.
+   * sure: at least two relays that read Dogecoin agree. Without that, only the first wallet can be meant.
+   */
+  async control(id) {
+    const p = this.people.get(id);
+    if (!p) return { controller: null, kept: [], moved: false, sure: false };
+    if (p.control) return p.control;
+    const said = agreed([...(p.chains?.values() || [])]), c = said && await controlOf(this.rules, id, said.entries, said.at);
+    if (c) return (p.control = { ...c, moved: c.controller !== c.first, sure: true });
+    let controller = null;
+    for (const r of p.list) if (typeof r.by === 'string' && await this.rules.identity(r.by).catch(() => null) === id) { controller = r.by; break; }
+    return (p.control = { controller, kept: [], moved: false, sure: !!said });
   }
 
   /** Out of these events, the ones that are truly from the people they name. Returns {id, item, from}. */
@@ -133,15 +160,15 @@ export class Pool {
     await this.records(strange, true);
     const good = [];
     for (const [id, list] of byId) {
-      const controller = await this.addressOf(id), records = this.people.get(id)?.list || [];
+      const { controller, kept } = await this.control(id), records = this.people.get(id)?.list || [];
       if (!controller) continue;
       let events = list.map((e) => e.item);
-      const ended = new Set(records.filter((r) => r.action === 'social.device.revoke').map((r) => r.dev));
+      const ended = new Set([...records.filter((r) => r.action === 'social.device.revoke'), ...kept].map((r) => r.dev));
       if (events.some((e) => ended.has(e.head.dev))) {                // show that each leads up to the device's last genuine event
         const heads = await Promise.all(this.lines.map((l) => this.chain(l, id)));
         events = [...events, ...heads.flat()];
       }
-      const counted = new Set((await this.rules.history({ id, controller, kept: [], records, events })).counted);
+      const counted = new Set((await this.rules.history({ id, controller, kept, records, events })).counted);
       for (const e of list) if (counted.has(e.id) && e.item.head.ts <= this.now() + 600) good.push(e);
     }
     return good;
@@ -197,13 +224,13 @@ export class Pool {
     return null;
   }
 
-  /** Where this device stands by everything the relays know: approved, expired, removed or unknown. */
+  /** Where this device stands by everything the relays know: approved, expired, removed, moved (only an earlier wallet approved it) or unknown. */
   async standing(id, dev) {
     await this.records([id], true);
-    const controller = await this.addressOf(id), t = this.now(), mine = [];
+    const { controller, moved } = await this.control(id), t = this.now(), mine = [];
     for (const r of this.people.get(id)?.list || []) if (r.dev === dev && r.by === controller && await this.rules.checkValue(r).catch(() => null)) mine.push(r);
     if (mine.some((r) => r.action === 'social.device.revoke')) return 'removed';
     const adds = mine.filter((r) => r.action === 'social.device.add');
-    return adds.some((r) => r.exp > t) ? 'approved' : adds.length ? 'expired' : 'unknown';
+    return adds.some((r) => r.exp > t) ? 'approved' : adds.length ? 'expired' : moved ? 'moved' : 'unknown';
   }
 }

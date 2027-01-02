@@ -6,6 +6,7 @@ import { createHash, randomBytes, webcrypto } from 'node:crypto';
 import { accept } from './ws.mjs';
 import { Store, cidOf, isCid, eventText } from './store.mjs';
 import { Intake, R } from './intake.mjs';
+import { Chain } from './chain.mjs';
 import { parse, canon, sha, REPLACED, AHEAD } from '../rules/rules.mjs';
 
 const { subtle } = webcrypto;
@@ -63,12 +64,13 @@ const fits = (f, e) => (!f.authors || f.authors.includes(e.head.id)) && (!f.kind
   && (f.place === undefined || f.place === e.body.place) && !(f.since > e.head.ts) && !(f.until < e.head.ts);
 
 export class Relay {
-  /** { dir, key, url, proxy, limits, clock, log }. url is the public wss:// address, or '' for a home node. */
-  constructor({ dir, key, url = '', proxy = false, limits = {}, clock = () => Math.floor(Date.now() / 1000), log = () => {} }) {
+  /** { dir, key, url, proxy, limits, clock, log, dawg }. url is the public wss:// address, or '' for a home node. dawg: ÐAWG's address. */
+  constructor({ dir, key, url = '', proxy = false, dawg = '', limits = {}, clock = () => Math.floor(Date.now() / 1000), log = () => {} }) {
     this.limits = { ...LIMITS, ...limits };
     Object.assign(this, { key, url, proxy, clock, log, conns: new Set(), ips: new Map(), tickets: new Map(), refusals: {} });
     this.store = new Store(dir);
-    this.in = new Intake(this.store, this.limits, (kind) => this.room(kind));
+    this.in = new Intake(this.store, this.limits, { room: (kind) => this.room(kind), clock: () => this.clock(), reads: () => this.chain?.height != null });
+    this.chain = dawg ? new Chain(this, dawg) : null;
     this.rate = new Buckets(this.limits.burst, this.limits.perSecond);
     this.fileRate = new Buckets(this.limits.fileBurst, this.limits.filePerSecond);
     const sent = JSON.parse(this.store.one("SELECT v FROM meta WHERE k='sent'")?.v || '{"day":0,"bytes":0}');
@@ -83,10 +85,12 @@ export class Relay {
     await new Promise((ok, bad) => { this.http.once('error', bad); this.http.listen(port, host, ok); });
     this.timers = [setInterval(() => this.beat(), 30000), setInterval(() => this.tidy(), 600000)];
     this.tidy();
+    this.chain?.start();
     return this.http.address().port;
   }
   async stop() {
     this.timers?.forEach(clearInterval);
+    await this.chain?.stop();
     for (const c of [...this.conns]) c.ws.close(1001, 'relay stopping');
     this.http.closeAllConnections?.();
     await new Promise((ok) => this.http.close(ok));
@@ -222,7 +226,11 @@ export class Relay {
   }
 
   // ---------- HTTP: files and health ----------
-  recordsOf(ids) { return this.store.db.prepare(`SELECT item FROM records WHERE id IN (${marks(ids.length)}) ORDER BY ts`).all(...ids).map((r) => r.item); }
+  /** The approvals and removals that count now, and what Dogecoin says about who is in control (null when this relay doesn't know). */
+  recordsOf(ids) {
+    const items = this.store.db.prepare(`SELECT item FROM records WHERE live=1 AND id IN (${marks(ids.length)}) ORDER BY ts`).all(...ids).map((r) => r.item), c = this.chain?.of(ids);
+    return `"chain":${c ? `{"at":${c.at},"entries":[${c.entries.map((e) => `{"height":${e.height},"place":${e.place},"rec":${e.item}}`).join()}]}` : null},"items":[${items.join()}]`;
+  }
 
   async web(req, res) {
     const at = new URL(req.url, 'http://x'), path = at.pathname, cid = path.startsWith('/f/') ? path.slice(3) : null;
@@ -233,7 +241,7 @@ export class Relay {
     if (who !== null && req.method === 'GET') {
       if (!isId(who)) return end(400);
       if (!this.rate.take(this.ipOf(req), 2)) return end(429, '', { 'Retry-After': '10' });
-      return end(200, `{"items":[${this.recordsOf([who]).join()}]}`, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return end(200, `{${this.recordsOf([who])}}`, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     }
     if (!isCid(cid)) return end(404);
     if (req.method === 'OPTIONS') return end(204, '', { 'Access-Control-Allow-Methods': 'GET, HEAD, PUT', 'Access-Control-Allow-Headers': 'Authorization', 'Access-Control-Max-Age': '86400' });
@@ -283,7 +291,10 @@ const FRAMES = {
 
   records: { cost: 2, run(c, m, re, no) {         // everything needed to judge whose devices these are
     if (!listOf(m.ids, 100, isId)) return no('shape');
-    c.say(`{"t":"re","q":${m.q},"items":[${this.recordsOf(m.ids).join()}]}`);
+    // Few people can have so much that a hundred don't fit in one answer: the rest is asked again.
+    let text = '', n = 0;
+    for (let take = m.ids.length; ; take = Math.ceil(take / 2)) { n = take; text = this.recordsOf(m.ids.slice(0, n)); if (text.length < 2_000_000 || n === 1) break; }
+    c.say(`{"t":"re","q":${m.q},"left":${m.ids.length - n},${text}}`);
   } },
   peers: { run(c, m) {
     const now = this.clock(), seen = new Map();

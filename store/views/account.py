@@ -227,9 +227,10 @@ def social_finish():
         who = socialid.proven(request.form.get("answer") or "", ch["message"], nonce)
     except socialid.No as e:
         return stop(str(e), link)
-    how = socialid.standing(who["id"], who["dev"], relays())
+    how = socialid.standing(who["id"], who["dev"], who["by"], relays())
     if how != "ok":
         return stop("That device was removed by its wallet." if how == "removed" else
+                    "That approval is from a wallet that doesn't control this identity any more. Approve this device again with the new one." if how == "moved" else
                     "Too few relays answered, so we couldn't check that the device wasn't removed. Try again in a minute, or sign in another way.", link)
     if link:
         return _social_link(who["id"])

@@ -1,4 +1,5 @@
 // Made-up people and devices for the tests. Every key is thrown away afterwards.
+import http from 'node:http';
 import { webcrypto, randomBytes } from 'node:crypto';
 import * as W from '../../../store/static/wallet/core.js';
 import { canon, sha } from '../../rules/rules.mjs';
@@ -42,7 +43,42 @@ export class Person {
   }
   approve(d, { ts = now(), days = 30 } = {}) { return this.record({ action: 'social.device.add', dev: d.dev, msg: d.msg, exp: ts + days * 86400 }, ts); }
   revoke(d, last) { return this.record({ action: 'social.device.revoke', dev: d.dev, last }); }
+  /** A recovery record, as the wallet that is in control now would sign it. */
+  async onChain(action, fields, wallet = this.wallet) {
+    const r = { v: 1, id: this.id, ts: now(), action, seq: (this.seq || 0) + 1, prev: this.tip || null, by: wallet.address, ...fields };
+    return this.signed({ ...r, sig: await W.signMessage(wallet, R.recordText(r)) });
+  }
+  /** Signed by recovery wallets. prev: a record that still counts, or the newest one. */
+  async recover(wallets, to, keep = [], { prev = this.tip, seq = this.seq + 1 } = {}) {
+    const r = { v: 1, id: this.id, ts: now(), action: 'social.id.recover', seq, prev, to, keep };
+    const sigs = await Promise.all([...wallets].sort((a, b) => (a.address < b.address ? -1 : 1)).map(async (w) => ({ by: w.address, sig: await W.signMessage(w, R.recordText(r)) })));
+    return this.signed({ ...r, sigs });
+  }
+  async signed(r) { this.tip = (await R.checkValue(r)).id; this.seq = r.seq; return r; }
   post(text, ts) { return this.phone.event(this.id, 'post', { text }, ts); }
+}
+
+/** Stands in for ÐAWG: a chain where a test decides what each block says. */
+export class Dogecoin {
+  static async start(t) {
+    const d = new Dogecoin(); d.blocks = [[]]; d.fork = 0; d.down = false;
+    d.http = http.createServer((q, a) => {
+      const u = new URL(q.url, 'http://x'), end = (code, j) => { a.writeHead(code, { 'Content-Type': 'application/json' }); a.end(JSON.stringify(j)); };
+      if (d.down) return end(503, { error: 'ÐAWG is 9 blocks behind' });
+      const from = Number(u.searchParams.get('from') || 0), at = Number(u.searchParams.get('cursor') || 0);
+      const all = d.blocks.flatMap((b, height) => b.map((rec, i) => ({ height, place: i + 1, record: typeof rec === 'string' ? rec : canon(rec) })));
+      const list = u.searchParams.has('cursor') ? all.slice(at) : all.filter((r) => r.height >= from), skip = all.length - list.length;
+      end(200, { block_count: d.blocks.length, block_hash: `${d.blocks.length}:${d.fork}`, records: list.slice(0, 2), next_cursor: list.length > 2 ? String(skip + 2) : null });
+    });
+    await new Promise((ok) => d.http.listen(0, '127.0.0.1', ok));
+    d.url = `http://127.0.0.1:${d.http.address().port}`;
+    t?.after(() => d.http.close());
+    return d;
+  }
+  /** One block with these records. Returns its height. */
+  add(...records) { return this.blocks.push(records) - 1; }
+  wait(n) { for (let i = 0; i < n; i++) this.blocks.push([]); }
+  drop(n) { this.blocks.splice(-n); this.fork++; }
 }
 
 /** An app connected to one relay. */
