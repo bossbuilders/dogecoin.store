@@ -7,6 +7,7 @@ use crate::chain::{address, hash_from_hex, hex_rev, Hash, Tx};
 use crate::db::{Db, V};
 use crate::envelope::{assemble, first_kind, Content};
 use crate::index::{checked_tx, on_coin, rec_by_id, Rec};
+use crate::idents::{self, Kept};
 use crate::names::{name_key, normal, Name, WINDOW};
 use crate::rpc::{q, Conf, Rpc, E, J};
 use crate::tokens::{balance_from, coin_from, coin_key, count, dune_number, holder_key, key, owner_name, read, scan, shown, tick_key, waiting_from, Dune, Owner, Token};
@@ -114,7 +115,8 @@ fn answer(sh: &Shared, path: &str, query: &str) -> R {
             let dunes = count(&db, b"D")?;
             let coins = count(&db, b"T")?;
             let names = if has_names(&db)? { count(&db, b"n")?.to_string() } else { "null".into() };
-            Ok(json(200, format!("{{\"service\":\"dawg\",\"version\":\"{}\",\"height\":{h},\"hash\":\"{}\",\"core_height\":{core},\"behind\":{},\"doginals\":{n},\"drc20_tokens\":{coins},\"dunes\":{dunes},\"names\":{names}}}",
+            let records = if has_records(&db)? { count(&db, b"r")?.to_string() } else { "null".into() };
+            Ok(json(200, format!("{{\"service\":\"dawg\",\"version\":\"{}\",\"height\":{h},\"hash\":\"{}\",\"core_height\":{core},\"behind\":{},\"doginals\":{n},\"drc20_tokens\":{coins},\"dunes\":{dunes},\"names\":{names},\"records\":{records}}}",
                 env!("CARGO_PKG_VERSION"), hex_rev(&x), core - h)))
         }
         "output" => output(&db, &mut rpc, arg),
@@ -303,6 +305,11 @@ fn show_name(db: &Db, name: &str, n: &Name, h: u32) -> Result<String, String> {
         q(name), hex_rev(&r.first), n.num, hex_rev(&r.at), r.vout, n.rank.0, n.since, h > n.rank.0 + WINDOW, text(&n.rec.site), text(&n.rec.url), text(&n.rec.pay)))
 }
 
+// ---------- recovery records ----------
+fn has_records(db: &Db) -> Result<bool, String> {
+    Ok(db.int("SELECT v FROM meta WHERE k='records_from'", &[])?.is_some_and(|v| v <= idents::FIRST_RECORD as i64))
+}
+
 // ---------- tokens ----------
 fn token(db: &Db, tick: &[u8]) -> Result<Option<Token>, String> {
     read(db, &key(b'T', &[tick]))?.map(|b| Token::from(&b)).transpose()
@@ -347,8 +354,15 @@ fn token_page(db: &Db, rpc: &mut Rpc, sh: &Shared, arg: &str, query: &str) -> R 
     let (Some(limit), Ok(after)) = (limit, crate::chain::unhex(get("cursor").unwrap_or(""))) else {
         return Ok(json(400, "{\"error\":\"limit must be 1 to 1000, and cursor one that ÐAWG gave\"}".into()));
     };
+    // Recovery records can be asked for from a block on, so a relay only reads what's new.
+    let from = get("from").filter(|_| arg == "v1/social/records" && after.is_empty());
+    let after = match from.map(|f| f.parse::<u32>()) {
+        None => after,
+        Some(Ok(f)) => key(b'r', &[&f.to_be_bytes()]),
+        Some(Err(_)) => return Ok(json(400, "{\"error\":\"from must be a block\"}".into())),
+    };
     let head = format!("\"chain\":\"dogecoin\",\"block_count\":{},\"block_hash\":\"{}\"", h + 1, hex_rev(&x));
-    let list = |name: &str, extra: String, prefix: &[u8], row: &mut dyn FnMut(&[u8], &[u8]) -> Result<String, String>| -> R {
+    let list = |limit: u32, name: &str, extra: String, prefix: &[u8], row: &mut dyn FnMut(&[u8], &[u8]) -> Result<String, String>| -> R {
         if !after.is_empty() && !after.starts_with(prefix) {
             return Ok(json(400, "{\"error\":\"that cursor is for another list\"}".into()));
         }
@@ -379,7 +393,7 @@ fn token_page(db: &Db, rpc: &mut Rpc, sh: &Shared, arg: &str, query: &str) -> R 
         }
         if let Some(a) = name.strip_prefix("addresses/") {
             let Some(o) = find_owner(a) else { return Ok(missing("not a Dogecoin address")) };
-            return list("names", format!(",\"address\":\"{}\"", owner_name(&o)), &key(b'h', &[&o]), &mut |k, _| {
+            return list(limit, "names", format!(",\"address\":\"{}\"", owner_name(&o)), &key(b'h', &[&o]), &mut |k, _| {
                 let name = std::str::from_utf8(&k[22..]).map_err(|_| "damaged name record")?;
                 show_name(db, name, &Name::from(&read(db, &name_key(name))?.ok_or("damaged database: missing name")?)?, h)
             });
@@ -390,8 +404,26 @@ fn token_page(db: &Db, rpc: &mut Rpc, sh: &Shared, arg: &str, query: &str) -> R 
             None => format!("{{{head},\"free\":true,\"name\":{{\"name\":{}}}}}", q(&name)),
         }));
     }
+    if let Some(who) = arg.strip_prefix("social/records") {
+        if !has_records(db)? {
+            return Ok(unsure("this ÐAWG learned to read recovery records too late to have them all. It needs a new data folder for them"));
+        }
+        let row = |k: &[u8], r: &Kept| {
+            let n = |i: usize| u32::from_be_bytes(k[i..i + 4].try_into().unwrap());
+            format!("{{\"identity\":\"ds1{}\",\"height\":{},\"place\":{},\"inscription\":\"{}i0\",\"record\":{}}}", r.id.iter().map(|b| format!("{b:02x}")).collect::<String>(), n(k.len() - 8), n(k.len() - 4), hex_rev(&r.made), q(&r.rec))
+        };
+        let limit = limit.min(100); // a record can be 32 KB
+        if who.is_empty() {
+            return list(limit, "records", String::new(), b"r", &mut |k, v| Ok(row(k, &Kept::from(v)?)));
+        }
+        let Some(id) = who.strip_prefix('/').and_then(idents::ident) else { return Ok(json(400, "{\"error\":\"not an identity: ds1 and 40 digits or letters a-f\"}".into())) };
+        return list(limit, "records", String::new(), &key(b'i', &[&id]), &mut |k, _| {
+            let at = key(b'r', &[&k[21..29]]);
+            Ok(row(k, &Kept::from(&read(db, &at)?.ok_or("damaged database: missing record")?)?))
+        });
+    }
     if arg == "drc20/tokens" {
-        return list("tokens", String::new(), b"T", &mut |_, v| coin(&Token::from(v)?));
+        return list(limit, "tokens", String::new(), b"T", &mut |_, v| coin(&Token::from(v)?));
     }
     if let Some(name) = arg.strip_prefix("drc20/tokens/") {
         let (name, holders) = match name.strip_suffix("/holders") { Some(n) => (n, true), None => (name, false) };
@@ -401,14 +433,14 @@ fn token_page(db: &Db, rpc: &mut Rpc, sh: &Shared, arg: &str, query: &str) -> R 
         if !holders {
             return Ok(json(200, format!("{{{head},\"holder_count\":{n},\"token\":{}}}", coin(&t)?)));
         }
-        return list("holders", format!(",\"ticker\":{},\"decimals\":{},\"total_count\":{n}", q(&t.shown), t.decimals), &prefix, &mut |k, _| {
+        return list(limit, "holders", format!(",\"ticker\":{},\"decimals\":{},\"total_count\":{n}", q(&t.shown), t.decimals), &prefix, &mut |k, _| {
             let o: Owner = k[k.len() - 21..].try_into().unwrap();
             let (total, moving) = balance_from(read(db, &key(b'B', &[&o, &tick]))?)?;
             Ok(format!("{{\"address\":\"{}\",{}}}", owner_name(&o), amounts(total, moving)))
         });
     }
     if arg == "dunes/tokens" {
-        return list("tokens", String::new(), b"D", &mut |k, v| Ok(show(u128::from_be_bytes(k[1..17].try_into().unwrap()), &Dune::from(v)?)));
+        return list(limit, "tokens", String::new(), b"D", &mut |k, v| Ok(show(u128::from_be_bytes(k[1..17].try_into().unwrap()), &Dune::from(v)?)));
     }
     if let Some(name) = arg.strip_prefix("dunes/tokens/") {
         let id = match name.split_once(':') {
@@ -427,18 +459,18 @@ fn token_page(db: &Db, rpc: &mut Rpc, sh: &Shared, arg: &str, query: &str) -> R 
         let Some(o) = find_owner(a) else { return Ok(missing("not a Dogecoin address")) };
         let extra = format!(",\"address\":\"{}\"", owner_name(&o));
         return match what {
-            b'B' => list("balances", extra, &key(b'B', &[&o]), &mut |k, v| {
+            b'B' => list(limit, "balances", extra, &key(b'B', &[&o]), &mut |k, v| {
                 let t = token(db, &k[22..])?.ok_or("damaged database: missing token")?;
                 let (total, moving) = balance_from(Some(v.to_vec()))?;
                 Ok(format!("{{\"ticker\":{},\"decimals\":{},{}}}", q(&t.shown), t.decimals, amounts(total, moving)))
             }),
-            b'Y' => list("transfers", extra, &key(b'Y', &[&o]), &mut |k, _| {
+            b'Y' => list(limit, "transfers", extra, &key(b'Y', &[&o]), &mut |k, _| {
                 let num: [u8; 8] = k[22..30].try_into().unwrap();
                 let w = waiting_from(&read(db, &key(b'X', &[&num]))?.ok_or("damaged database: missing transfer")?)?;
                 let r = crate::index::rec_by_num(db, u64::from_be_bytes(num))?.ok_or("damaged database: missing Doginal")?;
                 Ok(format!("{{\"ticker\":{},\"amount_atomic\":\"{}\",\"transfer_inscription_id\":\"{}i0\",\"output\":\"{}:{}\"}}", q(&token(db, &w.tick)?.ok_or("damaged database: missing token")?.shown), w.amount, hex_rev(&r.first), hex_rev(&r.at), r.vout))
             }),
-            _ => list("coins", extra, &key(b'A', &[&o]), &mut |k, _| {
+            _ => list(limit, "coins", extra, &key(b'A', &[&o]), &mut |k, _| {
                 let (t, v): (Hash, u32) = (k[22..54].try_into().unwrap(), u32::from_be_bytes(k[54..58].try_into().unwrap()));
                 let held = coin_from(&read(db, &coin_key(&t, v))?.ok_or("damaged database: missing coin")?)?.1;
                 let held = held.into_iter().map(|(id, n)| { let d = dune(db, id)?; Ok(format!("{{\"dune\":{},\"dune_id\":\"{}:{}\",\"amount_atomic\":\"{n}\",\"divisibility\":{}}}", q(&d.name()), id >> 16, id & 0xffff, d.places)) }).collect::<Result<Vec<_>, String>>()?;

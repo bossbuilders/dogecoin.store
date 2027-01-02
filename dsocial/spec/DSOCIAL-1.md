@@ -93,6 +93,12 @@ SHA-256 of `DSOCIAL-DROP:v1`, a newline, and the canonical drop.
 
 ## 4. Who controls an identity
 
+**On the chain** a record is a Doginal whose whole content is `{"p":"dsocial","rec":` + the canonical record + `}`, in one part
+or several. The first part holds at least `{"p":"dsocial","rec":{`, every part is in block 6,580,000 or later, and the
+transaction that completes it gives the record its place: block height, then place in the block. The miner's own
+transaction doesn't count. Who holds the Doginal doesn't matter. ÐAWG collects them (`/api/v1/social/records`) without
+checking signatures.
+
 Read `social.id.*` records for the identity from Dogecoin, in chain order. A record that doesn't count is passed over and
 changes nothing. At first the address the ID came from is in control.
 
