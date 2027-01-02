@@ -36,7 +36,10 @@ A signer is either of these, mixed as you like:
 | **ÐWallet key** | `https://wallet.dogecoin.store/wallet/release`, also on a phone | Nothing new to keep: the wallet's backup brings it back. It is a key of its own, with no Dogecoin and no link to your address, and no other page can ask for its signature | ÐWallet is a web page. Whoever takes over that server can change the page and sign, or take the key, when you next unlock |
 | **Offline key** | `release.py key`, on a computer that is never online | No website can reach it | One file and one passphrase to keep |
 
-**Recommended: any 2 of 3**, one ÐWallet key and two offline keys (one is the spare, kept elsewhere). You approve on your phone and a broken-into
+**Chosen for now (2027-01-02): the owner's ÐWallet key alone**, so `--need 1` with that one key, and steps 1, 3 and 4 below without the offline parts.
+Lose that wallet and its backup, and no update can be signed. More signers can be added at any time ("Changing the signers" below), and ÐNodes follow by themselves.
+
+**Stronger: any 2 of 3**, one ÐWallet key and two offline keys (one is the spare, kept elsewhere). You approve on your phone and a broken-into
 website still can't sign by itself. **With ÐWallet keys only, a broken-into wallet site can sign a false release**, which is what signing is there to
 prevent. Two ÐWallet keys on the same site don't change that.
 
