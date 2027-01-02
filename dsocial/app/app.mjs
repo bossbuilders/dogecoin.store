@@ -8,9 +8,11 @@ import { Pool } from '../client/pool.mjs';
 import { deviceCode } from '../core/social.js';
 import { el, icon, seal, day } from './look.mjs';
 import { askDWallet, goToOGWallet, fromOGWallet } from './wallets.mjs';
+import { people, face, isId } from './person.mjs';
+import { hasSecret } from '../client/secret.mjs';
 
 const main = document.querySelector('main'), cfg = JSON.parse(main.dataset.config);
-const R = rules(W), me = new Me({ keep: new BrowserKeep(), rules: R }), pool = new Pool({ urls: cfg.relays, rules: R });
+const R = rules(W), me = new Me({ keep: new BrowserKeep(), rules: R, secret: (t) => hasSecret(t, W) }), pool = new Pool({ urls: cfg.relays, rules: R });
 const phone = /iPhone|Android.*Mobile/.test(navigator.userAgent), THIS = /iPhone/.test(navigator.userAgent) ? 'iPhone' : phone ? 'phone' : 'browser';
 const WALLETS = { og: 'OG Wallet', dw: 'ÐWallet' };
 let wallet = localStorage.getItem('ds.wallet') === 'dw' ? 'dw' : 'og', task = null, stop = null;
@@ -35,6 +37,8 @@ function sheet(title, kids, buttons) {
 const pickWallet = (redraw) => el('div', { class: 'two', role: 'group', 'aria-label': 'Choose a wallet' }, Object.entries(WALLETS).filter(([k]) => cfg[k]).map(([k, name]) =>
   el('button', { type: 'button', class: 'pick', 'aria-pressed': String(wallet === k), onclick: () => { wallet = k; localStorage.setItem('ds.wallet', k); redraw(); } }, name)));
 const other = () => (wallet === 'og' ? 'dw' : 'og');
+
+const P = people({ me, pool, core: W, show, btn, back, line });
 
 // ---------- asking the wallet ----------
 /** request: what to sign. done(record) checks and uses it. Remembered in this tab, because OG Wallet is a page away. */
@@ -139,11 +143,14 @@ function home() {
   const net = el('p', { class: 'net', role: 'status' });
   const count = () => { net.textContent = pool.online ? `${pool.online} of ${cfg.relays.length} relays connected` : 'No relay is answering. Trying again…'; };
   pool.onchange = count; count();
-  show('home', el('div', { class: 'who' }, el('div', { class: 'mark small' }, seal(me.id, 132), el('span', { class: 'mid big' }, 'Ð')), el('h1', {}, 'You’re in.'),
-    el('p', { class: 'id' }, me.id), net),
+  const who = el('div', { class: 'mark small' }), hello = el('h1', {}, 'You’re in.');
+  const draw = () => { const v = P.mine()?.view; who.replaceChildren(face(me.id, v?.pic, 132)); if (v?.name) hello.textContent = v.name; };
+  show('home', el('div', { class: 'who' }, who, hello, el('p', { class: 'id' }, me.id), net),
     el('p', { class: 'lead' }, 'Posts, messages and calls come next. Your identity is ready for them.'),
+    el('button', { type: 'button', class: 'row', onclick: () => P.person(me.id, home) }, el('span', { class: 'gold' }, icon('person', 26)), el('span', { class: 'grow' }, 'Your profile', el('small', {}, 'What people see, on both sites')), icon('right', 20)),
     el('button', { type: 'button', class: 'row', onclick: () => devices() }, el('span', { class: 'gold' }, icon('device', 26)), el('span', { class: 'grow' }, 'Your devices', el('small', {}, `This one is approved until ${day(me.approval.exp)}`)), icon('right', 20)));
-  check();
+  draw(); check();
+  pool.flush(me).catch(() => {}).then(() => P.load(me.id)).then(() => { if (who.isConnected) draw(); });
 }
 /** Asks the relays how this device stands. A removal made elsewhere shows up here. */
 async function check() {
@@ -188,6 +195,7 @@ async function startOver() { await signOut(); explain(true); }
 // ---------- start ----------
 (async () => {
   await me.load();
+  const asked = new URLSearchParams(location.hash.slice(1)).get('p');
   signinAsked();
   const came = fromOGWallet();
   ready = await me.begin();
@@ -197,5 +205,8 @@ async function startOver() { await signOut(); explain(true); }
     try { if (came.error) throw new Error(came.error); return await finish(came.record); } catch (e) { return approval('failed', { ...(t || {}), why: e.message }); }
   }
   if (await me.keep.get('spread')) return retrySpread();
-  if (me.state === 'approved') home(); else if (me.state === 'expired') approval('expired'); else welcome();
+  const start = () => { history.replaceState(null, '', location.pathname); if (me.state === 'approved') home(); else if (me.state === 'expired') approval('expired'); else welcome(); };
+  addEventListener('hashchange', () => { const id = new URLSearchParams(location.hash.slice(1)).get('p'); if (isId(id)) P.person(id, start); });
+  if (isId(asked)) return P.person(asked, start);          // anyone may look, with or without an identity
+  start();
 })().catch((e) => show('approval', el('h1', {}, 'ÐSocial couldn’t start'), el('p', { class: 'lead' }, e.name === 'InvalidStateError' || e.name === 'SecurityError' ? 'This browser isn’t letting the site save anything. Leave private browsing, then reload.' : 'Reload the page. If it happens again, try another browser.')));

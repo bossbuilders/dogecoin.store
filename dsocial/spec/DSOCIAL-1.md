@@ -82,6 +82,10 @@ The signed text is `DSOCIAL-EVENT:v1`, a newline, and the canonical `head`. Its 
 with SHA-256, r and s, 64 bytes in b64url. An unknown `kind` is fine. `seq` counts the device's events from 1, and `prev` is the
 one before.
 
+A `profile` body may hold `name` (40 characters), `about` (280), `link` (an https address), `tips` (a Dogecoin address) and
+`pic` (a JPEG of at most 12,000 bytes in b64url, so a profile needs no other file). Apps leave out what doesn't fit, keep
+fields they don't know when they write a new one, and never show a name without the identity it belongs to.
+
 ### Drops, encrypted
 
 `{v, to, exp, ct}`: a mailbox (64 hex characters), an end time at most 30 days away, and b64url ciphertext. The ID is the

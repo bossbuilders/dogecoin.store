@@ -9,6 +9,8 @@ import { MemoryKeep } from '../../dsocial/client/keep.mjs';
 import { Me, x25519Public, b64u } from '../../dsocial/client/me.mjs';
 import * as S from '../../store/static/wallet/social.js';
 import { Pool } from '../../dsocial/client/pool.mjs';
+import * as Profile from '../../dsocial/client/profile.mjs';
+import { hasSecret } from '../../dsocial/client/secret.mjs';
 import { Person, Device, eid, now, until } from '../../dsocial/relay/testing/people.mjs';
 
 const R = rules(W), EASY = { burst: 1e6, perSecond: 1e6 };
@@ -131,4 +133,32 @@ test('signing in to relays, and no relay can use it at another', async (t) => {
   const claim = await me.relayAuth(all[0].url, 'x');
   await p.lines[1].open(); p.lines[1].signed = false;
   assert.equal((await p.lines[1].ask('auth', claim)).no, 'signature');
+});
+
+test('a profile: written, read on another device, and the newest one wins', async (t) => {
+  const all = await relays(t), p = pool(t, all), { key, me } = await newMe(), jpeg = b64u(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), randomBytes(200)]));
+  assert.equal((await Profile.latest(p, me.id)).item, null);
+  const first = await Profile.write({ name: ' Much\u202e  Doge ', about: 'wow', link: 'dogecoin.store/shop', tips: key.address, pic: jpeg }, null, W);
+  await me.event('profile', { ...first.body, later: 'kept' }); await p.flush(me);
+  const got = await Profile.latest(p, me.id), v = await Profile.read(got.item.item.body, W);
+  assert.deepEqual({ ...v, pic: !!v.pic }, { name: 'Much Doge', about: 'wow', link: 'https://dogecoin.store/shop', tips: key.address, pic: true });
+  // the same second, from another device whose clock is behind
+  const two = await new Me({ keep: new MemoryKeep(), rules: R, now: () => now() - 60 }).load(); await two.begin(); two.now = now; await two.accept(await wallet(key, two.request())); two.now = () => now() - 60;
+  const next = await Profile.write({ name: 'Newer' }, got.item.item.body, W);
+  assert.equal(next.body.later, 'kept'); assert.equal(next.body.about, undefined); assert.equal(next.body.pic, jpeg); assert.equal(next.body.r, undefined);
+  await two.event('profile', next.body, { after: got.item.item.head.ts }); await p.flush(two);
+  assert.equal((await Profile.latest(p, me.id)).item.item.body.name, 'Newer');
+});
+
+test('a profile can’t carry a trick, a bad address or a private key', async () => {
+  for (const bad of ['javascript:alert(1)', 'http://a.example', 'https://u:p@a.example', 'data:text/html,x', 'nodots', 'a b.example', `https://a.example/${'x'.repeat(300)}`]) assert.equal(Profile.webLink(bad), null, bad);
+  assert.equal(Profile.webLink('a.example:8443/x'), 'https://a.example:8443/x');
+  for (const bad of [b64u(Buffer.from('<svg onload=alert(1)>'.repeat(9))), 'x"onerror="', b64u(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), randomBytes(13000)])), 7, null]) assert.equal(Profile.picture(bad), null);
+  assert.deepEqual(await Profile.read({ name: { a: 1 }, about: 5, link: [], tips: 'D123', pic: {} }, W), { name: '', about: '', link: null, pic: null, tips: null });
+  assert.equal([...(await Profile.read({ name: '🐕'.repeat(900) }, W)).name].length, 40);
+  assert.equal((await Profile.write({ tips: 'DGyFSNwPoir6gWPHnAToQybYkYL45pPBAg' }, null, W)).field, 'tips');
+  assert.equal((await Profile.write({ link: 'http://a.example' }, null, W)).field, 'link');
+  const { key, me } = await newMe(); me.secret = (s) => hasSecret(s, W);
+  await assert.rejects(me.event('profile', { about: `mine is ${await W.wifEncode(key.priv, true)}` }), /private key/);
+  assert.equal((await me.outbox()).length, 0);
 });

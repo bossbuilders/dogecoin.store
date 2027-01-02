@@ -1,7 +1,7 @@
 # ÐSocial in the store
 
 The app is at `/social/`, off until "ÐSocial" is switched on in the admin settings (an admin can open it first with the
-preview link there). Today it makes an identity, approves and removes devices, and signs them in to the store. Posts, messages and calls
+preview link there). Today it makes an identity, approves and removes devices, signs them in to the store, and holds a public profile. Posts, messages and calls
 follow. Rules: `dsocial/spec/DSOCIAL-1.md`. Relays: `dsocial/relay/README.md`.
 
 | Setting | Meaning |
@@ -27,6 +27,10 @@ wallet or email. After that any device the wallet approved can sign in, with no 
 - It asks the relays again every 15 minutes, and a day without an answer ends the session. Disconnecting ends it at once.
 - Staff and admin accounts can't sign in with a device, and a device can't link a new wallet to an account.
 - If every relay the store asks hides a removal, the store can't know. That is why they need different operators.
+
+**Profiles** (`dsocial/client/profile.mjs`, `dsocial/app/person.mjs`) are signed by the person's device and kept by the relays, so
+both sites show the same one. Photos are redrawn small in the browser, which drops where and when they were taken. The app
+refuses to sign anything that contains a private key. `/social/#p=<identity>` opens someone's page, also without an identity.
 
 **Trying it here.** `node tests/e2e/dsocial_identity.mjs` starts the store and three relays on one computer and makes an
 identity in a phone-size browser. Add `--boss PATH_TO_bossbuilders-source` to try OG Wallet as well.

@@ -20,8 +20,8 @@ bp = Blueprint("social", __name__, url_prefix="/social")
 ROOT = Path(__file__).resolve().parents[2]
 FILES = {"core/core.js": "store/static/wallet/core.js", "core/social.js": "store/static/wallet/social.js",
          "core/vendor/noble-secp256k1.esm.js": "store/static/wallet/vendor/noble-secp256k1.esm.js", "core/vendor/ripemd160.js": "store/static/wallet/vendor/ripemd160.js",
-         "rules/rules.mjs": "dsocial/rules/rules.mjs", **{f"client/{n}": f"dsocial/client/{n}" for n in ("keep.mjs", "me.mjs", "pool.mjs")},
-         **{f"app/{n}": f"dsocial/app/{n}" for n in ("app.mjs", "app.css", "look.mjs", "wallets.mjs")}}
+         "rules/rules.mjs": "dsocial/rules/rules.mjs", **{f"client/{n}": f"dsocial/client/{n}" for n in ("keep.mjs", "me.mjs", "pool.mjs", "profile.mjs", "secret.mjs")},
+         **{f"app/{n}": f"dsocial/app/{n}" for n in ("app.mjs", "app.css", "look.mjs", "person.mjs", "wallets.mjs")}}
 RELAY = re.compile(r"wss://[a-z0-9.-]+(:\d{1,5})?/[A-Za-z0-9/_-]*")
 LOCAL = re.compile(r"ws://127\.0\.0\.1:\d{1,5}/[A-Za-z0-9/_-]*")
 
@@ -68,7 +68,7 @@ def _gate():
 @bp.after_request
 def _headers(resp):
     at = " ".join(re.match(r"wss?://[^/]+", u)[0] for u in relays())
-    resp.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
+    resp.headers["Content-Security-Policy"] = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
                                                f"connect-src {at or chr(39) + 'none' + chr(39)}; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
     resp.headers["Cache-Control"] = "no-cache"
     resp.headers["Referrer-Policy"] = "no-referrer"

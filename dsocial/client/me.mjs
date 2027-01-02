@@ -30,8 +30,8 @@ export function x25519Public(secret) {
 }
 
 export class Me {
-  /** rules: rules(core) from ../rules/rules.mjs. */
-  constructor({ keep, rules, now = clock }) { Object.assign(this, { keep, rules, now, line: Promise.resolve() }); }
+  /** rules: rules(core) from ../rules/rules.mjs. secret(text): says if it holds a private key (secret.mjs). */
+  constructor({ keep, rules, now = clock, secret = async () => false }) { Object.assign(this, { keep, rules, now, secret, line: Promise.resolve() }); }
 
   async load() {
     this.device = await this.keep.get('device') || null;
@@ -84,13 +84,14 @@ export class Me {
   }
   async sign(text) { return b64u(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, this.device.key, enc.encode(text))); }
 
-  /** Signs the next thing this device says in public, and puts it in the outbox before anyone sees it. */
-  event(kind, fields = {}) {
+  /** Signs the next thing this device says in public, and puts it in the outbox before anyone sees it. after: the time of what it replaces. */
+  event(kind, fields = {}, { after = 0 } = {}) {
     return this.turn(async () => {
       if (this.state !== 'approved') throw new Error(this.state === 'expired' ? 'This device’s approval has ended. Approve it again in your wallet.' : 'This device isn’t approved yet.');
+      if (await this.secret(canon(fields))) throw new Error('That contains a private key. Never share it: whoever has it can take your Dogecoin.');
       const last = await this.keep.get('chain') || { seq: 0, prev: null, ts: 0 };
       const body = { ...fields, r: b64u(random(16)) };
-      const head = { v: 1, id: this.id, dev: this.dev, seq: last.seq + 1, prev: last.prev, kind, ts: Math.max(this.now(), last.ts), body_hash: await sha(canon(body)) };
+      const head = { v: 1, id: this.id, dev: this.dev, seq: last.seq + 1, prev: last.prev, kind, ts: Math.max(this.now(), last.ts, Math.min(after + 1, this.now() + 500)), body_hash: await sha(canon(body)) };
       const text = this.rules.eventText(head), id = await sha(text), item = { head, body, sig: await this.sign(text) };
       await this.rules.checkValue(item);          // too long, or a field a relay would refuse: better to hear it now
       await this.keep.set(`out:${String(head.seq).padStart(10, '0')}`, { id, item });

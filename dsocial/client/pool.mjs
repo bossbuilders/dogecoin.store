@@ -63,7 +63,7 @@ export class RelayLine {
 
 export class Pool {
   constructor({ urls, rules, WebSocket = globalThis.WebSocket, now = () => Math.floor(Date.now() / 1000) }) {
-    Object.assign(this, { rules, WebSocket, now, q: 0, stopped: false, people: new Map(), onchange: () => {}, ondrop: () => {} });
+    Object.assign(this, { rules, WebSocket, now, q: 0, stopped: false, people: new Map(), unknown: new Map(), onchange: () => {}, ondrop: () => {} });
     this.lines = [...new Set(urls)].map((u) => new RelayLine(u, this));
   }
   start() { for (const l of this.lines) l.open(); return this; }
@@ -124,6 +124,13 @@ export class Pool {
     const byId = new Map();
     for (const e of found) { const id = e.item?.head?.id; if (typeof id === 'string') byId.set(id, [...(byId.get(id) || []), e]); }
     await this.records([...byId.keys()]);
+    // A device we've never heard of may have been approved a moment ago. Ask again, but not for the same one over and over.
+    const strange = [...byId].filter(([id, list]) => list.some(({ item: { head: { dev } } }) => {
+      if ((this.people.get(id)?.list || []).some((r) => r.dev === dev && r.action === 'social.device.add') || this.unknown.get(dev) > Date.now() - 30000) return false;
+      this.unknown.set(dev, Date.now()); return true;
+    })).map(([id]) => id);
+    if (this.unknown.size > 5000) this.unknown.clear();
+    await this.records(strange, true);
     const good = [];
     for (const [id, list] of byId) {
       const controller = await this.addressOf(id), records = this.people.get(id)?.list || [];
