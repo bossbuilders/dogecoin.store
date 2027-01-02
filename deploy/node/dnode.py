@@ -488,10 +488,57 @@ def text_print(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+_SP, _SN = 2 ** 256 - 2 ** 32 - 977, 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+_SG = (0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798, 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8)
+
+
+def _sec_add(a, b):
+    if a is None or b is None:
+        return a or b
+    if a[0] == b[0]:
+        if (a[1] + b[1]) % _SP == 0:
+            return None
+        m = 3 * a[0] * a[0] * pow(2 * a[1], _SP - 2, _SP) % _SP
+    else:
+        m = (b[1] - a[1]) * pow(b[0] - a[0], _SP - 2, _SP) % _SP
+    x = (m * m - a[0] - b[0]) % _SP
+    return x, (m * (a[0] - x) - a[1]) % _SP
+
+
+def _sec_mul(k, p):
+    q = None
+    while k:
+        if k & 1:
+            q = _sec_add(q, p)
+        p, k = _sec_add(p, p), k >> 1
+    return q
+
+
+def wallet_verify(pub, msg, sig):
+    """A signed Dogecoin message (65 bytes), checked against a wallet's compressed public key."""
+    if len(pub) != 33 or pub[0] not in (2, 3) or len(sig) != 65:
+        return False
+    x, r, s = int.from_bytes(pub[1:], "big"), int.from_bytes(sig[1:33], "big"), int.from_bytes(sig[33:], "big")
+    y = pow(x * x * x + 7, (_SP + 1) // 4, _SP)
+    if x >= _SP or (y * y - x * x * x - 7) % _SP or not 0 < r < _SN or not 0 < s < _SN:
+        return False
+    y = y if y & 1 == pub[0] & 1 else _SP - y
+    n = len(msg)
+    size = bytes([n]) if n < 253 else b"\xfd" + n.to_bytes(2, "little") if n < 65536 else b"\xfe" + n.to_bytes(4, "little")
+    z = int.from_bytes(hashlib.sha256(hashlib.sha256(b"\x19Dogecoin Signed Message:\n" + size + msg).digest()).digest(), "big")
+    w = pow(s, _SN - 2, _SN)
+    at = _sec_add(_sec_mul(z * w % _SN, _SG), _sec_mul(r * w % _SN, (x, y)))
+    return at is not None and at[0] % _SN == r
+
+
+def good_sig(key, label, text, sig):
+    """key: 64 characters for a key file's key, 66 for the release key ÐWallet makes."""
+    return (ed_verify if len(key) == 64 else wallet_verify)(bytes.fromhex(key), f"{label}\n{text}".encode(), base64.b64decode(sig))
+
+
 def signed_by(who, label, text, sigs):
     """Did enough of these signers sign this very text?"""
-    msg = f"{label}\n{text}".encode()
-    return sum(k in sigs and ed_verify(bytes.fromhex(k), msg, base64.b64decode(sigs[k])) for k in who["keys"]) >= who["need"]
+    return sum(k in sigs and good_sig(k, label, text, sigs[k]) for k in who["keys"]) >= who["need"]
 
 
 def read_signers(text):
@@ -499,7 +546,7 @@ def read_signers(text):
     d = json.loads(text)
     keys = d["keys"]
     if d["v"] != 1 or type(d["n"]) is not int or d["n"] < 1 or not 0 < len(keys) <= 10 or len(set(keys)) != len(keys) \
-            or not all(re.fullmatch(r"[0-9a-f]{64}", k) for k in keys) or type(d["need"]) is not int or not 1 <= d["need"] <= len(keys):
+            or not all(re.fullmatch(r"[0-9a-f]{64}|0[23][0-9a-f]{64}", k) for k in keys) or type(d["need"]) is not int or not 1 <= d["need"] <= len(keys):
         raise ValueError("bad list of signers")
     return d
 

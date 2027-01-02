@@ -2,7 +2,7 @@
 //   node tests/e2e/dsocial_node.mjs [--boss PATH_TO_bossbuilders-source] [--shots FOLDER]     (PYTHON, BOSS_PYTHON: which python to use)
 // The release here is signed with a made-up key, because it points at wallets and relays on this computer.
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -66,6 +66,18 @@ try {
   ok('all three relays have the approval', relays.every((r) => r.store.top() === 1));
   await p.getByRole('button', { name: 'Continue' }).click(); await p.getByText('3 of 3 relays connected').waitFor(); await shot(p, '3-home');
   await p.reload(); await p.getByText('You’re in.').waitFor(); ok('still signed in after a reload', true);
+
+  // a signer's phone: make the release key, then sign a release
+  const T = (...args) => execFileSync(py, ['dsocial/release/release.py', ...args], { encoding: 'utf8' }), dir = mkdtempSync(join(tmpdir(), 'rel-')), list = join(dir, 'signers.json'), rel = join(dir, 'app.json');
+  const ph = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, storageState: await c.storageState() }); ph.setDefaultTimeout(12000); ph.on('weberror', (e) => errors.push(e.error().message));
+  const s = await ph.newPage(); await s.goto(`${site}/wallet/release`); const out = s.locator('#r-out'), sign = async () => { await s.locator('#r-pass').fill(PASS); await s.locator('#r-ok').click(); };
+  await s.locator('#r-pass').fill('wrong passphrase'); await s.locator('#r-ok').click(); await until(async () => (await s.locator('#msg.err').textContent()).length); ok('a wrong passphrase shows no key', !await out.isVisible());
+  await sign(); await out.waitFor(); const pub = await out.inputValue(); ok('ÐWallet makes a release key', /^0[23][0-9a-f]{64}$/.test(pub), pub); await shot(s, '5-key');
+  T('signers', '--key', pub, '--need', '1', '--out', list); await s.locator('#r-file').setInputFiles(list); await s.getByText('Who may release').waitFor(); await sign(); await out.waitFor(); T('add', list, '--answer', await out.inputValue());
+  const print = T('pack', '--signers', list, '--out', rel).split('Fingerprint: ')[1].trim(); await s.locator('#r-file').setInputFiles(rel); await s.locator('#r-print').waitFor();
+  await s.locator('#r-print').fill('0000 0000 0000 0000'); await sign(); await s.getByText('That isn’t this file’s fingerprint').waitFor(); ok('the wrong fingerprint signs nothing', !await out.isVisible());
+  await s.locator('#r-print').fill(print.slice(0, 19)); await shot(s, '6-sign'); await sign(); await out.waitFor(); ok('the page fits a phone', await s.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  ok('its signature makes the release complete', T('add', rel, '--answer', await out.inputValue()).includes('1 of the 1')); await shot(s, '7-signed');
 
   // the same page may not ask ÐWallet for anything else
   const asks = async (kind, more) => { const [x] = await Promise.all([c.waitForEvent('page'), p.evaluate(([at, k, m]) => { const v = window.open(`${at}/wallet/connect`, 'again', 'popup'); globalThis.t = setInterval(() => v.postMessage({ dsw: 1, ask: { id: '1', kind: k, ...m } }, at), 200); }, [site, kind, more])]); await x.getByText('Not a valid request').waitFor({ timeout: 15000 }); await p.evaluate(() => clearInterval(globalThis.t)); await x.close(); };

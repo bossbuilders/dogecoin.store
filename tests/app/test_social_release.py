@@ -3,6 +3,8 @@ import base64
 import importlib.util
 import json
 import re
+import shutil
+import subprocess
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -242,3 +244,74 @@ def test_wallet_lets_a_nodes_copy_ask_about_devices_only(app, client):
     assert "127.0.0.1:5091" not in re.search(r"data-origins='([^']*)'", page())[1]
     js = (ROOT / "store/static/wallet/connect.js").read_text()
     assert "e.origin === node && a.kind === 'social'" in js
+
+
+WALLET_JS = """
+import * as W from '%(at)s/core.js'; import * as R from '%(at)s/releasekey.js'; import { readFileSync } from 'node:fs';
+const spend = await W.keyFromWIF(await W.wifEncode(new Uint8Array(32).fill(+process.argv[1]), true)), key = await R.releaseKey(spend);
+if (!process.argv[2]) console.log(R.pubOf(key), W.hex(spend.pub));
+else try { const ask = await R.readAsk(readFileSync(process.argv[2], 'utf8')); console.log(ask.kind, ask.print, await R.answer(key, ask)); } catch (e) { console.log('NO', e.message); }
+""" % {"at": (ROOT / "store/static/wallet").as_uri()}
+
+
+def wallet(*args):
+    return subprocess.run(["node", "--no-warnings", "--input-type=module", "-e", WALLET_JS, *map(str, args)], capture_output=True, text=True, check=True).stdout.strip()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node required")
+def test_dwallet_can_be_a_signer(tmp_path, monkeypatch, capsys, node):
+    pub, spend = wallet(7).split()
+    assert pub != spend and wallet(7).split()[0] == pub and len(pub) == 66
+
+    def run(*argv):
+        monkeypatch.setattr("sys.argv", ["release.py", *map(str, argv)])
+        T.main()
+        return capsys.readouterr().out
+    who, out = tmp_path / "signers.json", tmp_path / "app.json"
+    root = re.sub(r"\s", "", run("signers", "--key", pub, "--key", PUBS[0], "--need", 2, "--out", who).splitlines()[-1]).lower()
+
+    def offline(path):                                                          # what `sign` does, without its questions
+        box = json.loads(path.read_text())
+        label, text, sigs = ("DSOCIAL-RELEASE:v1", box["release"], box["sigs"]) if "release" in box else ("DSOCIAL-SIGNERS:v1", box["signers"][-1]["text"], box["signers"][-1]["sigs"])
+        sigs.update(put(label, text, (0,)))
+        path.write_text(T.dump(box))
+    kind, mark, line = wallet(7, who).split(" ", 2)
+    assert (kind, mark) == ("signers", root)
+    run("add", who, "--answer", line)
+    offline(who)
+    run("pack", "--signers", who, "--out", out)
+    assert wallet(8, out).startswith("NO This wallet’s release key isn’t one")
+    _, mark, answer = wallet(7, out).split(" ", 2)
+    for bad in (line, "x", "[]", T.dump({"key": PUBS[1], "sig": json.loads(answer)["sig"]}), T.dump({**json.loads(answer), "sig": "AAAA"})):
+        with pytest.raises(SystemExit, match="Nothing was changed"):            # another file's signature, or a stranger's
+            run("add", out, "--answer", bad)
+    assert "1 of the 2" in run("add", out, "--answer", answer)
+    with pytest.raises(SystemExit, match="NOT GENUINE"):                        # ÐWallet by itself isn't enough here
+        run("check", out, "--root", root)
+    offline(out)
+    assert T.text_print(json.loads(out.read_text())["release"]) == mark and "exactly the public code" in run("check", out, "--root", root, "--source")
+    node.web = {"store": out.read_bytes()}
+    node.cli("--on", "--signers", root)
+    assert node.app_open(node.load())["print"] == mark
+    box = json.loads(out.read_text())
+    box["files"]["app/app.mjs"] = ""
+    out.write_text(T.dump(box))
+    assert wallet(7, out).startswith("NO This isn’t a ÐSocial release file")     # ÐWallet doesn't sign a file that was changed
+
+
+def test_wallet_signatures_are_checked_as_dogecoin_does():
+    from store import dogecrypto
+    n, g = T._SN, T._SG
+    for secret, text in ((1, "a"), (n - 1, "b" * 252), (12345, "c" * 253), (7 ** 50, "ð" * 40000)):
+        msg, at = text.encode(), T._sec_mul(secret, g)
+        pub = bytes([2 + (at[1] & 1)]) + at[0].to_bytes(32, "big")
+        z, k = int.from_bytes(dogecrypto.doge_message_hash(text), "big"), 987654321
+        r = T._sec_mul(k, g)[0] % n
+        s = pow(k, n - 2, n) * (z + r * secret) % n
+        sig = b"\x1f" + r.to_bytes(32, "big") + s.to_bytes(32, "big")
+        assert T.wallet_verify(pub, msg, sig) and not T.wallet_verify(pub, msg + b"x", sig)
+        assert not T.wallet_verify(bytes([5 - pub[0]]) + pub[1:], msg, sig)
+    zero, top = b"\0" * 32, b"\xff" * 32
+    for bad in (b"", sig[:-1], b"\x1f" + zero + sig[33:], sig[:33] + zero, b"\x1f" + top + sig[33:], sig[:33] + top):
+        assert not T.wallet_verify(pub, msg, bad)
+    assert not T.wallet_verify(b"\x02" + top, msg, sig) and not T.wallet_verify(b"\x02" + (5).to_bytes(32, "big"), msg, sig)

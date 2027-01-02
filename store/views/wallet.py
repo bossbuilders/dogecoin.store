@@ -148,6 +148,12 @@ def connect():
     return render_template("wallet/connect.html", node_app=node_app(), **_ctx())
 
 
+@bp.get("/release")
+def release_key():
+    """For the people who sign ÐSocial releases (docs/SOCIAL_RELEASES.md). Everything happens in the browser."""
+    return render_template("wallet/release.html", **_ctx())
+
+
 @bp.get("/api/rates")
 def api_rates():
     """What 1 DOGE is worth in CAD and USD (the store's own rates, with source and time; none if too old)."""

@@ -1,7 +1,7 @@
 # Signed ÐSocial releases, and the copy on your own ÐNode
 
 A website sends its code again at every visit, so whoever controls the web server can change it. A ÐNode's copy doesn't come
-from the website: it is a release that the signers signed on an offline computer, and the ÐNode opens nothing else.
+from the website: it is a release that its signers signed, and the ÐNode opens nothing else.
 
 **State:** built and tested on one computer. No signing key has been made yet, so there is no release and nothing to open.
 
@@ -29,25 +29,33 @@ it is the one thing you have to trust. After that:
 
 ## Setting up the signing keys (once)
 
-Recommended: three keys on three USB sticks, and two of them needed for each release. One stolen stick can't sign, and one lost
-stick doesn't stop you. Two people can each hold one. With only one key, its thief can sign and its loss ends updates.
+A signer is either of these, mixed as you like:
 
-You need a computer that stays offline, with Python 3. Never make or use a key on the web server or in a cloud session.
+| | Made in | Good | Bad |
+| --- | --- | --- | --- |
+| **ÐWallet key** | `https://wallet.dogecoin.store/wallet/release`, also on a phone | Nothing new to keep: the wallet's backup brings it back. It is a key of its own, with no Dogecoin and no link to your address, and no other page can ask for its signature | ÐWallet is a web page. Whoever takes over that server can change the page and sign, or take the key, when you next unlock |
+| **Offline key** | `release.py key`, on a computer that is never online | No website can reach it | One file and one passphrase to keep |
 
-1. Copy `dsocial/release/release.py` to a stick and take it to the offline computer.
-2. For each key, with its own stick and its own passphrase:
-   `python3 release.py key --out /path/to/stick/one.dsocial-key`. Write the passphrase on paper and keep it away from the stick. Copy the public key.
-3. `python3 release.py signers --key PUBLIC1 --key PUBLIC2 --key PUBLIC3 --need 2 --out signers.json`
-4. Every key signs that list: `python3 release.py sign signers.json --key /path/to/stick/one.dsocial-key`, and the same for the others.
-5. Bring back **only `signers.json`**. It holds nothing secret. Its fingerprint goes into `APP_ROOT` in `deploy/node/dnode.py`, and should also be
-   published in places with separate passwords, so people can compare.
+**Recommended: any 2 of 3**, one ÐWallet key and two offline keys (one is the spare, kept elsewhere). You approve on your phone and a broken-into
+website still can't sign by itself. **With ÐWallet keys only, a broken-into wallet site can sign a false release**, which is what signing is there to
+prevent. Two ÐWallet keys on the same site don't change that.
+
+1. ÐWallet key: open the page above, unlock, and copy the public key.
+2. Offline keys: take `dsocial/release/release.py` to the offline computer on a USB stick. For each key, with its own stick and its own passphrase:
+   `python3 release.py key --out /path/to/stick/one.dsocial-key`. Keep the passphrase on paper, away from the stick. Copy the public key.
+   Never make or use these on the web server or in a cloud session.
+3. Anywhere: `python3 release.py signers --key PUBLIC1 --key PUBLIC2 --key PUBLIC3 --need 2 --out signers.json`
+4. Every key signs that list. Offline: `python3 release.py sign signers.json --key /path/to/stick/one.dsocial-key`. ÐWallet: choose the file on the
+   same page, compare the keys, sign, and put the line it gives in with `python3 release.py add signers.json --answer '…'`.
+5. `signers.json` and ÐWallet's line hold nothing secret. Key files and passphrases never leave their place. The list's fingerprint goes into
+   `APP_ROOT` in `deploy/node/dnode.py`, and should also be published in places with separate passwords, so people can compare.
 
 ## Making a release
 
 1. Raise `version` in `dsocial/release/settings.json` and merge. GitHub's "ÐSocial rules" run on `main` builds the release itself and shows its fingerprint.
 2. At that same commit: `python3 dsocial/release/release.py pack --signers signers.json --out dsocial-app.json`.
-3. Take the file to the offline computer. Each signer runs `python3 release.py sign dsocial-app.json --key …` and types the fingerprint
-   **as GitHub shows it**. A file that was swapped on the way is refused.
+3. Each signer signs that file and types the fingerprint **as GitHub shows it**, so a file that was swapped on the way is refused.
+   Offline: `python3 release.py sign dsocial-app.json --key …`. ÐWallet: choose the file at `/wallet/release`, then `release.py add dsocial-app.json --answer '…'`.
 4. Check it, then put it at `dsocial/release/dsocial-app.json` and merge:
    `python3 dsocial/release/release.py check dsocial-app.json --root <fingerprint of the signers> --source`
 
