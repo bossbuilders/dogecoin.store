@@ -34,7 +34,7 @@ app.run("127.0.0.1", ${port}, threaded=True)`, '.');
 if (o.boss) python(process.env.BOSS_PYTHON || 'python3', `from app import app\napp.run("127.0.0.1", ${bossPort}, threaded=True)`, o.boss, { BOSSOS_ENV: 'test', SITE_APPROVAL_ORIGINS: `${site},${boss}`, BOSSOS_SOCIAL_RELAYS: relays.map((r) => r.url).join(), DWALLET_URL: site });
 
 const browser = await chromium.launch();
-const phone = async () => { const c = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 Safari/604.1' }); c.errors = []; c.on('page', (p) => p.on('pageerror', (e) => c.errors.push(e.message))); c.on('weberror', (e) => c.errors.push(e.error().message)); return c; };
+const phone = async () => { const c = await browser.newContext({ viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 Safari/604.1' }); c.setDefaultTimeout(12000); c.errors = []; c.on('page', (p) => p.on('pageerror', (e) => c.errors.push(e.message))); c.on('weberror', (e) => c.errors.push(e.error().message)); return c; };
 const shot = (p, n) => (o.shots ? p.screenshot({ path: join(o.shots, `${n}.png`) }) : null);
 try {
   await until(async () => (await fetch(`${site}/healthz`)).ok);
@@ -65,16 +65,32 @@ try {
   await p.reload(); await p.getByText('You’re in.').waitFor(); ok('still signed in after a reload', true);
   ok('the page can’t read its own key', await p.evaluate(() => new Promise((done) => { const r = indexedDB.open('dsocial'); r.onsuccess = () => { const g = r.result.transaction('keep').objectStore('keep').get('device'); g.onsuccess = () => done(!g.result.key.extractable && !g.result.lock.extractable); }; })));
 
+  // a profile, with a photo that says where it was taken
+  const GPS = 'SECRET-PLACE-46.8,-71.2', photo = await p.evaluate(async () => { const k = document.createElement('canvas'); k.width = 1200; k.height = 900; const x = k.getContext('2d'), g = x.createLinearGradient(0, 0, 1200, 900); g.addColorStop(0, '#c89d1f'); g.addColorStop(1, '#402a10'); x.fillStyle = g; x.fillRect(0, 0, 1200, 900); x.fillStyle = '#f5e6c0'; x.beginPath(); x.arc(600, 430, 260, 0, 7); x.fill(); for (let i = 0; i < 4000; i++) { x.fillStyle = `hsl(${Math.random() * 60} 60% 50%)`; x.fillRect(Math.random() * 1200, Math.random() * 900, 5, 5); } return k.toDataURL('image/jpeg', .95).split(',')[1]; });
+  const raw = Buffer.from(photo, 'base64'), exif = Buffer.from(`Exif\0\0${GPS}`), tagged = Buffer.concat([raw.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, exif.length + 2]), exif, raw.subarray(2)]);
+  await p.goto(`${site}/social/`); await p.getByRole('button', { name: /Your profile/ }).click(); await p.getByText('You haven’t written a profile yet').waitFor(); await shot(p, '20-empty');
+  await p.getByRole('button', { name: 'Edit profile' }).click(); await p.getByLabel('Name').fill('Alice'); await p.getByLabel('About you').fill('Makes small things, pays in Ð.'); await p.getByLabel('Link').fill('javascript:alert(1)');
+  await p.locator('#photo').setInputFiles({ name: 'me.jpg', mimeType: 'image/jpeg', buffer: tagged }); await p.getByText('Ready. Where it was taken is removed').waitFor(); await shot(p, '21-edit');
+  await p.getByRole('button', { name: 'Save' }).click(); await p.getByText('That isn’t a secure web address').waitFor(); await p.getByLabel('Link').fill('dogecoin.store/shop/alice'); await p.getByLabel('Where tips go').fill('DGyFSNwPoir6gWPHnAToQybYkYL45pPBAf');
+  ok('the edit page fits a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await p.getByRole('button', { name: 'Save' }).click(); await p.getByText('Saved.').waitFor(); await shot(p, '22-profile');
+  const prof = relays.map((r) => r.store.one("SELECT body FROM events WHERE kind='profile'")?.body), kept = Buffer.from(JSON.parse(prof[0]).pic, 'base64url');
+  ok('all three relays have the profile, with a small photo and no place in it', prof.every((x) => x === prof[0]) && kept.length <= 12000 && !kept.includes('SECRET-PLACE') && tagged.includes(GPS), kept.length);
+  ok('the profile page fits a phone, and says nothing odd', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && !/null|undefined|false/.test(document.body.innerText)));
+  const guest = await phone(), gp = await guest.newPage(); await gp.goto(`${site}/social/#p=${rec.id}`); await gp.getByRole('heading', { name: 'Alice' }).waitFor(); await gp.getByText('Anyone can pick any name').waitFor(); await shot(gp, '23-visitor');
+  ok('someone without an identity can look, and isn’t offered to edit', !await gp.getByRole('button', { name: 'Edit profile' }).count() && !guest.errors.length, guest.errors.join('; ')); await guest.close();
+  await p.goto(`${site}/social/`); await p.getByRole('heading', { name: 'Alice' }).waitFor(); await shot(p, '24-home');
+
   // signing in to the store with the approved device. No wallet opens
   await p.goto(`${site}/account/register`); await p.locator('input[name=email]').fill('much@example.com'); await p.locator('input[name=password]').fill('much secure wow'); await p.locator('input[name=agree]').check(); await p.locator('form button:has-text("Create")').click();
   await p.getByRole('link', { name: 'Connect ÐSocial' }).click(); await p.getByRole('heading', { name: /Sign in to/ }).waitFor(); await shot(p, '8b-signin');
-  await p.getByRole('button', { name: 'Not now' }).click(); await p.getByText('You’re in.').waitFor();
+  await p.getByRole('button', { name: 'Not now' }).click(); await p.getByRole('button', { name: /Your profile/ }).waitFor();
   await p.goto(`${site}/account/`); await p.getByRole('link', { name: 'Connect ÐSocial' }).click(); await p.getByRole('button', { name: 'Sign in', exact: true }).click();
   await p.getByText('ÐSocial connected. Your').waitFor(); ok('the identity is connected to a store account', true); ok('the account page fits a phone', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await shot(p, '8c-account');
   await p.getByRole('button', { name: 'Sign out' }).click(); await p.goto(`${site}/account/login?next=/account/earnings`); await shot(p, '8d-login');
   await p.getByRole('link', { name: 'Sign in with ÐSocial' }).click(); await p.getByRole('button', { name: 'Sign in', exact: true }).click();
   await p.waitForURL('**/account/earnings'); ok('the device signs in to the store, and lands where the person was going', c.pages().length === 1);
-  await p.goto(`${site}/social/#signin=evil.example&n=${'a'.repeat(32)}`); await p.getByText('You’re in.').waitFor(); ok('a site we don’t know gets no answer', true);
+  await p.goto(`${site}/social/#signin=evil.example&n=${'a'.repeat(32)}`); await p.getByText('Your profile', { exact: false }).first().waitFor(); ok('a site we don’t know gets no answer', true);
 
   // a second browser with the same wallet opens the same identity, then is removed from the first
   const c2 = await phone(), q = await c2.newPage();

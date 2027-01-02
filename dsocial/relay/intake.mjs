@@ -1,21 +1,13 @@
 // What a relay lets in. Every item is checked here, whoever brings it: a person's app, another relay or the operator.
 import { parse, canon, sha, rules, Refused, AHEAD } from '../rules/rules.mjs';
 import * as core from '../../store/static/wallet/core.js';
+import { hasSecret } from '../client/secret.mjs';
 import { ENDS } from './store.mjs';
 import { createHash } from 'node:crypto';
 
 export const R = rules(core);
 export const DAY = 86400;
 const isHash = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
-
-/** True when the text holds a private key in the form wallets export. Nothing like that may be stored or passed on. */
-export async function hasSecret(text) {
-  if (/\b(?:[dxt]gp|[xyztuv]pr)v[1-9A-HJ-NP-Za-km-z]{100,}/.test(text)) return true;
-  for (const [w] of text.matchAll(/(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{51,52}(?![A-Za-z0-9])/g)) {
-    try { const b = await core.b58checkDecode(w); if (b.length === 33 || (b.length === 34 && b[33] === 1)) return true; } catch { /* not one */ }
-  }
-  return false;
-}
 
 const no = (why) => { throw new Refused(why); };
 
@@ -36,7 +28,7 @@ export class Intake {
         if (known) return 'have';
       }
       const { type, id } = await R.checkValue(item, now);
-      if (await hasSecret(canon(item))) return 'secret';
+      if (await hasSecret(canon(item), core)) return 'secret';
       return type === 'event' ? this.event(item, id, now) : type === 'record' ? await this.record(item, id) : this.drop(item, id, now);
     } catch (e) {
       if (e instanceof Refused) return e.why;
