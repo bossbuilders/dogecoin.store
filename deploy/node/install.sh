@@ -30,7 +30,7 @@ AGENT_SHA="__AGENT_SHA256__"
 ORD_REPO="https://github.com/bitcoinuniverseio/ord-dogecoin"
 ORD_REF="94d0cc8d9af58c2fc63087893f936add6c6fdae4"   # a fixed version, so every node builds the same code; change it only after testing a newer one
 DAWG_REPO="https://github.com/bossbuilders/dogecoin.store"
-DAWG_REF="170b11c443d5265ac8d4593acb54eac7ab1cc419"   # 0.6.0 (address index)
+DAWG_REF="ef71b8bb405023d508fc12b04ec850141085cf26"   # 0.6.1 (many lookups at once)
 DATA=""; CONF=""; NODE_ONLY=0; KIND=""; DAWG_DATA=""; NAME=""; YES=0; NOW=0; NOWALLET=0; KEEPWALLET=0; ADDRS=""; SENDTX=""
 while [ $# -gt 0 ]; do case "$1" in
   --data) DATA="$2"; shift 2;; --conf) CONF="$2"; shift 2;; --node-only) NODE_ONLY=1; shift;;

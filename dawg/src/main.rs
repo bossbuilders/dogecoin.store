@@ -16,7 +16,7 @@ mod tokens;
 
 use chain::{hash_from_hex, hex_rev, parse_block, Block, Hash, Tx};
 use files::{Files, Reader, Spot};
-use index::{checked_tx, Index, Lookup, FIRST_HEIGHT, UNDO};
+use index::{checked_tx, side_by_side, Index, Lookup, FIRST_HEIGHT, UNDO};
 use notes::Notes;
 use rpc::{Conf, Rpc, E};
 use std::collections::HashMap;
@@ -28,9 +28,11 @@ use std::time::{Duration, Instant};
 const HELP: &str = "ÐAWG, a small Doginals indexer
 
   dawg run --conf /path/to/dogecoin.conf --data /path/to/folder [--port 8090] [--threads 2] [--stop-at BLOCK] [--blocks FOLDER] [--notes yes|no]
+           [--lookups 16]
            [--addresses yes|no] [--address-history-from BLOCK] [--address-memory MB]
       --addresses yes also keeps every address's unspent coins and history (from block 0, in its own file), so wallets
       can ask this computer for balances. It takes a day or more to catch up and tens of GB.
+      --lookups is how many old coins it looks up on disk at once (1: one after another).
       Reads blocks from your own Dogecoin Core and answers questions on this computer only.
   dawg compare --data /path/to/folder [--ord http://127.0.0.1:8080] [--sample 500] [--conf /path/to/dogecoin.conf]
       Checks ÐAWG's answers against an ord-dogecoin indexer. Reads only; changes nothing.
@@ -50,6 +52,9 @@ struct FromCore {
     rpc: Rpc,
     new: HashMap<Coin, u64>,
     old: HashMap<Coin, u64>,
+    ready: HashMap<Coin, u64>, // looked up together, for the block being read
+    at_once: usize,
+    worth_it: usize,
     recent: usize,
     notes: Option<Arc<Notes>>,
     noted: u32,
@@ -64,8 +69,8 @@ fn coin(id: &Hash, vout: u32) -> Coin {
 }
 
 impl FromCore {
-    fn new(conf: &Conf, recent: u32, notes: Option<Arc<Notes>>) -> FromCore {
-        FromCore { rpc: Rpc::new(conf), new: HashMap::new(), old: HashMap::new(), recent: recent as usize, notes, noted: 0, asked: 0, waited: Duration::ZERO }
+    fn new(conf: &Conf, recent: u32, notes: Option<Arc<Notes>>, at_once: usize, worth_it: usize) -> FromCore {
+        FromCore { rpc: Rpc::new(conf), new: HashMap::new(), old: HashMap::new(), ready: HashMap::new(), at_once, worth_it, recent: recent as usize, notes, noted: 0, asked: 0, waited: Duration::ZERO }
     }
     fn remember_tx(&mut self, t: &Tx) {
         if self.new.len() + t.outs.len() > self.recent {
@@ -93,7 +98,7 @@ impl names::Find for FromCore {
 impl Lookup for FromCore {
     fn amount(&mut self, id: &Hash, vout: u32) -> Result<u64, String> {
         let k = coin(id, vout);
-        if let Some(v) = self.new.get(&k).or_else(|| self.old.get(&k)) {
+        if let Some(v) = self.ready.get(&k).or_else(|| self.new.get(&k)).or_else(|| self.old.get(&k)) {
             return Ok(*v);
         }
         if let Some(t) = self.notes.as_ref().and_then(|n| n.tx(id)) {
@@ -111,6 +116,31 @@ impl Lookup for FromCore {
         let t = checked_tx(&raw, id)?;
         self.remember_tx(&t);
         Ok(t.outs.get(vout as usize).ok_or("spends a missing output")?.value)
+    }
+    fn prepare(&mut self, want: &[(Hash, u32)]) {
+        self.ready.clear();
+        let Some(notes) = self.notes.clone() else { return };
+        let mut of: HashMap<Hash, Vec<u32>> = HashMap::new();
+        for (id, v) in want {
+            let k = coin(id, *v);
+            if !self.new.contains_key(&k) && !self.old.contains_key(&k) {
+                of.entry(*id).or_default().push(*v);
+            }
+        }
+        if self.at_once < 2 || of.len() < self.worth_it {
+            return;
+        }
+        let ids: Vec<Hash> = of.keys().copied().collect();
+        // What the notes don't have is left for `amount`, which asks Core.
+        for t in side_by_side(&mut vec![(); self.at_once], &ids, |_, id| notes.tx(id)) {
+            self.noted += 1;
+            for v in &of[&t.txid] {
+                if let Some(o) = t.outs.get(*v as usize) {
+                    self.ready.insert(coin(&t.txid, *v), o.value);
+                }
+            }
+            self.remember_tx(&t);
+        }
     }
     fn remember(&mut self, b: &Block) {
         b.txs.iter().for_each(|t| self.remember_tx(t));
@@ -181,10 +211,13 @@ fn run(a: &Args) -> Result<(), String> {
     let port = a.num("port", 8090)?;
     let threads = a.num("threads", 2)?.clamp(1, 16);
     let stop_at = a.num("stop-at", u32::MAX)?;
+    let at_once = a.num("lookups", 16)?.clamp(1, 64) as usize;
+    let worth_it = a.num("lookups-from", 8)? as usize; // below this many, one after another is as quick
     let first = a.num("first-height", FIRST_HEIGHT)?; // for tests
     // Holding the port also stops a second ÐAWG from using the same database by mistake.
     let l = std::net::TcpListener::bind(("127.0.0.1", port as u16)).map_err(|e| format!("port {port} on this computer: {e}. Is ÐAWG already running?"))?;
     let mut ix = Index::open(&path, first)?;
+    (ix.at_once, ix.worth_it) = (at_once, worth_it);
     let with_addrs = a.0.get("addresses").is_some_and(|v| v == "yes");
     let addr_path = format!("{dir}/addresses.sqlite");
     let mempool = with_addrs.then(|| Arc::new(mempool::Mempool::default()));
@@ -240,7 +273,7 @@ fn run(a: &Args) -> Result<(), String> {
         std::thread::spawn(work);
         Some(n)
     } else { None };
-    let mut look = FromCore::new(&conf, a.num("recent", RECENT)?, notes);
+    let mut look = FromCore::new(&conf, a.num("recent", RECENT)?, notes, at_once, worth_it);
     let mut waiting = String::new();
     loop {
         match advance(&mut ix, &mut rpc, &mut look, &mut files, &conf, &sh, threads, stop_at) {
@@ -254,6 +287,7 @@ fn run(a: &Args) -> Result<(), String> {
                 drop(ix);
                 std::thread::sleep(Duration::from_secs(5));
                 ix = Index::open(&path, first)?; // back to the last saved point
+                (ix.at_once, ix.worth_it) = (at_once, worth_it);
             }
         }
     }

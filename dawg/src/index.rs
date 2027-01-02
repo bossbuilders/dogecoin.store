@@ -15,6 +15,7 @@ use crate::envelope::{first, may_start, next, Step};
 use crate::names::{Find, Move, Registry};
 use crate::tokens::{owner, scan, Event, Kv, Ledger, Owner, FIRST_DUNE};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub const FIRST_HEIGHT: u32 = 4_609_723; // the block of the first Doginal
 const SUBSIDY: u64 = 10_000 * 100_000_000; // every block since 600,000
@@ -46,6 +47,8 @@ pub struct Partial {
 /// Amounts of coins made outside the block being read.
 pub trait Lookup: Find {
     fn amount(&mut self, id: &Hash, vout: u32) -> Result<u64, String>;
+    /// These will probably be asked for next, so they can be looked up side by side. Leaving any out changes nothing but the time.
+    fn prepare(&mut self, _want: &[(Hash, u32)]) {}
     /// Called with every block, so recent amounts needn't be looked up.
     fn remember(&mut self, b: &Block);
 }
@@ -111,8 +114,32 @@ struct Flot {
     fresh: Option<(Partial, Hash)>,
 }
 
+/// Shares work out over up to `at_once` threads. Each has its own `T` to work with.
+pub fn side_by_side<T: Send, I: Sync, R: Send>(tools: &mut [T], items: &[I], f: impl Fn(&mut T, &I) -> Option<R> + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let n = tools.len().min(items.len().div_ceil(2));
+    std::thread::scope(|s| {
+        let all: Vec<_> = tools[..n].iter_mut().map(|t| {
+            let (next, f) = (&next, &f);
+            s.spawn(move || {
+                let mut out = vec![];
+                while let Some(x) = items.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    out.extend(f(t, x));
+                }
+                out
+            })
+        }).collect();
+        all.into_iter().flat_map(|t| t.join().expect("a lookup stopped")).collect()
+    })
+}
+
 pub struct Index {
     db: Db,
+    path: String,
+    /// How many things to look up on disk at once. An SSD answers many questions in the time of one.
+    pub at_once: usize,
+    pub worth_it: usize,
+    readers: Vec<Db>,
     pub height: Option<u32>, // the last block applied
     pub hash: Hash,
     first_height: u32,
@@ -232,6 +259,7 @@ impl Index {
         let mut ix = Index {
             height: None, hash: [0; 32], first_height, next_num, saved_num: next_num, filter: Filter::new(0), recs: HashMap::new(), saved_at: HashMap::new(),
             coins: HashMap::new(), partials: HashMap::new(), blocks: vec![], undo: vec![], kv: Kv::default(), events: vec![], moves: vec![], names: false, block_num: 0, note: None, noted: Default::default(), db,
+            path: path.into(), at_once: 1, worth_it: 8, readers: vec![],
         };
         ix.load_tip()?;
         if ix.height.is_none() {
@@ -427,13 +455,20 @@ impl Index {
         self.moves.clear();
         self.block_num = self.next_num;
         let mut to_fee: Vec<(usize, Flot)> = vec![];
+        let inside: HashMap<Hash, usize> = b.txs.iter().enumerate().map(|(i, t)| (t.txid, i)).collect();
+        if self.at_once > 1 {
+            self.ahead(b, &inside, look);
+        }
         for i in 1..b.txs.len() {
             self.apply_tx(b, i, height, look, &mut to_fee)?;
         }
         // Doginals spent as fees sit after the reward and the fees of the transactions before theirs.
         let mut late = vec![];
         if let Some(last) = to_fee.iter().map(|(i, _)| *i).max() {
-            let inside: HashMap<Hash, usize> = b.txs.iter().enumerate().map(|(i, t)| (t.txid, i)).collect();
+            if self.at_once > 1 {
+                let ins = b.txs[1..=last].iter().flat_map(|t| &t.ins);
+                look.prepare(&ins.filter(|x| !inside.contains_key(&x.prev)).map(|x| (x.prev, x.vout)).collect::<Vec<_>>());
+            }
             let mut before = BTreeMap::new();
             let mut fees = SUBSIDY;
             for (i, t) in b.txs.iter().enumerate().take(last + 1).skip(1) {
@@ -471,6 +506,35 @@ impl Index {
         self.blocks.push((height, b.hash, b.time));
         (self.height, self.hash) = (Some(height), b.hash);
         Ok(())
+    }
+
+    /// Looks up, many at a time, what this block will probably need from the disk. It decides nothing: `apply_tx` asks
+    /// again for everything, and finds most of it in memory. So a wrong guess or a failed read costs time and no more.
+    fn ahead(&mut self, b: &Block, inside: &HashMap<Hash, usize>, look: &mut dyn Lookup) {
+        let (mut amounts, mut held) = (vec![], vec![]);
+        for t in &b.txs[1..] {
+            let holds = |x: &crate::chain::TxIn| self.filter.has(key64(&x.prev, x.vout));
+            // Amounts only matter for the coins in front of the last one that holds something.
+            let Some(last) = t.ins.iter().rposition(holds) else { continue };
+            for x in &t.ins[..=last] {
+                if inside.contains_key(&x.prev) {
+                    continue;
+                }
+                if holds(x) { held.push((x.prev, x.vout)) } else { amounts.push((x.prev, x.vout)) }
+            }
+        }
+        look.prepare(&amounts);
+        if held.len() < self.worth_it {
+            return;
+        }
+        while self.readers.len() < self.at_once {
+            match Db::open(&self.path, false) {
+                Ok(d) => self.readers.push(d),
+                Err(_) => break,
+            }
+        }
+        // Reading the rows leaves them in the computer's own memory, where the real lookup finds them.
+        side_by_side(&mut self.readers, &held, |db, (at, vout)| on_coin(db, at, *vout).err().map(|_| ()));
     }
 
     fn apply_tokens(&mut self, b: &Block, height: u32) -> Result<(), String> {
