@@ -99,6 +99,16 @@ fn next_with(script: &[u8], left: u64, each: impl FnMut(&[u8])) -> Option<(Step,
     Some((step(left, body), p[i..].to_vec()))
 }
 
+/// The bytes one script adds to a Doginal: its first, or the next of one that still needs `left` parts.
+pub fn part(script: &[u8], left: Option<u64>) -> Vec<u8> {
+    let mut b = vec![];
+    match left {
+        None => drop(first_with(script, |d| b.extend_from_slice(d))),
+        Some(n) => drop(next_with(script, n, |d| b.extend_from_slice(d))),
+    }
+    b
+}
+
 pub struct Content {
     pub kind: Vec<u8>,
     pub body: Vec<u8>,

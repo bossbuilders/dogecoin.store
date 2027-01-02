@@ -41,6 +41,7 @@ python3 ~/.dnode/dnode.py share --media yes      # the agent then starts and wat
 A node can run an ÐSocial relay (`dsocial/relay/README.md`). It's off by default, unpaid, and needs Node.js 22.13 or newer.
 ```
 python3 ~/.dnode/dnode.py relay --code ~/dogecoin.store --peer wss://<relay>/dsocial     # a home node. Says what it means
+#   add --dawg http://127.0.0.1:8090 if ÐAWG runs here: then the relay can tell who controls an identity
 #   the same line again with --accept-risks sets it up. Add --url wss://<your domain>/dsocial for a public relay
 python3 ~/.dnode/dnode.py share --relay yes --storage 20 --bandwidth 50                   # then the agent starts and watches it
 ```

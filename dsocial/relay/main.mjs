@@ -15,6 +15,8 @@ const HELP = `node dsocial/relay/main.mjs <command> [options]
               --proxy                             believe the last X-Forwarded-For address (only behind your own proxy)
               --peer wss://other.example/dsocial  another relay to copy from, may be repeated
               --copy all|records|ds1…,ds1…        what to copy from them (default all)
+              --dawg http://127.0.0.1:8090        ÐAWG on this computer, to follow identities to a new wallet. Without it this
+                                                  relay can't tell apps who is in control, and doesn't serve those who moved
               --storage 20 --traffic 50           most GB to keep, and to send in a day
   key       show this relay's public key, which the operator's wallet approves
   status    what it holds
@@ -29,7 +31,7 @@ const say = (m) => console.log(m), stop = (m) => { console.error(m); process.exi
 let args;
 try {
   args = parseArgs({ allowPositionals: true, options: { url: { type: 'string', default: '' }, port: { type: 'string', default: '5090' }, proxy: { type: 'boolean', default: false },
-    peer: { type: 'string', multiple: true, default: [] }, copy: { type: 'string', default: 'all' }, data: { type: 'string', default: join(homedir(), '.dnode', 'relay') },
+    peer: { type: 'string', multiple: true, default: [] }, copy: { type: 'string', default: 'all' }, dawg: { type: 'string', default: '' }, data: { type: 'string', default: join(homedir(), '.dnode', 'relay') },
     storage: { type: 'string', default: '20' }, traffic: { type: 'string', default: '50' } } });
 } catch (e) { stop(`${e.message}\n\n${HELP}`); }
 const { values: o, positionals: [cmd, what] } = args, dir = resolve(o.data);
@@ -51,8 +53,9 @@ if (cmd === 'run') {
   const copy = o.copy === 'all' || o.copy === 'records' ? o.copy : o.copy.split(',');
   if (Array.isArray(copy) && !copy.every((x) => /^ds1[0-9a-f]{40}$/.test(x))) stop('--copy takes all, records, or identity IDs separated by commas.');
   const port = Number(o.port); if (!(port > 0 && port < 65536)) stop('--port is a number.');
+  if (o.dawg && !/^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/.test(o.dawg)) stop('--dawg is on this computer, like http://127.0.0.1:8090');
   const log = (m) => say(`${new Date().toISOString().slice(0, 19)} ${m}`);
-  const relay = new Relay({ dir, key: await key(), url: o.url, proxy: o.proxy, limits: { storage: gb(o.storage, 'storage'), traffic: gb(o.traffic, 'traffic') }, log });
+  const relay = new Relay({ dir, key: await key(), url: o.url, proxy: o.proxy, dawg: o.dawg, limits: { storage: gb(o.storage, 'storage'), traffic: gb(o.traffic, 'traffic') }, log });
   await relay.listen(port);
   const peers = [...new Set(o.peer)].filter((p) => p !== o.url).map((p) => new Peer(relay, p, { copy }).start());
   log(`relay on 127.0.0.1:${port}, ${o.url ? `public at ${o.url}` : 'home node, connects outward only'}, copying from ${peers.length}`);

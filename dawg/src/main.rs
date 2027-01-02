@@ -5,6 +5,7 @@ mod compare;
 mod db;
 mod envelope;
 mod files;
+mod idents;
 mod index;
 mod json;
 mod mempool;

@@ -11,7 +11,8 @@
 //!  * numbers are given out in the order Doginals are placed.
 use crate::chain::{hex_rev, parse_tx, Block, Hash, Tx};
 use crate::db::{Db, V};
-use crate::envelope::{first, may_start, next, Step};
+use crate::envelope::{first, may_start, next, part, Step};
+use crate::idents;
 use crate::names::{Find, Move, Registry};
 use crate::tokens::{owner, scan, Event, Kv, Ledger, Owner, FIRST_DUNE};
 use std::collections::{BTreeMap, HashMap};
@@ -104,6 +105,11 @@ fn named_key(num: u64) -> u64 {
     key64(&h, u32::MAX - 2)
 }
 
+/// An unfinished Doginal that may become a recovery record.
+fn record_part_key(txid: &Hash) -> u64 {
+    key64(txid, u32::MAX - 3)
+}
+
 struct Flot {
     offset: u64,
     tx: usize, // the transaction in this block that moves or makes it
@@ -130,6 +136,7 @@ pub struct Index {
     events: Vec<Event>,
     moves: Vec<Move>,
     names: bool, // false: this folder was begun before ÐAWG kept names, so its list would be incomplete
+    records_from: u32, // recovery records are read from this block on
     block_num: u64, // the first number this block can give out
     // Undo notes for the block being read:
     note: Option<Vec<u8>>,
@@ -230,6 +237,7 @@ impl Index {
         }
         let next_num = db.int("SELECT v FROM meta WHERE k='next'", &[])?.unwrap_or(0) as u64;
         let mut ix = Index {
+            records_from: 0,
             height: None, hash: [0; 32], first_height, next_num, saved_num: next_num, filter: Filter::new(0), recs: HashMap::new(), saved_at: HashMap::new(),
             coins: HashMap::new(), partials: HashMap::new(), blocks: vec![], undo: vec![], kv: Kv::default(), events: vec![], moves: vec![], names: false, block_num: 0, note: None, noted: Default::default(), db,
         };
@@ -238,6 +246,9 @@ impl Index {
             ix.db.exec("INSERT OR IGNORE INTO meta VALUES('names',1)")?;
         }
         ix.names = ix.db.int("SELECT v FROM meta WHERE k='names'", &[])? == Some(1);
+        // Folders made before ÐAWG read recovery records are complete only if it learned to before the first one could come.
+        ix.db.exec(&format!("INSERT OR IGNORE INTO meta VALUES('records_from',{})", ix.height.map_or(0, |h| h + 1)))?;
+        ix.records_from = (ix.db.int("SELECT v FROM meta WHERE k='records_from'", &[])?.unwrap_or(0) as u32).max(idents::FIRST_RECORD);
         ix.load_filter()?;
         Ok(ix)
     }
@@ -250,7 +261,7 @@ impl Index {
     }
 
     fn load_filter(&mut self) -> Result<(), String> {
-        let n = self.db.int("SELECT (SELECT count(*) FROM coins) + (SELECT count(*) FROM partials) + (SELECT count(*) FROM tokens WHERE k>=x'43' AND k<x'44') + (SELECT count(*) FROM tokens WHERE k>=x'58' AND k<x'59') + (SELECT count(*) FROM tokens WHERE k>=x'6d' AND k<x'6e')", &[])?.unwrap_or(0) as usize;
+        let n = self.db.int("SELECT (SELECT count(*) FROM coins) + (SELECT count(*) FROM partials) + (SELECT count(*) FROM tokens WHERE k>=x'43' AND k<x'44') + (SELECT count(*) FROM tokens WHERE k>=x'58' AND k<x'59') + (SELECT count(*) FROM tokens WHERE k>=x'6d' AND k<x'6e') + (SELECT count(*) FROM tokens WHERE k>=x'71' AND k<x'72')", &[])?.unwrap_or(0) as usize;
         let mut f = Filter::new(n * 2);
         // `coins` holds the first 8 bytes, which is all the filter uses.
         self.db.each("SELECT h, vout FROM coins", &[], |s| {
@@ -266,6 +277,7 @@ impl Index {
         })?;
         scan(&self.db, b"X", b"", u32::MAX, |k, _| { f.add(waiting_key(u64::from_be_bytes(k[1..9].try_into().unwrap()))); Ok(()) })?;
         scan(&self.db, b"m", b"", u32::MAX, |k, _| { f.add(named_key(u64::from_be_bytes(k[1..9].try_into().unwrap()))); Ok(()) })?;
+        scan(&self.db, b"q", b"", u32::MAX, |k, _| { f.add(record_part_key(&h32(k[1..33].to_vec())?)); Ok(()) })?;
         self.filter = f;
         Ok(())
     }
@@ -452,7 +464,7 @@ impl Index {
                 late.push(f);
             }
         }
-        let mut own = self.reveal(b, 0, &[])?;
+        let mut own = self.reveal(b, 0, height, &[])?;
         own.extend(late);
         for f in self.spread(b, 0, own, height)? {
             self.place(f, None, None, height, [0; 32], u32::MAX, 0, 0, true)?;
@@ -516,7 +528,7 @@ impl Index {
                 }
             }
         }
-        flots.extend(self.reveal(b, i, &flots)?);
+        flots.extend(self.reveal(b, i, height, &flots)?);
         if flots.is_empty() {
             return Ok(());
         }
@@ -529,7 +541,7 @@ impl Index {
     }
 
     /// Looks for a new (or continued) Doginal in a transaction's first input.
-    fn reveal(&mut self, b: &Block, i: usize, held: &[Flot]) -> Result<Vec<Flot>, String> {
+    fn reveal(&mut self, b: &Block, i: usize, height: u32, held: &[Flot]) -> Result<Vec<Flot>, String> {
         if held.iter().any(|f| f.offset == 0) {
             return Ok(vec![]);
         }
@@ -546,6 +558,9 @@ impl Index {
         };
         let had = open.unwrap_or(Partial { first: t.txid, left: 0, parts: 0, body: 0 });
         let grown = |left, body| Partial { first: had.first, left, parts: had.parts + 1, body: had.body + body };
+        if i > 0 && height >= self.records_from && step != Step::No {
+            self.record(script, &open.map(|p| (x.prev, p.left)), matches!(step, Step::Done { .. }), &had.first, &t.txid, height, i as u32)?;
+        }
         match step {
             Step::No => Ok(vec![]),
             Step::More { left, body } => {
@@ -562,6 +577,34 @@ impl Index {
                 Ok(vec![Flot { offset: 0, tx: i, num: None, fresh: Some((grown(0, body), t.txid)) }])
             }
         }
+    }
+
+    /// Keeps a recovery record, or what an unfinished one says so far. `before`: the last part, and how many were left.
+    #[allow(clippy::too_many_arguments)]
+    fn record(&mut self, script: &[u8], before: &Option<(Hash, u64)>, done: bool, made: &Hash, txid: &Hash, height: u32, tx: u32) -> Result<(), String> {
+        let mut body = vec![];
+        if let Some((prev, _)) = before {
+            if !self.filter.has(record_part_key(prev)) {
+                return Ok(());
+            }
+            let k = idents::part_key(prev);
+            let Some(b) = self.kv.get(&self.db, &k)? else { return Ok(()) };
+            body = b;
+            self.kv.put(&self.db, k, None)?;
+        }
+        body.extend(part(script, before.map(|(_, left)| left)));
+        if !idents::may_be(&body) {
+            return Ok(());
+        }
+        if !done {
+            self.filter.add(record_part_key(txid));
+            return self.kv.put(&self.db, idents::part_key(txid), Some(body));
+        }
+        if let Some((id, rec)) = idents::read(&body) {
+            self.kv.put(&self.db, idents::by_key(&id, height, tx), Some(vec![]))?;
+            self.kv.put(&self.db, idents::record_key(height, tx), Some(idents::Kept::bytes(&id, made, rec)))?;
+        }
+        Ok(())
     }
 
     /// Places Doginals in a transaction's outputs; returns the ones that fall past the end.
@@ -713,6 +756,7 @@ impl Index {
             match k[0] {
                 b'C' => self.filter.add(key64(&h32(k[1..33].to_vec())?, u32::from_be_bytes(k[33..37].try_into().unwrap()) | DUNE_COIN)),
                 b'X' => self.filter.add(waiting_key(u64::from_be_bytes(k[1..9].try_into().unwrap()))),
+                b'q' => self.filter.add(record_part_key(&h32(k[1..33].to_vec())?)),
                 b'm' => self.filter.add(named_key(u64::from_be_bytes(k[1..9].try_into().unwrap()))),
                 _ => {}
             }

@@ -11,7 +11,7 @@ import * as W from '../../store/static/wallet/core.js';
 import { Relay, makeKey, boxOf, PIECE } from '../../dsocial/relay/relay.mjs';
 import { Peer } from '../../dsocial/relay/peer.mjs';
 import { cidOf } from '../../dsocial/relay/store.mjs';
-import { Person, Device, App, drop, eid, now, until } from '../../dsocial/relay/testing/people.mjs';
+import { Person, Device, App, Dogecoin, drop, eid, now, until } from '../../dsocial/relay/testing/people.mjs';
 
 const EASY = { burst: 1e6, perSecond: 1e6 }, URL_A = 'wss://a.example/dsocial';
 const temp = (t) => { const d = mkdtempSync(join(tmpdir(), 'relay-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
@@ -58,8 +58,8 @@ test('forged, changed and secret-carrying items are refused', async (t) => {
   assert.equal(await a.put({ ...post, body: { ...post.body, text: 'changed' } }), 'body');
   assert.equal(await a.put({ ...post, head: { ...post.head, ts: post.head.ts - 1 } }), 'signature');
   assert.equal(await a.put(await thief.phone.event(p.id, 'post', { text: 'as you' })), 'device');      // the thief's device, your identity
-  assert.equal(await a.put(await thief.record({ action: 'social.device.add', id: p.id, dev: thief.phone.dev, msg: thief.phone.msg, exp: now() + 999 })), 'owner');
-  assert.equal(await a.put(await thief.record({ action: 'social.device.revoke', id: p.id, dev: p.phone.dev, last: null })), 'owner');
+  assert.equal(await a.put(await thief.record({ action: 'social.device.add', id: p.id, dev: thief.phone.dev, msg: thief.phone.msg, exp: now() + 999 })), 'chain');
+  assert.equal(await a.put(await thief.record({ action: 'social.device.revoke', id: p.id, dev: p.phone.dev, last: null })), 'chain');
   assert.equal(await a.put(await p.post('later', now() + 3600)), 'time');
   assert.equal(await a.put(await p.record({ action: 'social.name.bind', name: 'much.doge' })), 'chain');
   const wif = await W.wifEncode(randomBytes(32), true), wif2 = await W.wifEncode(randomBytes(32), false);
@@ -362,4 +362,86 @@ test('a website can ask which devices an identity has, and hears about removals'
   assert.ok(!(await (await ask(p.id)).text()).includes(other.id));
   for (const bad of ['', 'ds1', `${p.id},${other.id}`, "' OR 1=1"]) assert.equal((await ask(encodeURIComponent(bad))).status, 400);
   a.close();
+});
+
+const wallets = (n) => Promise.all(Array.from({ length: n }, () => W.generateKey()));
+const addresses = (ws) => ws.map((w) => w.address).sort();
+async function reading(t, d, o = {}) { const r = await start(t, { dawg: d.url, ...o }); await r.chain.turn; clearTimeout(r.chain.timer); return r; }
+
+test('an identity moves to a new wallet: what it kept stays, and the old wallet can do nothing more', async (t) => {
+  const d = await Dogecoin.start(t), r = await reading(t, d), a = await App.open(r.port), p = await Person.make(), old = p.wallet, [next, other] = await wallets(2);
+  await join1(a, p);
+  const tablet = await Device.make(); assert.equal(await a.put(await p.approve(tablet)), 'ok');
+  const [one, two] = [await p.post('one'), await p.post('two')], lost = await tablet.event(p.id, 'post', { text: 'not kept' });
+  for (const e of [one, lost]) assert.equal(await a.put(e), 'ok');
+  assert.equal(await a.auth(p), 'ok'); assert.ok((await a.ask('box', { salt: '' })).box);
+  d.add(await p.onChain('social.id.rotate', { to: next.address, keep: [{ dev: p.phone.dev, last: await eid(two) }] }));
+  assert.equal(await r.chain.read(), 1);
+  assert.deepEqual(texts(await a.posts()), []);                                // "two" is missing, so nothing leads up to what was kept
+  assert.equal(await a.put(two), 'ok');
+  assert.deepEqual(texts(await a.posts()), ['one', 'two']);
+  assert.equal(await a.put(await p.post('three')), 'device');                  // the new wallet hasn't approved this phone
+  assert.equal((await a.ask('take')).no, 'auth');
+  assert.equal(await a.auth(p), 'expired');
+  assert.equal(await a.put(await p.approve(await Device.make())), 'moved');    // the old wallet
+  p.wallet = other; assert.equal(await a.put(await p.approve(p.phone)), 'moved');
+  p.wallet = next; const again = await p.approve(p.phone); assert.equal(await a.put(again), 'ok');
+  assert.equal(await a.auth(p), 'ok');
+  const now1 = await a.ask('records', { ids: [p.id] });
+  assert.deepEqual([now1.items.length, now1.left, now1.chain.entries.length, now1.chain.entries[0].rec.to], [1, 0, 1, next.address]);
+  const web = await (await fetch(`http://127.0.0.1:${r.port}/dsocial?records=${p.id}`)).json();
+  assert.deepEqual(web.chain, JSON.parse(JSON.stringify(now1.chain)));
+  // the network replaces that block: the old wallet is in control again, and everything of then is back
+  d.drop(1); d.wait(1); assert.equal(await r.chain.read(), 1);
+  assert.deepEqual(texts(await a.posts()), ['not kept', 'one', 'two']);
+  p.wallet = old; assert.equal(await a.put(await p.approve(await Device.make())), 'ok');
+  a.close();
+});
+
+test('recovery wallets take an identity back from a thief', async (t) => {
+  const d = await Dogecoin.start(t), r = await reading(t, d), a = await App.open(r.port), p = await Person.make(), [thief, back] = await wallets(2), helpers = await wallets(3);
+  await join1(a, p);
+  const mine = await p.post('mine'); assert.equal(await a.put(mine), 'ok');
+  d.add(await p.onChain('social.id.recovery', { addresses: addresses(helpers), need: 2 })); await r.chain.read();
+  assert.deepEqual(texts(await a.posts()), ['mine']);
+  const good = { prev: p.tip, seq: p.seq + 1 };
+  d.add(await p.onChain('social.id.rotate', { to: thief.address, keep: [] }));
+  await r.chain.read();
+  p.wallet = thief; const phone = p.phone, his = p.phone = await Device.make();
+  assert.equal(await a.put(await p.approve(his)), 'ok'); assert.equal(await a.put(await p.post('send me coins')), 'ok');
+  assert.equal(await a.put(await p.revoke(phone, null)), 'ok');                // he even removes the owner's phone
+  assert.deepEqual(texts(await a.posts()), ['send me coins']);
+  const keep = [{ dev: phone.dev, last: await eid(mine) }];
+  d.add(await p.recover(helpers.slice(0, 1), back.address, keep, good)); assert.equal(await r.chain.read(), 1);
+  assert.deepEqual(texts(await a.posts()), ['send me coins']);                 // one helper isn't enough
+  d.add(await p.recover(helpers.slice(1), back.address, keep, good)); await r.chain.read();
+  assert.deepEqual(texts(await a.posts()), ['mine']);
+  assert.equal(await a.put(await p.post('still me')), 'device');
+  p.wallet = back; p.phone = phone; assert.equal(await a.put(await p.approve(phone)), 'ok');
+  assert.equal(await a.put(await p.post('home again')), 'ok');
+  assert.deepEqual(texts(await a.posts()), ['home again', 'mine']);
+  assert.equal((await a.ask('records', { ids: [p.id] })).chain.entries.length, 3);      // the recovery that didn't count isn't passed on
+  // a relay that starts today ends up with the same
+  const b = await reading(t, d, { url: 'wss://b.example/dsocial' }), peer = new Peer(b, `ws://127.0.0.1:${r.port}/dsocial`, { retry: 0.05 }).start(); t.after(() => peer.stop());
+  const c = await App.open(b.port);
+  await until(async () => (await c.posts()).length === 2 && peer.state === 'live');
+  const day = Math.floor(now() / 86400); assert.equal(b.in.digest(day), r.in.digest(day));
+  a.close(); c.close();
+});
+
+test('records that aren’t genuine, and a ÐAWG that can’t answer', async (t) => {
+  const d = await Dogecoin.start(t), r = await reading(t, d), a = await App.open(r.port), p = await Person.make(), [x, y] = await wallets(2);
+  await join1(a, p);
+  const move = await p.onChain('social.id.rotate', { to: x.address, keep: [] });
+  d.add({ ...move, to: y.address }, 'nonsense', JSON.stringify(move, null, 1), { ...move, sig: 'x' }, p.approval);
+  assert.equal(await r.chain.read(), 0);
+  const ask = async () => (await a.ask('records', { ids: [p.id] })).chain;
+  assert.deepEqual(JSON.parse(JSON.stringify(await ask())), { at: 1, entries: [] });
+  assert.equal(await a.put(await (await Person.make()).record({ action: 'social.device.add', id: p.id, dev: p.phone.dev, msg: p.phone.msg, exp: now() + 99 })), 'owner');
+  d.down = true; await assert.rejects(r.chain.read(), /behind/);
+  assert.equal((await ask()).at, 1);                                           // a short gap is fine
+  r.clock = () => now() + 1900; assert.equal(await ask(), null);               // after that it says it doesn't know
+  d.down = false; d.add(move); await r.chain.read(); assert.equal((await ask()).entries.length, 1);
+  const none = await start(t), b = await App.open(none.port); assert.equal((await b.ask('records', { ids: [p.id] })).chain, null);
+  a.close(); b.close();
 });

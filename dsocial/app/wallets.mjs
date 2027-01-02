@@ -1,6 +1,8 @@
 // Asking ÐWallet or OG Wallet. Both write and sign the record themselves. Me.accept() checks what comes back.
 const b64 = (s) => btoa(s).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 const unb64 = (s) => atob(s.replaceAll('-', '+').replaceAll('_', '/'));
+export const pack = (v) => b64(JSON.stringify(v));             // plain letters only, which is all a request holds
+export const unpack = (s) => JSON.parse(unb64(s));
 const WHY = { declined: 'refused', revoked: 'refused', closed: 'ÐWallet isn’t open yet.' };
 
 /** ÐWallet, in its own window. Call it straight from a tap, or the browser blocks the window. */
@@ -13,7 +15,7 @@ export function askDWallet(origin, request, signal) {
     const got = (e) => {
       if (e.source !== win || e.origin !== origin || e.data?.dsw !== 1) return;
       if (e.data.ready) win.postMessage({ dsw: 1, ask: { id, kind: 'social', request } }, origin);
-      else if (e.data.id === id) { if (e.data.ok) end(ok, e.data.record); else end(bad, new Error(WHY[e.data.error] || 'ÐWallet couldn’t do that.')); }
+      else if (e.data.id === id) { if (e.data.ok) end(ok, { record: e.data.record, txid: e.data.txid }); else end(bad, new Error(WHY[e.data.error] || 'ÐWallet couldn’t do that.')); }
     };
     const gone = setInterval(() => { if (win.closed) setTimeout(() => end(bad, new Error('refused')), 500); }, 500);
     signal?.addEventListener('abort', () => end(bad, new Error('stopped')));
@@ -28,9 +30,9 @@ export function goToOGWallet(origin, request) {
 }
 /** What OG Wallet sent back in the address, or null. Read once, then taken out of the address bar. */
 export function fromOGWallet() {
-  const q = new URLSearchParams(location.hash.slice(1)), rec = q.get('ogw_record'), no = q.get('ogw_declined');
+  const q = new URLSearchParams(location.hash.slice(1)), rec = q.get('ogw_record'), no = q.get('ogw_declined'), txid = q.get('ogw_txid');
   if (!rec && !no) return null;
   history.replaceState(null, '', location.pathname);
   if (no) return { refused: true };
-  try { return { record: JSON.parse(unb64(rec)) }; } catch { return { error: 'OG Wallet’s answer couldn’t be read. Try again.' }; }
+  try { return { record: unpack(rec), ...(txid ? { txid } : {}) }; } catch { return { error: 'OG Wallet’s answer couldn’t be read. Try again.' }; }
 }

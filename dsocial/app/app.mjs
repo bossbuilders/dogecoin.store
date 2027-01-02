@@ -9,6 +9,7 @@ import { deviceCode } from '../core/social.js';
 import { el, icon, seal, day } from './look.mjs';
 import { askDWallet, goToOGWallet, fromOGWallet } from './wallets.mjs';
 import { people, face, isId } from './person.mjs';
+import { recovery } from './recovery.mjs';
 import { hasSecret } from '../client/secret.mjs';
 
 const main = document.querySelector('main'), cfg = JSON.parse(main.dataset.config);
@@ -39,25 +40,33 @@ const pickWallet = (redraw) => el('div', { class: 'two', role: 'group', 'aria-la
 const other = () => (wallet === 'og' ? 'dw' : 'og');
 
 const P = people({ me, pool, core: W, show, btn, back, line });
+const V = recovery({ me, pool, rules: R, core: W, P, show, btn, back, line, facts, sheet, pickWallet, walletName: () => WALLETS[wallet], start: (q, kind, more) => ask(q, kind, more),
+  approve: (id, by) => ask(me.request({ id, by }), 'add'), home: () => (me.state === 'approved' ? home() : me.state === 'expired' ? approval('expired') : welcome()), THIS });
+let by = null, saved = false;                                     // the wallet this identity moved to, if it did, and whether helpers could bring it back
+const who = () => (me.id ? { id: me.id, ...(by ? { by } : {}) } : {});
 
 // ---------- asking the wallet ----------
 /** request: what to sign. done(record) checks and uses it. Remembered in this tab, because OG Wallet is a page away. */
-async function ask(request, kind) {
-  task = { kind, request };
+async function ask(request, kind, more = {}) {
+  task = { ...more, kind, request };
   sessionStorage.setItem('ds.task', JSON.stringify(task));
   if (wallet === 'og') return goToOGWallet(cfg.og, request);
   approval('waiting', { request });
   const mine = stop;
   try { await finish(await askDWallet(cfg.dw, request, mine.signal)); } catch (e) { if (!mine.signal.aborted) approval(e.message === 'refused' ? 'refused' : 'failed', { request, why: e.message }); }
 }
-async function finish(record) {
+async function finish({ record, txid }) {
   const t = task || JSON.parse(sessionStorage.getItem('ds.task') || 'null');
   if (!t) throw new Error('That answer doesn’t belong to a question from this page. Start again.');
+  if (t.kind in V.kinds) { await V.answered(t, record, txid); sessionStorage.removeItem('ds.task'); task = null; return; }
   approval('checking', t);
-  if (t.kind === 'add') await me.accept(record);
+  const id = typeof record?.id === 'string' ? record.id : '';
+  await pool.records([id], true);
+  const c = await pool.control(id), controller = c.moved ? c.controller : null;
+  if (t.kind === 'add') await me.accept(record, controller);
   else {
     const { type } = await R.checkValue(record, me.now());
-    if (type !== 'record' || record.action !== 'social.device.revoke' || record.dev !== t.request.dev || record.id !== me.id || await R.identity(record.by) !== me.id) throw new Error('That isn’t the removal this page asked for.');
+    if (type !== 'record' || record.action !== 'social.device.revoke' || record.dev !== t.request.dev || record.id !== me.id || (controller ? record.by !== controller : await R.identity(record.by) !== me.id)) throw new Error('That isn’t the removal this page asked for.');
   }
   sessionStorage.removeItem('ds.task');
   await spread(record, t);
@@ -71,17 +80,19 @@ async function spread(record, t) {
 }
 
 const code = (q) => { const s = el('span', { class: 'code' }, '…'); deviceCode(q.dev).then((c) => { s.textContent = c; }); return s; };
-function approval(state, { request = me.request(), why = '', have = 0, kind = task?.kind || 'add' } = {}) {
-  const name = WALLETS[wallet], add = kind === 'add', until = day(me.now() + (request.days || 0) * 86400), again = () => ask(request, kind);
+function approval(state, { request = me.request(who()), why = '', have = 0, kind = task?.kind || 'add' } = {}) {
+  const name = WALLETS[wallet], add = kind === 'add', other_ = V.kinds[kind], more = task, until = day(me.now() + (request.days || 0) * 86400), again = () => ask(request, kind, more || {});
   const swap = cfg[other()] ? [`Use ${WALLETS[other()]} instead`, () => { wallet = other(); localStorage.setItem('ds.wallet', wallet); again(); }] : null;
   const S = {
-    waiting: { h: `Waiting for ${name}`, p: 'Check that the code matches, then approve it there.', i: 'wallet', seal: 'wait', facts: [['Asks for', add ? `This ${THIS} to post, message and sign in as you` : 'Removing a device for good'], ['Comes from', cfg.site], ['Code', code(request)], ...(add ? [['Lasts until', until]] : [])], go: [`Open ${name}`, again], alt: swap },
+    waiting: other_ ? { h: `Waiting for ${name}`, p: 'Read what it says, then approve it there.', i: 'wallet', seal: 'wait', facts: [['Asks for', other_], ['Comes from', cfg.site]], go: [`Open ${name}`, again], alt: swap } : { h: `Waiting for ${name}`, p: 'Check that the code matches, then approve it there.', i: 'wallet', seal: 'wait', facts: [['Asks for', add ? `This ${THIS} to post, message and sign in as you` : 'Removing a device for good'], ['Comes from', cfg.site], ['Code', code(request)], ...(add ? [['Lasts until', until]] : [])], go: [`Open ${name}`, again], alt: swap },
     checking: { h: 'Checking the approval', p: 'Making sure it’s genuine, then giving it to the relays.', i: 'clock', seal: 'wait' },
     approved: { h: `This ${THIS} is approved`, p: 'It can speak for you now. It still can’t move any Dogecoin.', i: 'check', facts: [['Lasts until', me.approval ? day(me.approval.exp) : ''], ['On', cfg.site]], go: ['Continue', home] },
-    refused: { h: 'Nothing was approved', p: `${name} said no, or was closed. Nothing has changed.`, i: 'x', tone: 'err', facts: [['Meant to?', 'Try again, and read the request first'], ['Didn’t ask?', 'Saying no was right. You can close this']], go: ['Try again', again], alt: swap },
+    refused: { h: other_ ? 'Nothing was signed' : 'Nothing was approved', p: `${name} said no, or was closed. Nothing has changed.`, i: 'x', tone: 'err', facts: [['Meant to?', 'Try again, and read the request first'], ['Didn’t ask?', 'Saying no was right. You can close this']], go: ['Try again', again], alt: swap },
     failed: { h: 'That didn’t work', p: why, i: 'alert', tone: 'warn', go: ['Try again', again], alt: swap },
     unsent: { h: have ? 'One relay has it' : 'No relay answered', p: `Your approval is safe on this ${THIS}. It counts once two relays have it.`, i: 'clock', tone: 'warn', go: ['Try again', retrySpread], alt: ['Not now', home] },
-    expired: { h: `Approve this ${THIS} again`, p: 'Its approval ended. Approvals run out so that a lost phone can’t speak for you forever.', i: 'clock', tone: 'warn', facts: [['Still here', 'Your identity and your public posts'], ['Paused', 'Posting and messages from here']], go: [`Approve in ${name}`, () => ask(me.request(), 'add')], alt: swap && [`Use ${WALLETS[other()]}`, () => { wallet = other(); ask(me.request(), 'add'); }] },
+    expired: { h: `Approve this ${THIS} again`, p: 'Its approval ended. Approvals run out so that a lost phone can’t speak for you forever.', i: 'clock', tone: 'warn', facts: [['Still here', 'Your identity and your public posts'], ['Paused', 'Posting and messages from here']], go: [`Approve in ${name}`, () => ask(me.request(who()), 'add')], alt: swap && [`Use ${WALLETS[other()]}`, () => { wallet = other(); ask(me.request(who()), 'add'); }] },
+    moved: { h: 'Your identity moved to another wallet', p: `The old wallet approved this ${THIS}, so it can’t post or message until the new one does.`, i: 'wallet', tone: 'warn', facts: [['In charge', by ? `${by.slice(0, 5)}…${by.slice(-4)}` : 'Another wallet'], ['Wasn’t you?', saved ? 'Ask your helpers to bring your identity back' : 'Someone has your old wallet, and no helpers were chosen']],
+      go: ['Approve with the new wallet', () => ask(me.request(who()), 'add')], alt: saved ? ['This wasn’t me', () => V.recover(me.id)] : [`Erase ÐSocial from this ${THIS}`, signOut] },
     removed: { h: `This ${THIS} was removed`, p: 'Your wallet ended its approval for good. It can’t post or message as you.', i: 'device', tone: 'err', facts: [['You did it', 'You can add it again as a new device'], ['You didn’t', 'Someone may have your wallet. Check it now']], go: ['Add it as a new device', startOver], alt: [`Erase ÐSocial from this ${THIS}`, signOut] },
   }[state];
   show('approval', ['waiting', 'refused', 'failed'].includes(state) ? back(me.id ? home : welcome) : el('span'),
@@ -99,7 +110,7 @@ async function retrySpread() {
 function welcome() {
   show('welcome', el('div', { class: 'hero' }, seal(`ds1${'5c'.repeat(20)}`, 300), el('span', { class: 'mid big' }, 'Ð')),
     el('h1', {}, 'Your wallet is your account.'), el('p', { class: 'lead' }, 'One identity you own. It works the same on Dogecoin.Store and BossBuilders.ca.'),
-    el('div', { class: 'stack' }, btn('Create my identity', () => explain(false)), btn('I already have one', () => explain(true), 'ghost')));
+    el('div', { class: 'stack' }, btn('Create my identity', () => explain(false)), btn('I already have one', () => explain(true), 'ghost')), el('button', { type: 'button', class: 'link', onclick: () => V.recover() }, 'I lost my wallet'));
 }
 function explain(have) {
   show('explain', back(welcome), el('h1', {}, `Approve this ${THIS} once.`),
@@ -148,15 +159,21 @@ function home() {
   show('home', el('div', { class: 'who' }, who, hello, el('p', { class: 'id' }, me.id), net),
     el('p', { class: 'lead' }, 'Posts, messages and calls come next. Your identity is ready for them.'),
     el('button', { type: 'button', class: 'row', onclick: () => P.person(me.id, home) }, el('span', { class: 'gold' }, icon('person', 26)), el('span', { class: 'grow' }, 'Your profile', el('small', {}, 'What people see, on both sites')), icon('right', 20)),
-    el('button', { type: 'button', class: 'row', onclick: () => devices() }, el('span', { class: 'gold' }, icon('device', 26)), el('span', { class: 'grow' }, 'Your devices', el('small', {}, `This one is approved until ${day(me.approval.exp)}`)), icon('right', 20)));
+    el('button', { type: 'button', class: 'row', onclick: () => devices() }, el('span', { class: 'gold' }, icon('device', 26)), el('span', { class: 'grow' }, 'Your devices', el('small', {}, `This one is approved until ${day(me.approval.exp)}`)), icon('right', 20)),
+    el('button', { type: 'button', class: 'row', onclick: () => V.helpers() }, el('span', { class: 'gold' }, icon('people', 26)), el('span', { class: 'grow' }, 'Recovery helpers', el('small', {}, 'Who can bring you back if you lose your wallet')), icon('right', 20)),
+    el('button', { type: 'button', class: 'row', onclick: () => V.move() }, el('span', { class: 'gold' }, icon('wallet', 26)), el('span', { class: 'grow' }, 'Move to another wallet', el('small', {}, 'Keep your identity, change what controls it')), icon('right', 20)));
+  me.keep.get('writing').then((w) => w && hello.isConnected && net.after(el('button', { type: 'button', class: 'row', onclick: () => V.writing(w) }, el('span', { class: 'warn' }, icon('clock', 26)), el('span', { class: 'grow' }, 'Waiting for Dogecoin', el('small', {}, V.kinds[w.kind === 'recover' ? 'write' : w.kind])), icon('right', 20))));
   draw(); check();
   pool.flush(me).catch(() => {}).then(() => P.load(me.id)).then(() => { if (who.isConnected) draw(); });
 }
 /** Asks the relays how this device stands. A removal made elsewhere shows up here. */
 async function check() {
   if (!me.id) return;
-  const s = await pool.standing(me.id, me.dev);
-  if (s === 'removed') approval('removed'); else if (me.state === 'expired') approval('expired');
+  const s = await pool.standing(me.id, me.dev), c = await pool.control(me.id);
+  by = c.moved ? c.controller : null; saved = !!c.recovery;
+  const w = s === 'moved' && await me.keep.get('writing');        // that is what we were waiting for
+  if (w && await pool.fate(w.id, w.rec) === 'counts') await me.keep.del('writing');
+  if (s === 'removed' || s === 'moved') approval(s); else if (me.state === 'expired') approval('expired');
   else if (s === 'unknown' && pool.online) pool.put(me.approval);
 }
 
@@ -166,7 +183,7 @@ async function devices(said = '') {
     el('div', { class: 'card pad warnbox' }, el('span', { class: 'warn' }, icon('alert', 23)), el('div', {}, el('strong', {}, 'See one you don’t know?'), el('p', {}, 'Then someone has used your wallet. Remove it, and move your Dogecoin to a new wallet.'))),
     el('button', { type: 'button', class: 'link', onclick: askOut }, `Sign out on this ${THIS}`));
   await pool.records([me.id], true);
-  const recs = []; for (const r of pool.people.get(me.id)?.list || []) if (r.by === me.approval.by && await R.checkValue(r).catch(() => null)) recs.push(r);
+  const recs = []; for (const r of pool.people.get(me.id)?.list || []) if (r.by === (await pool.control(me.id)).controller && await R.checkValue(r).catch(() => null)) recs.push(r);
   const off = new Set(recs.filter((r) => r.action === 'social.device.revoke').map((r) => r.dev)), devs = new Map();
   for (const r of [me.approval, ...recs]) if (r.action === 'social.device.add' && !off.has(r.dev) && !(devs.get(r.dev)?.exp > r.exp)) devs.set(r.dev, r);
   const rows = await Promise.all([...devs.values()].sort((a, b) => (b.dev === me.dev) - (a.dev === me.dev) || b.ts - a.ts).map(async (r) => {
@@ -182,7 +199,7 @@ function askRemove(r, c) {
   sheet('Remove this device?', [el('p', { class: 'lead' }, `Code ${c}`), el('ul', { class: 'lines ruled' }, line('x', 'err', 'It can’t post, message or sign in as you again'), line('alert', 'warn', 'What is already on it stays on it. You can’t erase it from here'), line('check', 'ok', 'Free. Your wallet approves it once'))],
     (close) => [btn(`Approve in ${WALLETS[wallet]}`, (e) => {
       if (last === undefined) { e.target.disabled = true; find.then(() => { e.target.disabled = false; }); return; }
-      close(); ask({ v: 1, ask: 'social.device.revoke', id: me.id, dev: r.dev, last }, 'revoke');
+      close(); ask({ v: 1, ask: 'social.device.revoke', ...who(), dev: r.dev, last }, 'revoke');
     }, 'red'), btn('Keep it', close, 'ghost')]);
 }
 function askOut() {
@@ -197,16 +214,18 @@ async function startOver() { await signOut(); explain(true); }
   await me.load();
   const asked = new URLSearchParams(location.hash.slice(1)).get('p');
   signinAsked();
-  const came = fromOGWallet();
+  const came = fromOGWallet(), help = V.helpAsked();
   ready = await me.begin();
   pool.start();
   if (came) { const t = JSON.parse(sessionStorage.getItem('ds.task') || 'null'); task = t;
     if (came.refused) return approval('refused', t || {});
-    try { if (came.error) throw new Error(came.error); return await finish(came.record); } catch (e) { return approval('failed', { ...(t || {}), why: e.message }); }
+    try { if (came.error) throw new Error(came.error); return await finish(came); } catch (e) { return approval('failed', { ...(t || {}), why: e.message }); }
   }
+  if (help) return V.assist(help);
   if (await me.keep.get('spread')) return retrySpread();
+  if (me.state !== 'approved' && (await me.keep.get('writing') || await me.keep.get('plan'))) return V.recover();
   const start = () => { history.replaceState(null, '', location.pathname); if (me.state === 'approved') home(); else if (me.state === 'expired') approval('expired'); else welcome(); };
-  addEventListener('hashchange', () => { const id = new URLSearchParams(location.hash.slice(1)).get('p'); if (isId(id)) P.person(id, start); });
+  addEventListener('hashchange', () => { const q = V.helpAsked(); if (q) return V.assist(q); const id = new URLSearchParams(location.hash.slice(1)).get('p'); if (isId(id)) P.person(id, start); });
   if (isId(asked)) return P.person(asked, start);          // anyone may look, with or without an identity
   start();
 })().catch((e) => show('approval', el('h1', {}, 'ÐSocial couldn’t start'), el('p', { class: 'lead' }, e.name === 'InvalidStateError' || e.name === 'SecurityError' ? 'This browser isn’t letting the site save anything. Leave private browsing, then reload.' : 'Reload the page. If it happens again, try another browser.')));

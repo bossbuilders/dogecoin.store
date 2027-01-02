@@ -173,7 +173,7 @@ pub fn key(kind: u8, parts: &[&[u8]]) -> Vec<u8> {
 // T name                  a DRC-20 token            B owner name       a DRC-20 balance
 // H len name owner        someone holding it        X doginal          a DRC-20 transfer waiting to be sent
 // Y owner doginal         the same, by owner        D id               a Dune
-// n, m, h                 names: see names.rs
+// n, m, h                 names: see names.rs       r, i, q            recovery records: see idents.rs
 // N dune-number           its id                    C txid vout        Dunes on a coin
 // A owner txid vout       the same, by owner        S                  counters
 pub fn holder_key(tick: &[u8]) -> Vec<u8> {

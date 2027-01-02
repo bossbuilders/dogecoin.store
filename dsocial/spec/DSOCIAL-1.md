@@ -93,6 +93,12 @@ SHA-256 of `DSOCIAL-DROP:v1`, a newline, and the canonical drop.
 
 ## 4. Who controls an identity
 
+**On the chain** a record is a Doginal whose whole content is `{"p":"dsocial","rec":` + the canonical record + `}`, in one part
+or several. The first part holds at least `{"p":"dsocial","rec":{`, every part is in block 6,580,000 or later, and the
+transaction that completes it gives the record its place: block height, then place in the block. The miner's own
+transaction doesn't count. Who holds the Doginal doesn't matter. ÐAWG collects them (`/api/v1/social/records`) without
+checking signatures.
+
 Read `social.id.*` records for the identity from Dogecoin, in chain order. A record that doesn't count is passed over and
 changes nothing. At first the address the ID came from is in control.
 
@@ -104,8 +110,22 @@ changes nothing. At first the address the ID came from is in control.
   stops counting for `keep`, and a waiting list is cancelled.
 - After a recovery, one signed against an older `prev` no longer counts.
 
+Apps and websites don't read the chain themselves. They compare relays: a record is believed when two relays give the same one at
+the same height and place. Relays serve at most 1,000,000 characters of counted records for one identity; later ones are left out.
+
 The recovery list stays in force after a move. Someone who takes over an identity from another person should set a new
 list first and wait for it.
+
+**Asking a helper.** The owner sends the unsigned `recover` record. Before signing, the helper types a code that the owner reads to them
+by voice: PBKDF2-HMAC-SHA256 over the text that gets signed, salt `DSOCIAL-HELP:v1`, 600,000 rounds, 8 bytes, as a big-endian number
+modulo 10^12, twelve digits. A changed request has another code. It is long and slow to compute so that nobody can search for a
+changed request with the same code. The request never carries it, and the helper's screen never shows it. It shows that both
+see the same request, not who is calling.
+
+An app should start a recovery at the earliest `prev` allowed and ask about every device since, because anything later may be a thief's.
+
+**Before a move** the new wallet signs `DSOCIAL-MOVE:v1\n` + the canonical `{id, to, ts}`, and the old wallet refuses a move without it
+(at most a day old). It never goes on the chain. It keeps a mistyped address from losing an identity.
 
 Executive cards follow whoever holds the card. Their rules come with step 8 of the build plan.
 

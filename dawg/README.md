@@ -56,6 +56,17 @@ the holder's own key can point it somewhere. When a name goes to another address
   "not known" about names; they need a new folder.
 - Like token answers, names are refused while ÐAWG is behind: a name it calls free might have been taken since.
 
+## ÐSocial recovery records
+
+From block 6,580,000 on, ÐAWG keeps the records that say who can bring a ÐSocial identity back and which wallet it has moved to
+(`dsocial/spec/DSOCIAL-1.md`, section 4). They are public and hold no messages.
+
+- `/api/v1/social/records/ds1…`: one identity's records in chain order, each with its block `height`, `place` in the block and
+  the `record` exactly as written.
+- `/api/v1/social/records?from=BLOCK`: everybody's, from that block on. At most 100 at a time, with `next_cursor`.
+- **ÐAWG does not check the signatures.** Whoever asks has to, with one of the checkers in `dsocial/rules`.
+- A data folder that had passed block 6,580,000 before it got this version answers "not known"; it needs a new folder.
+
 ## Needs
 
 Dogecoin Core on the same computer with `server=1` and `txindex=1`, and Rust. Not pruned.

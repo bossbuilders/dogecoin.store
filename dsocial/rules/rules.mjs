@@ -267,9 +267,9 @@ export function rules(core) {
 
   /**
    * Who controls an identity, from its records on Dogecoin in chain order: entries = [{height, rec}], up to block `at`.
-   * Records that don't count are passed over.
+   * Records that don't count are passed over. counted(entry) hears each one that does.
    */
-  async function control(address, entries, at) {
+  async function control(address, entries, at, counted = () => {}) {
     const id = await identity(address);
     const s = { controller: address, tip: null, seq: 0, recovery: null, pending: null, kept: [] };
     const past = new Map([[null, { n: 0, seq: 0, kept: [] }]]);
@@ -277,7 +277,8 @@ export function rules(core) {
     const settle = (height) => {
       if (s.pending && height >= s.pending.from) { s.recovery = s.pending.addresses.length ? { addresses: s.pending.addresses, need: s.pending.need } : null; s.pending = null; }
     };
-    for (const { height, rec } of entries) {
+    for (const entry of entries) {
+      const { height, rec } = entry;
       if (height > at) break;
       const ok = await tried(rec);
       if (ok?.type !== 'record' || rec.id !== id || past.has(ok.id)) continue;
@@ -297,6 +298,7 @@ export function rules(core) {
       } else continue;
       s.tip = ok.id; s.seq = rec.seq;
       past.set(ok.id, { n: past.size, seq: rec.seq, kept: s.kept });
+      counted(entry);
     }
     settle(at);
     return { id, ...s };

@@ -142,6 +142,7 @@ export class Peer {
       if (!Array.isArray(a.ids) || !a.ids.length || !a.ids.every((x) => /^[0-9a-f]{64}-?$/.test(x)) || a.ids.at(-1) <= after) break;
       a.ids.forEach((x) => theirs.add(x)); after = a.ids.at(-1);
     }
+    if (this.moves !== this.relay.in.moves) { this.moves = this.relay.in.moves; this.refused.clear(); }      // a wallet moved, so the answer may differ now
     const lacks = (have, x) => !have.has(x) && !(x.endsWith('-') && have.has(x.slice(0, -1)));
     const get = [...theirs].filter((x) => lacks(mine, x) && !this.refused.has(x)).map((x) => x.slice(0, 64));
     const give = [...mine].filter((x) => lacks(theirs, x)).map((x) => x.slice(0, 64));

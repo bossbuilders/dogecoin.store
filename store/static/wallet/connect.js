@@ -75,16 +75,23 @@ async function init() {
   } else if (req.kind === 'social') {
     social = S.readRequest(req.request);
     if (!social) { $('#c-title').textContent = 'Not a valid request'; return; }
-    const site = req.origin.replace(/^https?:\/\//, ''), add = social.ask === 'social.device.add';
-    $('#c-title').textContent = add ? 'Approve this device' : 'Remove a device';
+    const site = req.origin.replace(/^https?:\/\//, ''), add = social.ask === 'social.device.add', w = S.words(social);
     row('Comes from', site);
-    row('Device code', await S.deviceCode(social.dev));
-    if (add) {
-      row('Asks for', 'Posting, messaging and signing in as you, from this browser on ' + site);
-      row('Lasts until', new Date(Date.now() + social.days * 86400000).toLocaleDateString(undefined, { dateStyle: 'long' }));
-      row('What it can’t do', 'Move your Dogecoin, change your recovery wallets or approve other devices.');
-      if (!social.id) { $('#c-social').classList.remove('hidden'); await whichAddress(); }
-    } else row('What it does', 'Shuts that device out for good. Anything it posted after its last genuine post stops counting. It doesn’t erase what is already on it.');
+    if (w) {
+      $('#c-title').textContent = w.title; $('#c-ok').textContent = w.go;
+      for (const [k, v] of w.rows) row(k, v);
+      if (w.warn) { $('#c-warn').textContent = w.warn; $('#c-warn').classList.remove('hidden'); }
+      if (social.ask === 'social.wallet.claim') { $('#c-social-t').textContent = 'Which address will control your identity?'; $('#c-social').classList.remove('hidden'); await whichAddress(); }
+    } else {
+      $('#c-title').textContent = add ? 'Approve this device' : 'Remove a device';
+      row('Device code', await S.deviceCode(social.dev));
+      if (add) {
+        row('Asks for', 'Posting, messaging and signing in as you, from this browser on ' + site);
+        row('Lasts until', new Date(Date.now() + social.days * 86400000).toLocaleDateString(undefined, { dateStyle: 'long' }));
+        row('What it can’t do', 'Move your Dogecoin, change your recovery wallets or approve other devices.');
+        if (!social.id) { $('#c-social').classList.remove('hidden'); await whichAddress(); }
+      } else row('What it does', 'Shuts that device out for good. Anything it posted after its last genuine post stops counting. It doesn’t erase what is already on it.');
+    }
   } else if (req.kind === 'link') {
     if (!LINK_RE.test(String(req.message || ''))) { $('#c-title').textContent = 'Not a valid request'; return; }
     $('#c-title').textContent = 'Use your Doginals in DogeWorld';
@@ -141,10 +148,9 @@ async function approve(open, btn) {
       return done({ ok: true, address: key.address, signature: await W.signMessage(key, req.message) }, 'Signed.');
     }
     if (req.kind === 'social') {
-      const fresh = await S.socialKey(keys.spend);
-      let key = $('#c-old').checked ? keys.spend : fresh;
-      if (social.id) for (const k of [fresh, keys.spend, keys.vault].filter(Boolean)) if (await S.identity(k.address) === social.id) key = k;
-      return done({ ok: true, record: await S.signDevice(key, social) }, social.ask === 'social.device.add' ? 'Approved.' : 'Removed.');
+      const r = await S.answer([await S.socialKey(keys.spend), keys.spend, keys.vault].filter(Boolean), social, { old: $('#c-old').checked });
+      if (r.writes) return done({ ok: true, ...await write(keys, r.record) }, S.words(social).done);
+      return done({ ok: true, record: r.record }, S.words(social)?.done || (social.ask === 'social.device.add' ? 'Approved.' : 'Removed.'));
     }
     if (req.kind === 'link') {
       const items = [];
@@ -157,6 +163,21 @@ async function approve(open, btn) {
     const r = await V.send(p.built.hex, p.own);
     return done({ ok: true, txid: r.txid }, 'Paid. You can close this window.');
   } catch (err) { msg(err.message || String(err), true); btn.disabled = false; }
+}
+// Writes a ÐSocial record on Dogecoin. A part the network didn't take is tried again before anything new is signed.
+let job = null;
+async function write(keys, record) {
+  const own = [keys.spend.address, keys.vault?.address].filter(Boolean);
+  job ||= { hexes: (await S.inscribe(keys.spend, (await V.coins(keys.spend.address)).coins, own.at(-1), record)).hexes, name: 'ÐSocial record', token: true, sent: 0, record };
+  msg('Sending it to Dogecoin…');
+  try {
+    const r = await V.inscribe(job.hexes, own, job.sent);
+    r.txids.forEach((t) => V.labelTx(t, 'ÐSocial identity')); V.note((n) => { delete n.inscribing; });
+    return { record: job.record, txid: r.txids.at(-1) };
+  } catch (e) {
+    if (e.refused && !job.sent) job = null; else { job.sent = e.sent ?? job.sent; if (job.sent) { const { record: _, ...rest } = job; V.note((n) => { n.inscribing = rest; }); } }
+    throw e;
+  }
 }
 function done(data, text) { msg(text); $('#c-auth').classList.add('hidden'); reply(data); }
 
