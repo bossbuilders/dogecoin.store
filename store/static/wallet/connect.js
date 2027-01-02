@@ -14,6 +14,7 @@ if (location.protocol === 'http:' && !/^(localhost|127\.0\.0\.1)$/.test(location
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
 const origins = JSON.parse(main.dataset.origins || '[]');
+const node = main.dataset.node || '';                        // the ÐSocial copy on this computer's own ÐNode: it may ask about devices, and nothing else
 const asker = window.opener;
 let req = null, social = null;
 history.replaceState(null, '', location.pathname);           // anything in the address is ignored
@@ -21,12 +22,12 @@ history.replaceState(null, '', location.pathname);           // anything in the 
 // Resolves with the first request from the opener, and only while it's on one of the store's own sites.
 function request() {
   return new Promise((resolve) => {
-    if (!asker || !origins.length) { resolve(null); return; }
-    const ready = () => { for (const o of origins) asker.postMessage({ dsw: 1, ready: 1 }, o); };
+    if (!asker || !(origins.length || node)) { resolve(null); return; }
+    const ready = () => { for (const o of node ? [...origins, node] : origins) asker.postMessage({ dsw: 1, ready: 1 }, o); };
     const end = (v) => { clearInterval(again); clearTimeout(late); removeEventListener('message', got); resolve(v); };
     const got = (e) => {
       const a = e.data?.dsw === 1 ? e.data.ask : null;
-      if (e.source !== asker || !origins.includes(e.origin) || !a || typeof a !== 'object') return;
+      if (e.source !== asker || !a || typeof a !== 'object' || !(origins.includes(e.origin) || (node && e.origin === node && a.kind === 'social'))) return;
       end({ ...a, origin: e.origin });
     };
     const again = setInterval(ready, 400), late = setTimeout(() => end(null), 10_000);
@@ -75,7 +76,7 @@ async function init() {
   } else if (req.kind === 'social') {
     social = S.readRequest(req.request);
     if (!social) { $('#c-title').textContent = 'Not a valid request'; return; }
-    const site = req.origin.replace(/^https?:\/\//, ''), add = social.ask === 'social.device.add';
+    const site = req.origin === node ? 'the ÐNode on this computer' : req.origin.replace(/^https?:\/\//, ''), add = social.ask === 'social.device.add';
     $('#c-title').textContent = add ? 'Approve this device' : 'Remove a device';
     row('Comes from', site);
     row('Device code', await S.deviceCode(social.dev));

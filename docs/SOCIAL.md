@@ -15,7 +15,8 @@ BossBuilders.ca's copy of the app (`scripts/copy_dsocial.sh` in that repository)
 **Who holds what.** The wallet signs the approval of each device and shows which address is used. The device's own signing
 key can't be read out of the browser by any page, and the app's host never sees the wallet's key. "Approved" appears only
 after two relays took the approval. The store serves the app's files and passes on nothing: a store that
-was broken into could still serve a bad app, so that much still depends on whoever runs it.
+was broken into could still serve a bad app, so that much still depends on whoever runs it. The signed copy on a person's own ÐNode
+doesn't have that problem: `docs/SOCIAL_RELEASES.md`.
 
 **Signing in to the store** (`store/socialid.py`). A person connects their identity to their account once, signed in with a
 wallet or email. After that any device the wallet approved can sign in, with no wallet open.

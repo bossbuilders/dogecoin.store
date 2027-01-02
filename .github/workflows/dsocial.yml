@@ -2,6 +2,7 @@
 name: ÐSocial rules (same answer everywhere)
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths: ['dsocial/**', 'world/src/**', 'store/dogecrypto.py', 'store/static/wallet/**', '.github/workflows/dsocial.yml']
@@ -27,3 +28,5 @@ jobs:
       - run: cargo build --release --manifest-path dsocial/rules/rust/Cargo.toml
       - name: Random questions, all three at once
         run: node dsocial/spec/fuzz.mjs 2000
+      - name: The app's release, built here (signers compare this fingerprint, docs/SOCIAL_RELEASES.md)
+        run: python3 dsocial/release/release.py pack | tee -a "$GITHUB_STEP_SUMMARY"

@@ -11,6 +11,7 @@ Everything here is **off until you open it** (Admin → Payments and settings). 
 | AI | `store/aimodels.py` | `test_dnode_compute.py` |
 | Accounts and money | `store/cloud.py` | `test_dnode_compute.py` |
 | ÐMedia media role | `store/network.py` (`media_nodes`), `MediaRole` in `dnode.py` | `test_dnode_identity.py` |
+| Signed ÐSocial app | `dsocial/release/`, `AppRole` in `dnode.py`, `docs/SOCIAL_RELEASES.md` | `test_social_release.py` |
 | ÐSocial relay role | `dsocial/relay/`, `RelayRole` in `dnode.py` | `dsocial_relay.test.mjs`, `test_dnode_identity.py` |
 
 ## Node owners
