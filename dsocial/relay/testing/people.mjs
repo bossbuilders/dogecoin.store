@@ -60,15 +60,15 @@ export class Person {
 
 /** Stands in for ÐAWG: a chain where a test decides what each block says. */
 export class Dogecoin {
-  static async start(t) {
-    const d = new Dogecoin(); d.blocks = [[]]; d.fork = 0; d.down = false;
+  static async start(t, base = 0) {          // base: the height of its first block
+    const d = new Dogecoin(); d.base = base; d.blocks = [[]]; d.fork = 0; d.down = false;
     d.http = http.createServer((q, a) => {
       const u = new URL(q.url, 'http://x'), end = (code, j) => { a.writeHead(code, { 'Content-Type': 'application/json' }); a.end(JSON.stringify(j)); };
       if (d.down) return end(503, { error: 'ÐAWG is 9 blocks behind' });
       const from = Number(u.searchParams.get('from') || 0), at = Number(u.searchParams.get('cursor') || 0);
-      const all = d.blocks.flatMap((b, height) => b.map((rec, i) => ({ height, place: i + 1, record: typeof rec === 'string' ? rec : canon(rec) })));
+      const all = d.blocks.flatMap((b, h) => b.map((rec, i) => ({ height: base + h, place: i + 1, record: typeof rec === 'string' ? rec : canon(rec) })));
       const list = u.searchParams.has('cursor') ? all.slice(at) : all.filter((r) => r.height >= from), skip = all.length - list.length;
-      end(200, { block_count: d.blocks.length, block_hash: `${d.blocks.length}:${d.fork}`, records: list.slice(0, 2), next_cursor: list.length > 2 ? String(skip + 2) : null });
+      end(200, { block_count: base + d.blocks.length, block_hash: `${d.blocks.length}:${d.fork}`, records: list.slice(0, 2), next_cursor: list.length > 2 ? String(skip + 2) : null });
     });
     await new Promise((ok) => d.http.listen(0, '127.0.0.1', ok));
     d.url = `http://127.0.0.1:${d.http.address().port}`;
@@ -76,7 +76,7 @@ export class Dogecoin {
     return d;
   }
   /** One block with these records. Returns its height. */
-  add(...records) { return this.blocks.push(records) - 1; }
+  add(...records) { return this.base + this.blocks.push(records) - 1; }
   wait(n) { for (let i = 0; i < n; i++) this.blocks.push([]); }
   drop(n) { this.blocks.splice(-n); this.fork++; }
 }

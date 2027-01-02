@@ -9,6 +9,7 @@ import { MemoryKeep } from '../../dsocial/client/keep.mjs';
 import { Me, x25519Public, b64u } from '../../dsocial/client/me.mjs';
 import * as S from '../../store/static/wallet/social.js';
 import { Pool } from '../../dsocial/client/pool.mjs';
+import { startOf, spoken, FIRST_RECORD } from '../../dsocial/client/chain.mjs';
 import * as Profile from '../../dsocial/client/profile.mjs';
 import { hasSecret } from '../../dsocial/client/secret.mjs';
 import { Person, Device, Dogecoin, eid, now, until } from '../../dsocial/relay/testing/people.mjs';
@@ -185,4 +186,67 @@ test('an identity that moved: believed when two relays read it on Dogecoin, and 
   const fromNew = await who.approve(d2); who.wallet = old; const fromOld = await who.approve(d2);
   await assert.rejects(me.accept(fromNew), /wrong wallet/); await assert.rejects(me.accept(fromOld, next.address), /moved to another wallet/);
   await me.accept(fromNew, next.address); assert.equal(me.id, who.id);
+});
+
+test('a thief moves an identity, and two of three helpers bring it back from the beginning', async (t) => {
+  const d = await Dogecoin.start(t, FIRST_RECORD), all = [];
+  for (let i = 0; i < 3; i++) { const r = new Relay({ dir: ':memory:', limits: EASY, dawg: d.url }); r.port = await r.listen(0); r.url = `ws://127.0.0.1:${r.port}/dsocial`; await r.chain.turn; clearTimeout(r.chain.timer); all.push(r); t.after(() => r.stop()); }
+  const p = pool(t, all), who = await Person.make(), id = who.id, key = who.wallet, fresh = await W.generateKey(), bad = await W.generateKey(), helpers = await Promise.all([1, 2, 3].map(() => W.generateKey())), lost = await Device.make();
+  const read = async () => { for (const r of all) await r.chain.read(); }, now_ = async () => { await p.records([id], true); return p.control(id); };
+  const ask = (q, ...keys) => S.answer(keys, S.readRequest({ v: 1, id, ...q }));
+  const mine = await who.post('mine'); for (const x of [who.approval, mine]) await p.put(x);
+
+  // choosing helpers, as the app asks and the wallet signs
+  const c0 = await now_(); assert.deepEqual([c0.tip, c0.seq, c0.recovery, c0.sure], [null, 0, null, true]);
+  const list = (await ask({ ask: 'social.id.recovery', by: key.address, seq: 1, prev: null, addresses: helpers.map((h) => h.address).sort(), need: 2 }, key)); assert.ok(list.writes);
+  assert.equal(await p.fate(id, list.record), 'wait');
+  d.add(list.record); assert.equal(await p.fate(id, list.record), 'wait'); await read(); assert.equal(await p.fate(id, list.record), 'counts');
+
+  // the thief has the wallet: approves a device, moves the identity and leaves the owner's posts behind
+  const { record: taken } = await ask({ ask: 'social.device.add', dev: lost.dev, msg: lost.msg, days: 30 }, key); await p.put(taken); await p.put(await lost.event(id, 'post', { text: 'send me Dogecoin' }));
+  const claimOf = async (k) => (await S.answer([k, k], S.readRequest({ v: 1, ask: 'social.wallet.claim', id }))).record, c1 = await now_();
+  const move = { ask: 'social.id.rotate', by: key.address, seq: 2, prev: c1.tip, keep: [] };
+  await assert.rejects(ask({ ...move, claim: { ...await claimOf(bad), to: fresh.address } }, key), /new wallet’s signature/);
+  await assert.rejects(ask({ ...move, claim: await claimOf(bad) }, fresh), /doesn’t control/);
+  const gone = (await ask({ ...move, claim: await claimOf(bad) }, key)).record; d.add(gone); await read();
+  const c2 = await now_(); assert.equal(c2.controller, bad.address); assert.equal((await p.get({ kinds: ['post'] })).items.length, 0);
+
+  // the owner: every device since the beginning is listed, also the thief's
+  const from = await startOf(R, c2.counted, c2.first); assert.deepEqual(from, { prev: null, seq: 1, wallets: [key.address, bad.address] });
+  const { list: devs, answered } = await p.devices(id, from.wallets); assert.equal(answered, 3);
+  assert.deepEqual(devs.map((x) => x.dev).sort(), [who.phone.dev, lost.dev].sort());
+  const own = devs.find((x) => x.dev === who.phone.dev); assert.equal(own.last, await eid(mine));
+  const q = { id, prev: from.prev, seq: from.seq, to: (await claimOf(fresh)).to, keep: [{ dev: own.dev, last: own.last }], ts: now() }, base = { v: 1, action: 'social.id.recover', ...q };
+
+  // the code belongs to exactly this request
+  const code = await spoken(R, base); assert.match(code, /^\d{12}$/); assert.equal(await spoken(R, { ...base, sigs: [] }), code); assert.notEqual(await spoken(R, { ...base, to: bad.address }), code);
+  const signs = await Promise.all(helpers.slice(0, 2).map((h) => ask({ ask: 'social.id.recover', ...q, helpers: c2.recovery.addresses }, h)));
+  await assert.rejects(ask({ ask: 'social.id.recover', ...q, helpers: c2.recovery.addresses }, bad), /isn’t one of the helpers/);
+  const sigs = signs.map((s) => s.record).sort((a, b) => (a.by < b.by ? -1 : 1)), rec = { ...base, sigs };
+  assert.equal(await p.fate(id, { ...rec, sigs: sigs.slice(0, 1) }), 'lost');              // one isn't enough
+  d.add(await (async () => { const r = { v: 1, id, ts: now(), action: 'social.id.recovery', seq: 3, prev: c2.tip, by: bad.address, addresses: [], need: 0 }; return { ...r, sig: await W.signMessage(bad, R.recordText(r)) }; })()); await read();
+  assert.equal(await p.fate(id, rec), 'wait');                                              // the thief clearing the list changes nothing for a week
+  const w = await ask({ ask: 'social.id.write', rec }, fresh); assert.ok(w.writes); assert.deepEqual(w.record, rec);
+  d.add(w.record); await read(); assert.equal(await p.fate(id, rec), 'counts');
+  const c3 = await now_(); assert.deepEqual([c3.controller, c3.pending, c3.recovery.need], [fresh.address, null, 2]);
+  assert.deepEqual((await p.get({ kinds: ['post'] })).items.map((e) => e.item.body.text), ['mine']);
+  assert.equal(await p.fate(id, (await ask({ ...move, seq: 3, prev: c2.tip, claim: await claimOf(fresh) }, key)).record), 'lost');      // the old wallet can write, but nothing counts
+
+  // this browser is approved by the wallet it moved to
+  const me = await new Me({ keep: new MemoryKeep(), rules: R }).load(); await me.begin();
+  const a = (await S.answer([await W.generateKey(), fresh], S.readRequest(me.request({ id, by: fresh.address })))).record; await me.accept(a, fresh.address);
+  await p.put(a); assert.equal(await p.standing(id, me.dev), 'approved');
+});
+
+test('what a wallet is asked about an identity is read strictly, and written small', async () => {
+  const a = (await Promise.all([1, 2].map(async () => (await W.generateKey()).address))).sort(), by = (await W.generateKey()).address, id = await S.identity(by), q = { v: 1, ask: 'social.id.recovery', id, by, seq: 1, prev: null, addresses: a, need: 1 };
+  assert.ok(S.readRequest(q));
+  for (const x of [{ by: undefined }, { seq: 2 }, { prev: 'a'.repeat(64) }, { addresses: [...a].reverse() }, { addresses: [a[0], a[0]] }, { addresses: [] }, { need: 0 }, { need: 3 }, { addresses: ['<b>', a[0]] }, { id: undefined }]) assert.equal(S.readRequest({ ...q, ...x }), null, JSON.stringify(x));
+  const w = S.words(S.readRequest(q)); assert.match(w.warn, /alone,/); assert.match(JSON.stringify(w.rows), /Dogecoin network/);
+  const key = await W.generateKey(), utxos = [{ txid: 'cd'.repeat(32), vout: 1, koinu: '300000000', confirmations: 9, inscriptions: false, dunes: false }];
+  const full = { v: 1, action: 'social.id.recover', id, ts: now(), seq: 1, prev: null, to: by, keep: await Promise.all(Array.from({ length: 16 }, async () => ({ dev: (await Device.make()).dev, last: 'a'.repeat(64) }))), sigs: await Promise.all(Array.from({ length: 15 }, async () => { const k = await W.generateKey(); return { by: k.address, sig: await W.signMessage(k, 'x') }; })) };
+  full.keep.sort((x, y) => (x.dev < y.dev ? -1 : 1)); full.sigs.sort((x, y) => (x.by < y.by ? -1 : 1));
+  const big = S.readRequest({ v: 1, ask: 'social.id.write', id, rec: full }), built = await S.inscribe(key, utxos, key.address, big.rec); assert.ok(built.hexes.length < 10, built.hexes.length);
+  assert.equal(built.fee, S.cost(big).fee);
+  for (const m of ['DSOCIAL-MOVE:v1\n{}', 'DOGE-ACTION:v1\n{"action":"social.id.rotate"}']) assert.ok(S.isSocial(m));
 });

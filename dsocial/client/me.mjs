@@ -61,8 +61,8 @@ export class Me {
     this.device = device;
     return this.request();
   }
-  /** What the wallet is asked. The wallet writes the record itself, and shows the person what it says. */
-  request(days = DAYS) { return { v: 1, ask: 'social.device.add', dev: this.device.dev, msg: this.device.msg, days, ...(this.id ? { id: this.id } : {}) }; }
+  /** What the wallet is asked. The wallet writes the record itself, and shows the person what it says. who: {id, by} once another wallet controls the identity. */
+  request(who = this.id ? { id: this.id } : {}, days = DAYS) { return { v: 1, ask: 'social.device.add', dev: this.device.dev, msg: this.device.msg, days, ...who }; }
 
   /** Takes the wallet's answer. It must be a true approval of this very device, whatever brought it here. controller: the wallet the identity moved to, if it did. */
   async accept(record, controller = null) {

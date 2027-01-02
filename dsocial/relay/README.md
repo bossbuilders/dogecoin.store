@@ -49,6 +49,7 @@ the same number, and `no` with a reason if it was refused. Items follow `dsocial
 | `get` | any of `authors`, `kinds`, `re`, `place`, `since`, `until`; `limit`, `before: {ts, id}`, `current`, `heads` | `items`, newest first, and `more` |
 | `sub`, `unsub` | the same filter; `of` | then `{"t":"event","q":…,"item":…}` as they arrive |
 | `records` | `ids` of identities | `items`: the approvals and removals of the wallet in control. `chain`: below. `left`: how many of the last `ids` didn't fit, to ask again |
+| `past` | `id` | `items`: every approval and removal we have for it, also by earlier wallets. `last`: each device's newest event, without its body. For moving an identity or bringing it back |
 | `peers` | | signed notices of other relays from the last 7 days |
 | `auth` | `id`, `dev`, `ts`, `sig` over `DSOCIAL-AUTH:v1`, a newline, and canonical `{relay, nonce, ts, id, dev}` | `ok` |
 | `box`* | `salt`, or with `shut: true` | the mailbox's name |

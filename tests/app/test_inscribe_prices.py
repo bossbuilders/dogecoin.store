@@ -174,3 +174,22 @@ def test_admin_shows_the_record_and_refuses_a_mistyped_price(app, shop, client):
             shop.set(inscribe_30_doge=bad)
     with app.app_context():
         assert settings.get("inscribe_30_doge") == "1.5"
+
+
+def test_social_recovery_records_pay_only_the_network(app, shop):
+    from store import actionfees
+    sig, who, to = "A" * 87 + "=", "D" + "a" * 33, "D" + "b" * 33
+    base = {"v": 1, "action": "social.id.recovery", "id": "ds1" + "0" * 40, "ts": 1, "seq": 1, "prev": None, "by": who, "sig": sig}
+    good = {**base, "addresses": [to], "need": 1}
+    text = lambda rec, **more: json.dumps({"p": "dsocial", "rec": rec, **more}, separators=(",", ":"))
+    made = build({"text": text(good), "type": "application/json"}, {"text": text({**good, "addresses": ["buy my coin, it is great"]}), "type": "application/json"})
+    shop.set(fee_address=made["store"], inscribe_30_doge="1.5")
+    r = shop.send(made["made"][0], made["own"], notice=None)
+    assert r.status_code == 200, r.json
+    r = shop.send(made["made"][1], made["own"], notice=None)                     # someone's own words pay like everything else
+    assert r.status_code == 400 and r.json["refused"]
+    free = lambda rec, **more: actionfees.is_social_record("application/json", text(rec, **more).encode())
+    assert free(good) and free({k: v for k, v in {**good, "action": "social.id.rotate", "to": to, "keep": [{"dev": "x" * 87, "last": "a" * 64}]}.items() if k not in ("addresses", "need")})
+    for bad in ({**good, "note": "x"}, {**good, "action": "store.sale"}, {**good, "action": ["x"]}, {**good, "addresses": ["x" * 91]}, {**good, "addresses": [[["x"]]]}, {**good, "addresses": [to] * 17}, []):
+        assert not free(bad)
+    assert not free(good, x=1) and not actionfees.is_social_record("text/plain", text(good).encode())

@@ -397,7 +397,7 @@ def api_inscribe():
             return jsonify(ok=False, refused=True, error="The price of an inscription has changed. Nothing was sent. Reload ÐWallet and try again."), 400
         notice = body.get("notice") if isinstance(body.get("notice"), dict) else {}
         version, lang = notice.get("version"), notice.get("lang")
-        if old or actionfees.is_token_transfer(ctype, data):
+        if old or actionfees.is_token_transfer(ctype, data) or actionfees.is_social_record(ctype, data):
             version = lang = ""
         elif version != actionfees.INSCRIBE_NOTICE or lang not in ("fr", "en"):
             return jsonify(ok=False, refused=True, error="Read and tick the warning first. Nothing was sent. If you don't see it, reload ÐWallet."), 400

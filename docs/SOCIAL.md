@@ -32,5 +32,11 @@ wallet or email. After that any device the wallet approved can sign in, with no 
 both sites show the same one. Photos are redrawn small in the browser, which drops where and when they were taken. The app
 refuses to sign anything that contains a private key. `/social/#p=<identity>` opens someone's page, also without an identity.
 
+**Getting an identity back** (`dsocial/app/recovery.mjs`, `dsocial/client/chain.mjs`). People can choose up to 15 helpers' addresses, move to another
+wallet, and come back after losing theirs. The wallets write these records to Dogecoin, and pay only the network's fee: the
+store adds no inscription price (`actionfees.is_social_record`). Nothing is called done until two relays have read it. Records count from block
+6,580,000, and the app offers nothing of this before. After a move, posts that were not kept are erased from relays in 60 days.
+
 **Trying it here.** `node tests/e2e/dsocial_identity.mjs` starts the store and three relays on one computer and makes an
 identity in a phone-size browser. Add `--boss PATH_TO_bossbuilders-source` to try OG Wallet as well.
+`node tests/e2e/dsocial_recovery.mjs --boss PATH` tries recovery with both wallets on a made-up Dogecoin.

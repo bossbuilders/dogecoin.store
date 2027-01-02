@@ -296,6 +296,13 @@ const FRAMES = {
     for (let take = m.ids.length; ; take = Math.ceil(take / 2)) { n = take; text = this.recordsOf(m.ids.slice(0, n)); if (text.length < 2_000_000 || n === 1) break; }
     c.say(`{"t":"re","q":${m.q},"left":${m.ids.length - n},${text}}`);
   } },
+  /** For moving an identity or bringing it back: every approval and removal we have, also by earlier wallets, and each device's newest event. */
+  past: { cost: 5, run(c, m, re, no) {
+    if (!isId(m.id)) return no('shape');
+    const items = this.store.all('SELECT item FROM records WHERE id=? ORDER BY ts DESC LIMIT 1000', m.id).map((r) => r.item);
+    const last = this.store.all('SELECT head,sig FROM (SELECT head,sig,dev,ts,row_number() OVER (PARTITION BY dev ORDER BY seq DESC, eid) n FROM events WHERE id=?) WHERE n=1 ORDER BY ts DESC LIMIT 1000', m.id).map((e) => `{"head":${e.head},"sig":"${e.sig}"}`);
+    c.say(`{"t":"re","q":${m.q},"items":[${items.join()}],"last":[${last.join()}]}`);
+  } },
   peers: { run(c, m) {
     const now = this.clock(), seen = new Map();
     for (const e of this.store.all("SELECT dev,head,sig,body FROM events WHERE kind='relay' AND live=1 AND ts>? AND body IS NOT NULL ORDER BY ts DESC, eid LIMIT 1000", now - 604800)) {

@@ -137,13 +137,47 @@ export class Pool {
    */
   async control(id) {
     const p = this.people.get(id);
-    if (!p) return { controller: null, kept: [], moved: false, sure: false };
+    if (!p) return { controller: null, kept: [], counted: [], moved: false, sure: false };
     if (p.control) return p.control;
     const said = agreed([...(p.chains?.values() || [])]), c = said && await controlOf(this.rules, id, said.entries, said.at);
-    if (c) return (p.control = { ...c, moved: c.controller !== c.first, sure: true });
+    if (c) return (p.control = { ...c, at: said.at, moved: c.controller !== c.first, sure: true });
     let controller = null;
     for (const r of p.list) if (typeof r.by === 'string' && await this.rules.identity(r.by).catch(() => null) === id) { controller = r.by; break; }
-    return (p.control = { controller, kept: [], moved: false, sure: !!said });
+    return (p.control = { controller, first: controller, tip: null, seq: 0, recovery: null, pending: null, kept: [], counted: [], at: said?.at, moved: false, sure: !!said });
+  }
+  /**
+   * What became of a record that was sent to Dogecoin: 'counts', 'wait' (not read yet, or too few relays say), or 'lost': something else
+   * got there first, so it can't count any more. Before sending, 'wait' means it would count if it came next.
+   */
+  async fate(id, rec) {
+    await this.records([id], true);
+    const c = await this.control(id), same = canon(rec);
+    if (!c.sure) return 'wait';
+    if (c.counted.some((e) => canon(e.rec) === same)) return 'counts';
+    const next = await controlOf(this.rules, id, [...c.counted, { height: c.at, place: 0, rec }], c.at);
+    return next?.counted.some((e) => canon(e.rec) === same) ? 'wait' : 'lost';
+  }
+
+  /**
+   * Every device these wallets approved for an identity, also when another wallet is in control now: [{dev, by, ts, exp, removed, last, seen}].
+   * last: its newest genuine event, which a move names to keep its posts. seen: when that was. Removed ones have the last their removal named.
+   */
+  async devices(id, wallets) {
+    const all = await Promise.all(this.lines.map((l) => l.ask('past', { id }))), recs = new Map(), heads = new Map(), devs = new Map();
+    for (const a of all) {
+      for (const r of (Array.isArray(a.items) ? a.items : []).slice(0, 1000)) if (r?.id === id && wallets.includes(r.by) && await this.rules.checkValue(freeze(r)).catch(() => null)) recs.set(canon(r), r);
+      for (const e of (Array.isArray(a.last) ? a.last : []).slice(0, 1000)) { const ok = e?.head?.id === id && await this.rules.checkValue(freeze(e)).catch(() => null); if (ok) heads.set(ok.id, e.head); }
+    }
+    for (const r of recs.values()) if (r.action === 'social.device.add') {
+      const d = devs.get(r.dev) || { dev: r.dev, by: r.by, ts: r.ts, exp: 0, removed: false, last: null, seen: null, adds: [] };
+      d.ts = Math.min(d.ts, r.ts); d.exp = Math.max(d.exp, r.exp); d.adds.push(r); devs.set(r.dev, d);
+    }
+    for (const r of recs.values()) { const d = devs.get(r.dev); if (d && r.action === 'social.device.revoke') { d.removed = true; d.last = r.last; d.seen = heads.get(r.last)?.ts ?? null; } }
+    for (const d of devs.values()) {
+      if (!d.removed) for (const [eid, h] of heads) if (h.dev === d.dev && (!d.seq || h.seq > d.seq) && d.adds.some((a) => h.ts >= a.ts - 600 && h.ts <= a.exp)) Object.assign(d, { last: eid, seen: h.ts, seq: h.seq });
+      delete d.adds; delete d.seq;
+    }
+    return { list: [...devs.values()].sort((a, b) => (b.seen ?? b.ts) - (a.seen ?? a.ts)), answered: all.filter((a) => a.items).length };
   }
 
   /** Out of these events, the ones that are truly from the people they name. Returns {id, item, from}. */

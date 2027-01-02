@@ -6,6 +6,7 @@ pays at least the fee to the right address, and marks the request paid. The acti
 (for example the plot changed hands), the paid fee stays usable for a retry of the same action.
 """
 import json
+import re
 import secrets
 
 from . import money, settings
@@ -65,6 +66,8 @@ def inscribe_least(content_type, data, chain_bytes):
     wallet knows exactly and we only nearly, so it gets some room. Parts of bigger files, and the manifest that lists them, pay per part."""
     if not address():
         return 0
+    if is_social_record(content_type, data):
+        return 0
     if is_part(content_type, data):
         return fee_koinu("inscribe")
     price = next((k for most, k in inscribe_prices() if len(data) <= most), 0)
@@ -82,6 +85,29 @@ def is_part(content_type, data):
 def is_token_transfer(content_type, data):
     j = _json(data) if content_type.startswith("text/plain") else None
     return bool(j) and j.get("p") == "drc-20" and j.get("op") == "transfer"
+
+
+def is_social_record(content_type, data):
+    """Who may bring a ÐSocial identity back, or which wallet it moved to (dsocial/spec/DSOCIAL-1.md). Only the network's own fee: people
+    must be able to get their identity back. Nothing a person wrote is in it, so the inscription warning doesn't apply either."""
+    j = _json(data) if content_type == "application/json" and len(data) <= 12_000 else None
+    rec = j.get("rec") if j and j.keys() == {"p", "rec"} and j["p"] == "dsocial" else None
+    return isinstance(rec, dict) and rec.keys() == SOCIAL.get(rec.get("action") if isinstance(rec.get("action"), str) else None) and all(
+        _plain(v) for v in rec.values())
+
+
+_ID = {"v", "action", "id", "ts", "seq", "prev"}
+SOCIAL = {"social.id.recovery": _ID | {"by", "sig", "addresses", "need"}, "social.id.rotate": _ID | {"by", "sig", "to", "keep"}, "social.id.recover": _ID | {"sigs", "to", "keep"}}
+
+
+def _plain(v, deep=2):
+    if isinstance(v, str):
+        return len(v) <= 90 and re.fullmatch(r"[A-Za-z0-9+/=_.-]*", v) is not None
+    if isinstance(v, list):
+        return deep > 0 and len(v) <= 16 and all(_plain(x, deep - 1) for x in v)
+    if isinstance(v, dict):
+        return deep > 0 and v.keys() in ({"dev", "last"}, {"by", "sig"}) and all(_plain(x, 0) for x in v.values())
+    return v is None or type(v) is int
 
 
 def _json(data):

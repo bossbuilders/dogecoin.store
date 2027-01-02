@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FILES = {"core/core.js": "store/static/wallet/core.js", "core/social.js": "store/static/wallet/social.js",
          "core/vendor/noble-secp256k1.esm.js": "store/static/wallet/vendor/noble-secp256k1.esm.js", "core/vendor/ripemd160.js": "store/static/wallet/vendor/ripemd160.js",
          "rules/rules.mjs": "dsocial/rules/rules.mjs", **{f"client/{n}": f"dsocial/client/{n}" for n in ("chain.mjs", "keep.mjs", "me.mjs", "pool.mjs", "profile.mjs", "secret.mjs")},
-         **{f"app/{n}": f"dsocial/app/{n}" for n in ("app.mjs", "app.css", "look.mjs", "person.mjs", "wallets.mjs")}}
+         **{f"app/{n}": f"dsocial/app/{n}" for n in ("app.mjs", "app.css", "look.mjs", "person.mjs", "recovery.mjs", "wallets.mjs")}}
 RELAY = re.compile(r"wss://[a-z0-9.-]+(:\d{1,5})?/[A-Za-z0-9/_-]*")
 LOCAL = re.compile(r"ws://127\.0\.0\.1:\d{1,5}/[A-Za-z0-9/_-]*")
 
