@@ -11,6 +11,7 @@ Everything here is **off until you open it** (Admin → Payments and settings). 
 | AI | `store/aimodels.py` | `test_dnode_compute.py` |
 | Accounts and money | `store/cloud.py` | `test_dnode_compute.py` |
 | ÐMedia media role | `store/network.py` (`media_nodes`), `MediaRole` in `dnode.py` | `test_dnode_identity.py` |
+| ÐSocial relay role | `dsocial/relay/`, `RelayRole` in `dnode.py` | `dsocial_relay.test.mjs`, `test_dnode_identity.py` |
 
 ## Node owners
 ```
@@ -53,6 +54,16 @@ python3 ~/.dnode/dnode.py media --dmedia ~/dmedia --public-url wss://<name>/v1/s
   It is signed with `Dnode-Media-Members-v1\n` + text, so the public list can't stand in for it.
 - Coordinators keep the last good list on disk (`~/.dnode/media-nodes.json`), so a takeover works while the store is offline.
 - HTTPS certificates are in public logs: use a host name that doesn't point back to the owner, on a wildcard certificate.
+
+## ÐSocial relay role
+A node can run an ÐSocial relay (`dsocial/relay/README.md`). It's off by default, unpaid, and needs Node.js 22.13 or newer.
+```
+python3 ~/.dnode/dnode.py relay --code ~/dogecoin.store --peer wss://<relay>/dsocial     # a home node. Says what it means
+#   the same line again with --accept-risks sets it up. Add --url wss://<your domain>/dsocial for a public relay
+python3 ~/.dnode/dnode.py share --relay yes --storage 20 --bandwidth 50                   # then the agent starts and watches it
+```
+- The relay makes its own key in `~/.dnode/relay`. It doesn't get `node.key`, and never asks for a wallet key.
+- It keeps its copy in that folder, at most `--storage` GB (5 if not set), and sends at most `--bandwidth` GB a day (20).
 
 ## More hubs
 On another server run `deploy/network/hub.mjs` behind HTTPS with `NETWORK_HUB_ID=hub2`, `NETWORK_HUB_REMOTE=1`,

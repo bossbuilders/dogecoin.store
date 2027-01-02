@@ -1,10 +1,11 @@
 """Customer accounts: email/password, Dogecoin wallet sign-in (challenge-response), orders, refunds."""
 import re
 import secrets
+from urllib.parse import urlencode
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 
-from .. import ogwallet, orders
+from .. import ogwallet, orders, socialid
 from ..db import execute, now, query, transaction
 from ..doge import build_action_message, is_address, is_p2pkh, verify_message
 from ..security import (AGREE_ERROR, agreed, audit, current_user, hash_password, local_path, login_required, login_user, logout_user, password_problem, signing_domain,
@@ -139,6 +140,9 @@ def wallet_challenge():
         abort(400)
     if purpose == "link" and not current_user():
         abort(403)
+    if purpose == "link" and session.get("social"):       # a phone that is lost and later removed must not leave a way back in
+        flash("Sign in with your email and password to link a wallet. A device can't do that.", "err")
+        return redirect(url_for("account.home"))
     if not is_p2pkh(address):
         flash("That isn't a Dogecoin wallet address. It starts with D.", "err")
         return redirect(url_for("account.login" if purpose == "login" else "account.home"))
@@ -179,6 +183,113 @@ def wallet_verify():
     return redirect(url)
 
 
+# ---------- sign-in with a ÐSocial device (socialid.py) ----------
+# The app is on its own address. We send the person there with a one-time number, and it sends them back to social_back with
+# the device's answer in the #fragment. The app only returns answers to this site, and an answer fits only the browser that asked.
+
+@bp.get("/social")
+def social_start():
+    from .social import origin
+    app_at = origin()
+    if not app_at:
+        abort(404)
+    link = request.args.get("do") == "link"
+    if link and not current_user():
+        return redirect(url_for("account.login"))
+    rate_limit("social_signin")
+    nonce, t = secrets.token_hex(16), now()
+    execute("INSERT INTO wallet_challenges(nonce, address, message, purpose, created_at, expires_at) VALUES (?,?,?,?,?,?)",
+            (nonce, "", signing_domain(), "social_link" if link else "social_login", t, t + 2 * CHALLENGE_TTL))
+    session["social_nonce"], session["social_next"] = nonce, _safe_next("")
+    return redirect(f"{app_at}/social/#" + urlencode({"signin": signing_domain(), "n": nonce}))
+
+
+@bp.get("/social/back")
+def social_back():
+    return render_template("account/social_back.html")
+
+
+@bp.post("/social/finish")
+def social_finish():
+    from ..db import get_db
+    from .social import origin, relays
+    rate_limit("login", "social")
+    nonce, nxt = session.pop("social_nonce", None), session.pop("social_next", "")
+    stop = lambda why, link=False: (flash(why, "err"), redirect(url_for("account.home" if link else "account.login")))[1]
+    con = get_db()
+    with transaction(con):
+        ch = con.execute("UPDATE wallet_challenges SET used_at=? WHERE nonce=? AND used_at IS NULL AND expires_at>=? AND purpose LIKE 'social_%'"
+                         " RETURNING message, purpose", (now(), nonce or "", now())).fetchone()
+    if not ch or not origin():
+        return stop("That sign-in request expired. Start again.")
+    link = ch["purpose"] == "social_link"
+    try:
+        who = socialid.proven(request.form.get("answer") or "", ch["message"], nonce)
+    except socialid.No as e:
+        return stop(str(e), link)
+    how = socialid.standing(who["id"], who["dev"], relays())
+    if how != "ok":
+        return stop("That device was removed by its wallet." if how == "removed" else
+                    "Too few relays answered, so we couldn't check that the device wasn't removed. Try again in a minute, or sign in another way.", link)
+    if link:
+        return _social_link(who["id"])
+    u = socialid.user_of(who["id"])
+    if not u:
+        session["social_pending"] = {"id": who["id"], "until": now() + 1800}
+        flash("Your ÐSocial identity isn't connected to an account here yet. Sign in once with your wallet or email, then connect it on your account page.", "ok")
+        return redirect(url_for("account.login"))
+    if not u["is_active"]:
+        return stop("This account is disabled.")
+    if u["role"] in ("admin", "staff"):
+        return stop("Staff accounts sign in with their wallet or password.")
+    login_user(u)
+    session["social"] = {**who, "asked": now(), "ok": now()}
+    audit("auth.login", "user", u["id"], method="social")
+    return redirect(local_path(nxt, url_for("account.home")))
+
+
+def _social_link(social_id):
+    me = current_user()
+    if not me:
+        flash("Sign in first.", "err")
+        return redirect(url_for("account.login"))
+    if me["role"] in ("admin", "staff"):
+        flash("Staff accounts sign in with their wallet or password.", "err")
+        return redirect(url_for("account.home"))
+    cur = execute("INSERT OR IGNORE INTO social_links(social_id, user_id, created_at) VALUES (?,?,?)", (social_id, me["id"], now()))
+    if cur.rowcount == 1:
+        audit("account.link_social", "user", me["id"], social_id=social_id)
+        flash("ÐSocial connected. Your approved devices can sign in here now.", "ok")
+    else:
+        mine = socialid.user_of(social_id)
+        if mine and mine["id"] == me["id"]:
+            flash("That identity is already connected.", "ok")
+        else:
+            flash("That identity is connected to another account." if mine else "Disconnect the identity you have here first.", "err")
+    return redirect(url_for("account.home"))
+
+
+@bp.post("/social/connect")
+@login_required
+def social_connect():
+    """The identity this browser proved a moment before signing in another way."""
+    p = session.pop("social_pending", None)
+    if not p or p["until"] < now():
+        flash("That took too long. Connect ÐSocial again.", "err")
+        return redirect(url_for("account.home"))
+    return _social_link(p["id"])
+
+
+@bp.post("/social/disconnect")
+@login_required
+def social_disconnect():
+    me = current_user()
+    execute("DELETE FROM social_links WHERE user_id=?", (me["id"],))
+    audit("account.unlink_social", "user", me["id"])
+    flash("ÐSocial disconnected. Devices that signed in with it are signed out.", "ok")
+    return redirect(url_for("account.home"))
+
+
 # ---------- account area ----------
 @bp.get("/")
 @login_required
@@ -186,7 +297,10 @@ def home():
     me = current_user()
     my = query("SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC", (me["id"],))
     addrs = query("SELECT * FROM addresses WHERE user_id=? ORDER BY id DESC", (me["id"],))
-    return render_template("account/home.html", orders=my, addresses=addrs)
+    linked = query("SELECT social_id FROM social_links WHERE user_id=?", (me["id"],), one=True)
+    pending = session.get("social_pending")
+    return render_template("account/home.html", orders=my, addresses=addrs, social_id=linked and linked["social_id"],
+                           social_pending=pending["id"] if pending and pending["until"] > now() and not linked else None)
 
 
 @bp.post("/addresses/<int:aid>/delete")

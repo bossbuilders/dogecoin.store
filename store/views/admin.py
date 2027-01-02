@@ -1,4 +1,6 @@
 """Administration. Staff: catalog + orders. Admin: also settings, money settings, users, sellers, audit log."""
+import json
+
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 
 from .. import catalog, chain, delivery, fees, fx, orders, payments, settings
@@ -641,8 +643,11 @@ def settings_page():
     from .wallet import preview_code
     h = (current_app.config.get("WALLET_HOST") or "").strip()
     wallet_test = (f"https://{h}" if h else request.host_url.rstrip("/")) + "/wallet/?preview=" + preview_code()
+    from . import social
+    h = social.host()
+    social_test = (f"https://{h}" if h else request.host_url.rstrip("/")) + "/social/?preview=" + social.preview_code() if social.relays() else None
     from .. import actionfees
-    return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings(), wallet_test=wallet_test,
+    return render_template("admin/settings.html", defs=settings.DEFAULTS, values=settings.all_settings(), wallet_test=wallet_test, social_test=social_test,
                            fees=actionfees.collected(50), fee_to=actionfees.address(), made=actionfees.inscriptions(50))
 
 
@@ -879,3 +884,58 @@ def network_nodes():
                            hub_ready=bool(current_app.config.get("NETWORK_HUB_SECRET")),
                            wallet_data=settings.get("network_wallet_data"), wallet_first=settings.get("network_wallet_first"),
                            wallet_disagree=network._state("wallet_disagree"))
+
+
+# ---------- DogeWorld on the chain (beta): the world's starting record ----------
+@bp.route("/world", methods=["GET", "POST"])
+@role_required("admin")
+def world_genesis_page():
+    from .. import world
+    me = current_user()
+    tip = None
+    try:
+        tip = chain.tip_height()
+    except Exception:
+        current_app.logger.exception("chain tip for the world page")
+    f = request.form
+    if request.method == "POST":
+        try:
+            if f.get("action") == "save":
+                if tip is None:
+                    raise ValueError("Can't see the chain's height right now, so the start block can't be checked. Try again in a minute.")
+                fees = {}
+                for k in world.FEE_KEYS:
+                    raw = (f.get("fee_" + k.replace(".", "_")) or "").strip()
+                    if raw:
+                        fees[k] = parse_doge(raw)
+                g = world.build(f.get("issuer", "").strip(), f.get("fee_address", "").strip(), int(f.get("start_height") or 0), fees)
+                sha = world.save_draft(g, me["id"], tip)
+                audit("world.genesis_draft", "world", sha)
+                flash("Saved. Check it, then publish it for the nodes.", "ok")
+            elif f.get("action") == "publish":
+                if f.get("confirm") != "yes":
+                    raise ValueError("Tick the box to confirm: once published, the starting record can't change.")
+                if tip is None:
+                    raise ValueError("Can't see the chain's height right now. Try again in a minute.")
+                world.publish(tip)
+                audit("world.genesis_published", "world", world.record()["sha256"])
+                flash("Published. Ðnodes can now set up DogeWorld with: --world yes", "ok")
+            elif f.get("action") == "withdraw":
+                world.withdraw()
+                audit("world.genesis_withdrawn", "world", "")
+                flash("Hidden from nodes. Nodes already following it carry on; publishing again shows the same record.", "ok")
+            elif f.get("action") == "delete":
+                world.delete_draft()
+                flash("Draft deleted.", "ok")
+        except (ValueError, TypeError) as e:
+            flash(str(e), "err")
+        return redirect(url_for("admin.world_genesis_page"))
+    r = world.record()
+    g = json.loads(r["body"]) if r else None
+    try:
+        t = json.loads(world.TEMPLATE.read_text(encoding="utf-8"))
+    except OSError:
+        t = {"fees": {}}
+    defaults = (g or t).get("fees", {})
+    return render_template("admin/world.html", rec=r, g=g, tip=tip, fee_keys=world.FEE_KEYS, defaults=defaults,
+                           suggest=(tip + 60) if tip else None, min_lead=world.MIN_LEAD)
