@@ -403,7 +403,7 @@ def control(address, entries, at):
     return {"id": me, "controller": controller, "tip": tip, "seq": seq, "recovery": recovery, "pending": pending, "kept": kept}
 
 
-REPLACED = {"profile": "id", "relays": "id", "follow": "id", "keys": "dev"}
+REPLACED = {"profile": "id", "relays": "id", "follow": "id", "keys": "dev", "relay": "dev"}
 
 
 def history(id, controller, kept, records, events):

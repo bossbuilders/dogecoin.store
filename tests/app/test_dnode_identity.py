@@ -325,3 +325,57 @@ def test_agent_media_role(tmp_path, monkeypatch, capsys):
     assert role.proc is None
     run("media", "--off")
     assert "media" not in mod.load()
+
+
+def test_agent_relay_role(tmp_path, monkeypatch, capsys):
+    mod, _, srv = _agent(tmp_path, monkeypatch, {})
+    srv.shutdown()
+    monkeypatch.setattr(mod, "hardware", lambda: {"cpu": 4, "ram_mb": 8192, "disk_free_gb": 100, "gpus": []})
+    root = str(Path(__file__).resolve().parents[2])
+
+    def run(*argv):
+        monkeypatch.setattr("sys.argv", ["dnode.py", *argv])
+        mod.main()
+    good = ["relay", "--code", root, "--peer", "wss://relay.example/dsocial"]
+    with pytest.raises(SystemExit, match="only connects outward"):    # says what it means first, and sets nothing up
+        run(*good)
+    assert "relay" not in mod.load()
+    good.append("--accept-risks")
+    for bad in (["--peer", "ws://relay.example/x"], ["--peer", "wss://x/;rm"], ["--url", "https://x"], ["--copy", "some"], ["--port", "80"], ["--code", str(tmp_path)]):
+        with pytest.raises(SystemExit):
+            run(*good, *bad)
+    with pytest.raises(SystemExit):
+        run("relay", "--code", root, "--accept-risks")                # a home node with nobody to talk to
+    run(*good)
+
+    class Proc:
+        returncode = None
+        def __init__(self, cmd, env, cwd): self.cmd, self.env = cmd, env
+        def poll(self): return self.returncode
+        def terminate(self): self.returncode = 0
+        def wait(self, timeout=None): return 0
+    monkeypatch.setenv("SOME_SECRET", "x")
+    role = mod.RelayRole(popen=Proc)
+    role.tick(mod.load())
+    assert role.proc is None                                      # set up, but not turned on
+    run("share", "--relay", "yes", "--storage", "7")
+    role.tick(mod.load())
+    first, cmd = role.proc, role.proc.cmd
+    assert cmd[cmd.index("--storage") + 1] == "7" and "--url" not in cmd
+    assert mod.KEYFILE not in " ".join(cmd) + " ".join(first.env.values()) and "SOME_SECRET" not in first.env
+    first.returncode = 1                                          # it crashed: restarted after a wait
+    role.tick(mod.load())
+    assert role.proc is None and role.at > time.time()
+    role.at = 0
+    role.tick(mod.load())
+    second = role.proc
+    run("share", "--storage", "9")                                # a changed setting takes effect
+    role.tick(mod.load())
+    assert role.proc is not second and "9" in role.proc.cmd
+    run("pause")
+    role.tick(mod.load())
+    assert role.proc is None
+    run("resume")
+    run("relay", "--off")
+    role.tick(mod.load())
+    assert role.proc is None and "relay" not in mod.load()

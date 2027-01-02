@@ -3,7 +3,8 @@
 What a relay, an app or a site must check before it believes anything on the ÐSocial network. Nobody has to be asked:
 every item can be checked from the item itself, the identity's own records and the Dogecoin chain.
 
-**State:** rules and checkers only. Nothing in Dogecoin.Store, the wallets or ÐNode uses them yet.
+**State:** rules, checkers and a relay (`dsocial/relay/`), which ÐNode can run and which is off by default. Nothing in
+Dogecoin.Store or the wallets uses them yet.
 
 | Part | Where |
 | --- | --- |
@@ -112,7 +113,7 @@ event stops the chain until it arrives. That is how a stolen device is kept from
 
 A removed device never comes back: approve a new key instead.
 
-For `profile`, `relays` and `follow` only the newest counted event per identity is current, and for `keys` the newest per device.
+For `profile`, `relays` and `follow` only the newest counted event per identity is current, and for `keys` and `relay` the newest per device.
 At the same second, the lower event ID wins.
 
 **Known limit:** an approval that simply runs out does not stop whoever holds that device's key from back-dating. Apps should

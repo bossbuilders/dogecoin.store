@@ -487,7 +487,7 @@ pub fn history(id: &str, controller: &str, kept: &[Keep], records: &[Value], eve
         let kind = h.str("kind").unwrap();
         let per = match kind {
             "profile" | "relays" | "follow" => "id",
-            "keys" => "dev",
+            "keys" | "relay" => "dev",
             _ => continue,
         };
         let ts = h.int("ts").unwrap();
