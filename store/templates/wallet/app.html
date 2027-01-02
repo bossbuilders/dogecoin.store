@@ -109,6 +109,8 @@
       <ul class="dsw-list" id="h-tlist"></ul>
       <button class="linkbtn" id="h-tkey" type="button">My key for shared wallets</button>
       <div class="dsw-addr hidden" id="h-tkey-box"><code id="h-tkey-v"></code><button class="btn sm ghost" type="button" data-copy="h-tkey-v">Copy</button></div></div>
+    <div class="dsw-card hidden" id="h-world"><div class="dsw-row"><b>DogeWorld <span class="small muted">beta</span></b><button class="btn sm" id="h-world-open" type="button">Open</button></div>
+      <span class="small muted" id="h-world-line"></span></div>
     <div class="dsw-card"><div class="dsw-row"><b>Inscribe</b><span class="small muted">a Dogecoin asset (Doginal)</span><button class="btn sm" id="h-inscribe" type="button">New asset</button></div>
       <span class="small muted">Put an image or text on Dogecoin. It lands in your vault.</span>
       <p class="small hidden" id="h-ins-pending"><button class="btn sm ghost" id="h-ins-resume" type="button">Finish the last inscription</button></p></div>
@@ -277,6 +279,52 @@
     <p class="small muted">Your spending and vault addresses together. Moves between them show as your own transfers. Labels are remembered on this device.</p>
     <ul class="dsw-tx" id="hs-list"></ul>
     <button class="btn ghost block" id="hs-back" type="button">Back</button>
+  </section>
+
+  <section id="v-world" class="hidden">
+    <div class="dsw-row"><button class="btn sm ghost" id="wo-back" type="button">← Back</button><button class="btn sm ghost" id="wo-refresh" type="button" aria-label="Refresh">↻</button></div>
+    <h2>DogeWorld <span class="small muted">beta</span></h2>
+    <p class="small muted" id="wo-state"></p>
+    <p class="small">The world runs on Dogecoin: every action is a small inscription your wallet signs and pays for. Ðnodes read the blocks and agree on what happened. During the beta one node checks it; anyone can check every day again later.</p>
+    <div id="wo-you"></div>
+    <div class="dsw-card" id="wo-cit"><b>Become a citizen</b>
+      <div class="field"><label for="wo-cit-name">Name in the world (optional)</label><input id="wo-cit-name" maxlength="40" autocomplete="off"></div>
+      <p class="small muted">World fee <span id="wo-cit-fee"></span>, plus the network fee. One citizen per address.</p>
+      <button class="btn sm" id="wo-cit-go" type="button">Sign and send</button></div>
+    <div class="dsw-card hidden" id="wo-ent"><b>Register an enterprise</b>
+      <div class="field"><label for="wo-ent-pick">Charter you hold</label><select id="wo-ent-pick"></select></div>
+      <p class="small muted">World fee <span id="wo-ent-fee"></span>. Whoever holds the charter owns the enterprise.</p>
+      <button class="btn sm" id="wo-ent-go" type="button">Sign and send</button></div>
+    <div class="dsw-card hidden" id="wo-ew"><b>Name an executive’s own wallet</b>
+      <div class="field"><label for="wo-ew-pick">Executive</label><select id="wo-ew-pick"></select></div>
+      <div class="field"><label for="wo-ew-to">Its wallet (often a shared wallet)</label><input id="wo-ew-to" autocomplete="off" spellcheck="false"></div>
+      <p class="small muted">World fee <span id="wo-ew-fee"></span>.</p>
+      <button class="btn sm" id="wo-ew-go" type="button">Sign and send</button></div>
+    <div class="dsw-card hidden" id="wo-nw"><b>Name an enterprise’s own wallet</b>
+      <div class="field"><label for="wo-nw-pick">Enterprise</label><select id="wo-nw-pick"></select></div>
+      <div class="field"><label for="wo-nw-to">Its wallet (often a shared wallet)</label><input id="wo-nw-to" autocomplete="off" spellcheck="false"></div>
+      <p class="small muted">World fee <span id="wo-nw-fee"></span>.</p>
+      <button class="btn sm" id="wo-nw-go" type="button">Sign and send</button></div>
+    <div class="dsw-card hidden" id="wo-sent-card"><b>Sent to the world</b><ul class="dsw-list small" id="wo-sent"></ul></div>
+    <details class="dsw-card hidden" id="wo-issuer"><summary><b>Issuer</b> <span class="small muted">this wallet signs the world’s official records</span></summary>
+      <p class="small">Records signed here register executives, enterprises and places for everyone. Keep this wallet offline otherwise.</p>
+      <b class="small">Collection list (DOGExecutives)</b>
+      <div class="field"><label for="wo-is-colname">Name</label><input id="wo-is-colname" value="DOGExecutive Genesis"></div>
+      <div class="field"><label for="wo-is-cards">Card inscription ids, one per line, in number order (inscribed after the world’s start block)</label><textarea id="wo-is-cards" rows="4" spellcheck="false"></textarea></div>
+      <div class="field"><label for="wo-is-first">First number</label><input id="wo-is-first" type="number" min="1" value="1"></div>
+      <button class="btn sm" id="wo-is-col" type="button">Sign and inscribe the list</button>
+      <b class="small">Enterprise charter</b>
+      <div class="field"><label for="wo-is-n">Number</label><input id="wo-is-n" type="number" min="1"></div>
+      <div class="field"><label for="wo-is-ind">Industry</label><select id="wo-is-ind"></select></div>
+      <div class="field"><label for="wo-is-name">Name</label><input id="wo-is-name" maxlength="60"></div>
+      <button class="btn sm" id="wo-is-ent" type="button">Sign and inscribe the charter</button>
+      <b class="small">Place</b>
+      <div class="field"><label for="wo-is-level">Level</label><select id="wo-is-level"><option>district</option><option>city</option><option>region</option><option>nation</option></select></div>
+      <div class="field"><label for="wo-is-gid">Id</label><input id="wo-is-gid" maxlength="40" spellcheck="false"></div>
+      <div class="field"><label for="wo-is-gname">Name</label><input id="wo-is-gname" maxlength="60"></div>
+      <div class="field"><label for="wo-is-parent">Belongs to (id)</label><input id="wo-is-parent" maxlength="40" spellcheck="false"></div>
+      <button class="btn sm" id="wo-is-geo" type="button">Sign and inscribe the place</button>
+    </details>
   </section>
 
   <section id="v-sign" class="hidden">
