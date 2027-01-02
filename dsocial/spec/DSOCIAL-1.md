@@ -3,7 +3,8 @@
 What a relay, an app or a site must check before it believes anything on the ÐSocial network. Nobody has to be asked:
 every item can be checked from the item itself, the identity's own records and the Dogecoin chain.
 
-**State:** rules and checkers only. Nothing in Dogecoin.Store, the wallets or ÐNode uses them yet.
+**State:** rules, checkers and a relay (`dsocial/relay/`), which ÐNode can run and which is off by default. Nothing in
+Dogecoin.Store or the wallets uses them yet.
 
 | Part | Where |
 | --- | --- |
@@ -32,6 +33,11 @@ spelling: unused bits must be zero. Times are Unix seconds, at least 1.
 
 - `addr:<address>` for a person (D…) or a shared wallet (9… or A…)
 - `card:<inscription ID>` for a DOGExecutive
+
+An address is public for good, so a wallet offers a fresh one that holds no coins. Its private key is HMAC-SHA256 with the
+wallet's 32-byte private key as the key and `DSOCIAL-KEY:v1` as the message (compressed public key, D… address). The
+wallet's backup restores it, every wallet makes the same one, and nobody without the wallet's key can connect the two.
+Check: a wallet key of 32 bytes of `07` gives `DGyFSNwPoir6gWPHnAToQybYkYL45pPBAf`.
 
 ## 3. Checking one item
 
@@ -112,7 +118,7 @@ event stops the chain until it arrives. That is how a stolen device is kept from
 
 A removed device never comes back: approve a new key instead.
 
-For `profile`, `relays` and `follow` only the newest counted event per identity is current, and for `keys` the newest per device.
+For `profile`, `relays` and `follow` only the newest counted event per identity is current, and for `keys` and `relay` the newest per device.
 At the same second, the lower event ID wins.
 
 **Known limit:** an approval that simply runs out does not stop whoever holds that device's key from back-dating. Apps should

@@ -6,10 +6,11 @@ import * as T from './tokens.js';
 import * as S from './site.js';
 import * as N from './names.js';
 import * as O from './orders.js';
+import * as WO from './world.js';
 
 const $ = (s) => document.querySelector(s);
 const main = $('#main');
-const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'tinvite', 'treasury', 'token', 'site', 'names', 'name', 'order'];
+const views = ['insecure', 'closed', 'setup', 'backup', 'unlock', 'home', 'send', 'confirm', 'done', 'doginal', 'buy', 'bids', 'trade', 'inscribe', 'drop', 'history', 'sign', 'sites', 'recover', 'move', 'tnew', 'tinvite', 'treasury', 'token', 'site', 'names', 'name', 'order', 'world'];
 let keys = null, idle = 0, pending = null, adding = false;
 
 // The warning before an inscription is one card. It moves to whichever screen is about to make one, and is ticked there again.
@@ -146,6 +147,7 @@ async function home() {
   O.refresh().catch((e) => { $('#h-orders-note').textContent = e.message; });
   N.refresh().then(() => N.step()).catch(() => {});
   T.refresh().catch(() => {});                                                // after the coins: that's when a disagreement would show
+  WO.refresh().catch(() => {});
   loadDoginals();
 }
 $('#h-refresh').addEventListener('click', home);
@@ -736,7 +738,7 @@ $('#in-text').addEventListener('input', () => {
 async function sendChain(job) {
   for (;;) {
     try {
-      const r = await V.inscribe(job.hexes, myAddrs(), job.sent || 0, job.notice ? { notice: job.notice } : job.token ? {} : { began_before: true });
+      const r = await V.inscribe(job.hexes, myAddrs(), job.sent || 0, job.notice ? { notice: job.notice } : (job.token || job.world) ? {} : { began_before: true });
       (r.txids || []).forEach((t, i) => V.labelTx(t, i === r.txids.length - 1 ? `Inscribed ${job.name || 'a Dogecoin asset'}` : 'Inscription (part)'));
       V.note((n) => { delete n.inscribing; if (job.part != null && n.asset && n.asset.ids.length === job.part) n.asset.ids.push(r.id); });
       return r.id;
@@ -1586,6 +1588,7 @@ $('#tr2-propose').addEventListener('click', (e) => busy(e.target, async () => {
 S.setup({ keys: () => keys, show, home, msg, doge, busy, insPrice, agreed, askAgain, own: myAddrs, gateway: main.dataset.gateway || '' });
 O.setup({ keys: () => keys, show, home, msg, busy, sites: S.sites, gateways: (main.dataset.gateways || '').split(' ').filter(Boolean) });
 N.setup({ keys: () => keys, show, home, msg, doge, busy, insPrice, agreed, askAgain, own: myAddrs, sites: S.sites, gateway: main.dataset.gateway || '' });
+WO.setup({ keys: () => keys, show, home, msg, doge, busy, sendChain, insTo, own: myAddrs });
 T.setup({ keys: () => keys, show, home, msg, doge, busy, insPrice, sendChain, checkAddress, own: myAddrs,
   sent: (id) => { $('#d-txid').textContent = id; $('#d-link').href = V.explorer(id); show('done'); } });
 start();

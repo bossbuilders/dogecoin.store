@@ -135,6 +135,27 @@ def api_media_nodes():
     return r
 
 
+@bp.post("/api/v1/media-nodes/members")
+def api_media_members():
+    """The members list for ÐMedia: coordinator addresses included. Only for a request signed by a trusted Ðnode
+    (Dnode-Signed-v1) or by a registered app's key (Dmedia-App-v1, for LiveÐ). Never cached, never public."""
+    if not _open():
+        abort(404)
+    rate_limit("dnode_api")
+    try:
+        if request.headers.get("X-Dmedia-App"):
+            dnode_auth.require_app(_base(), network.media_apps())
+        else:
+            node, _ = dnode_auth.require_node(_base())
+            if not node["trusted"]:
+                raise dnode_auth.AuthError("Only trusted nodes get this list.")
+    except dnode_auth.AuthError as e:
+        return jsonify(ok=False, error=str(e), time=int(time.time())), 401
+    r = jsonify(network.media_members_directory())
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
 @bp.post("/api/v1/offer")
 @node_api
 def api_offer(node, b):
@@ -559,3 +580,37 @@ def wallet_pushtx():
         return jsonify(ok=False, refused=True, error=str(got[1])[:300]), 422
     return jsonify(ok=False, error="No node could take it."), 503
 
+
+
+# ---------- DogeWorld on the chain (beta) ----------
+@bp.get("/world/genesis.json")
+def world_genesis_json():
+    """The world's starting record, for the Ðnode installer (--world yes). Only once the admin has published it."""
+    from .. import world
+    body = world.published()
+    if body is None:
+        return jsonify(ok=False, error="DogeWorld's starting record isn't published yet."), 404
+    resp = current_app.response_class(body, mimetype="application/json")
+    resp.headers["X-Genesis-Sha256"] = world.record()["sha256"]
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@bp.get("/api/v1/world/<path:rest>")
+def world_relay(rest):
+    """ÐWallet asking the nodes that run DogeWorld: a trusted node's answer, or what enough community nodes agree on."""
+    from .. import world
+    if world.published() is None or not settings.get("network_enabled"):
+        return jsonify(ok=False, error="DogeWorld isn't open yet."), 404
+    path = "/world/v1/" + rest + (("?" + request.query_string.decode()) if request.query_string else "")
+    from ..network import PATH_RE
+    if not PATH_RE.match(path):
+        return jsonify(ok=False, error="Not a DogeWorld question."), 400
+    rate_limit("world_relay")
+    got = world.ask(path)
+    if got is None:
+        return jsonify(ok=False, error="No node that runs DogeWorld answered. Try again in a minute."), 503
+    status, ctype, body = got
+    resp = current_app.response_class(body, status=status, mimetype="application/json")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp

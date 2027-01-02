@@ -32,5 +32,6 @@
   <h2>ÐWallet test link</h2>
   <p class="help">Opens the wallet on this device even while it's closed to everyone, so you can test it with a small amount first. Don't share it.</p>
   <p><a href="{{ wallet_test }}" target="_blank" rel="noopener">Open the wallet (test access)</a></p>
+  {% if social_test %}<p><a href="{{ social_test }}" target="_blank" rel="noopener">Open ÐSocial (test access)</a></p>{% endif %}
 </div>
 {% endblock %}

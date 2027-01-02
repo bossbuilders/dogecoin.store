@@ -18,6 +18,8 @@
 #   --addresses yes  ÐAWG also keeps every address's coins and history, so wallets can ask this node for balances. It reads
 #                  from block 0 in its own file: a day or more and tens of GB. no turns it off again (the file stays).
 #   --send-tx yes  Let wallets send their signed transactions through this node (it can't spend anything). Default no.
+#   --world yes    Also run DogeWorld (beta): ÐAWG keeps the world's feed from its start block and the world engine follows
+#                  it, so this node can answer for the world. Needs --indexer dawg. no turns it off (its data stays).
 #   --name NAME    A name for this node on the network page.
 #   --yes          Let the installer ADD missing lines to an existing dogecoin.conf (it backs the file up first).
 #
@@ -30,15 +32,16 @@ AGENT_SHA="__AGENT_SHA256__"
 ORD_REPO="https://github.com/bitcoinuniverseio/ord-dogecoin"
 ORD_REF="94d0cc8d9af58c2fc63087893f936add6c6fdae4"   # a fixed version, so every node builds the same code; change it only after testing a newer one
 DAWG_REPO="https://github.com/bossbuilders/dogecoin.store"
-DAWG_REF="170b11c443d5265ac8d4593acb54eac7ab1cc419"   # 0.6.0 (address index)
-DATA=""; CONF=""; NODE_ONLY=0; KIND=""; DAWG_DATA=""; NAME=""; YES=0; NOW=0; NOWALLET=0; KEEPWALLET=0; ADDRS=""; SENDTX=""
+DAWG_REF="5e1a692b0aefff68a87fa7d6423f7397eff3bb2b"   # ÐAWG 0.7.0 (DogeWorld feed) and the DogeWorld engine 0.2.0, built from the same commit
+DATA=""; CONF=""; NODE_ONLY=0; KIND=""; DAWG_DATA=""; NAME=""; YES=0; NOW=0; NOWALLET=0; KEEPWALLET=0; ADDRS=""; SENDTX=""; WORLD=""
 while [ $# -gt 0 ]; do case "$1" in
   --data) DATA="$2"; shift 2;; --conf) CONF="$2"; shift 2;; --node-only) NODE_ONLY=1; shift;;
   --name) NAME="$2"; shift 2;; --yes) YES=1; shift;; --now) NOW=1; shift;; --no-wallet) NOWALLET=1; shift;; --keep-wallet) KEEPWALLET=1; shift;;
   --indexer) KIND="${2:-}"; shift 2;; --dawg-data) DAWG_DATA="${2:-}"; shift 2;;
-  --addresses) ADDRS="${2:-}"; shift 2;; --send-tx) SENDTX="${2:-}"; shift 2;; *) echo "Unknown option: $1"; exit 1;; esac; done
+  --addresses) ADDRS="${2:-}"; shift 2;; --send-tx) SENDTX="${2:-}"; shift 2;; --world) WORLD="${2:-}"; shift 2;; *) echo "Unknown option: $1"; exit 1;; esac; done
 case "$ADDRS" in ""|yes|no) ;; *) echo "--addresses takes yes or no."; exit 1;; esac
 case "$SENDTX" in ""|yes|no) ;; *) echo "--send-tx takes yes or no."; exit 1;; esac
+case "$WORLD" in ""|yes|no) ;; *) echo "--world takes yes or no."; exit 1;; esac
 
 if [ -z "$KIND" ]; then     # running it again keeps the choice made before
   KIND=none
@@ -47,6 +50,8 @@ if [ -z "$KIND" ]; then     # running it again keeps the choice made before
 fi
 case "$KIND" in ord|dawg|both) ;; none) NODE_ONLY=1;; *) echo "--indexer takes dawg, ord, both or none."; exit 1;; esac
 case "$DAWG_DATA" in ""|/*) ;; *) echo "--dawg-data needs a full path, starting with /."; exit 1;; esac
+if [ -z "$WORLD" ]; then WORLD=no; [ -f "$HOME/.dnode/run-world.sh" ] && WORLD=yes; fi   # keep the choice made before
+if [ $WORLD = yes ] && [ $KIND != dawg ] && [ $KIND != both ]; then echo "--world yes needs ÐAWG: add --indexer dawg."; exit 1; fi
 
 say() { printf '\n== %s\n' "$*"; }
 stop() { printf '\n!! %s\n' "$*"; exit 1; }
@@ -277,6 +282,33 @@ if [ $NODE_ONLY = 0 ] && [ $KIND != ord ]; then
     elif (lsof -nP -iTCP:$DPORT -sTCP:LISTEN >/dev/null 2>&1); then DPORT=8091; fi
   fi
   if [ -z "$ADDRS" ]; then ADDRS=no; grep -q -- "--addresses yes" "$BN/run-dawg.sh" 2>/dev/null && ADDRS=yes; fi   # keep the choice made before
+  # DogeWorld: ÐAWG keeps the world's feed from the start block in the world's starting record (its genesis).
+  WFROM="$(saved run-dawg.sh 's/.* --world-from \([0-9]*\).*/\1/p')"
+  if [ $WORLD = yes ]; then
+    say "DogeWorld (beta)"
+    curl -fsSL "$STORE/network/world/genesis.json" -o "$BN/world-genesis.json.new" \
+      || { rm -f "$BN/world-genesis.json.new"; stop "The store hasn't published DogeWorld's starting record yet. Run this again once it has, or leave out --world."; }
+    START="$(python3 - "$BN/world-genesis.json.new" <<'PY'
+import json, sys
+g = json.load(open(sys.argv[1]))
+ok = g.get("p") == "dawg" and g.get("op") == "genesis" and g.get("v") == 1 and type(g.get("start_height")) is int and g["start_height"] > 0
+print(g["start_height"] if ok else "")
+PY
+)"
+    [ -n "$START" ] || { rm -f "$BN/world-genesis.json.new"; stop "The store's DogeWorld starting record isn't one this installer can use."; }
+    if [ -f "$BN/world-genesis.json" ] && ! cmp -s "$BN/world-genesis.json" "$BN/world-genesis.json.new"; then
+      rm -f "$BN/world-genesis.json.new"
+      stop "The store's DogeWorld starting record is different from the one this node follows ($BN/world-genesis.json). A different world needs a new start: move that file and $BN/run-world.sh aside first if you really mean it."
+    fi
+    if [ -n "$WFROM" ] && [ "$WFROM" != "$START" ]; then rm -f "$BN/world-genesis.json.new"; stop "ÐAWG keeps a DogeWorld feed from block $WFROM, but the world starts at $START. That needs a new ÐAWG data folder."; fi
+    if [ -z "$WFROM" ] && is_dawg "$DPORT"; then
+      AT="$(curl -fsS -m 5 "http://127.0.0.1:$DPORT/status" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("height",0))' 2>/dev/null || echo 0)"
+      [ "$AT" -lt "$START" ] || { rm -f "$BN/world-genesis.json.new"; stop "ÐAWG has already read block $START, where DogeWorld starts, so it can't keep the world's feed. The store must choose a later start block."; }
+    fi
+    mv "$BN/world-genesis.json.new" "$BN/world-genesis.json"     # only once everything checks out
+    WFROM="$START"
+    echo "ÐAWG will keep DogeWorld's feed from block $START."
+  fi
   [ $ADDRS = yes ] && echo "ÐAWG will also keep an address index (from block 0, in $DAWG_DATA/addresses.sqlite)."
   newfile "$BN/run-dawg.sh"
   BEFORE="$(cat "$BN/run-dawg.sh" 2>/dev/null || true)"
@@ -285,7 +317,7 @@ if [ $NODE_ONLY = 0 ] && [ $KIND != ord ]; then
 # Ðnode: ÐAWG, our own Doginals indexer (on trial), on this computer only (127.0.0.1:$DPORT).
 until [ -d "$DATADIR" ] && [ -d "$DAWG_DATA" ]; do sleep 30; done
 $(core_wait)
-exec nice -n 10 "$DAWG_HOME/dawg" run --conf "$CONF" --data "$DAWG_DATA" --port $DPORT --addresses $ADDRS
+exec nice -n 10 "$DAWG_HOME/dawg" run --conf "$CONF" --data "$DAWG_DATA" --port $DPORT --addresses $ADDRS${WFROM:+ --world-from $WFROM}
 RUN
   chmod 700 "$BN/run-dawg.sh"
   service dawg "$BN/run-dawg.sh"
@@ -305,6 +337,40 @@ RUN
   fi
 fi
 
+WORLD_URL=""
+if [ $WORLD = yes ] && [ -n "$DAWG_URL" ]; then
+  say "Building the DogeWorld engine (a minute or two)"
+  (cd "$DAWG_HOME/src/world" && nice "$CARGO" build --release --locked --offline -q) || stop "The DogeWorld engine didn't build. See the messages above."
+  WNEW="$DAWG_HOME/src/world/target/release/dworld"; WCHANGED=0
+  if ! cmp -s "$WNEW" "$DAWG_HOME/dworld"; then WCHANGED=1; cp "$WNEW" "$DAWG_HOME/dworld.new"; mv "$DAWG_HOME/dworld.new" "$DAWG_HOME/dworld"; fi
+  WPORT="$(saved run-world.sh 's/.* --port \([0-9]*\).*/\1/p')"
+  if [ -z "$WPORT" ]; then WPORT=8095; if (lsof -nP -iTCP:$WPORT -sTCP:LISTEN >/dev/null 2>&1); then WPORT=8096; fi; fi
+  WORLD_DATA="$(dirname "$DAWG_DATA")/world"; mkdir -p "$WORLD_DATA"
+  WHAD=0; [ -f "$BN/run-world.sh" ] && WHAD=1
+  newfile "$BN/run-world.sh"
+  WBEFORE="$(cat "$BN/run-world.sh" 2>/dev/null || true)"
+  cat > "$BN/run-world.sh" <<RUN
+#!/bin/bash
+# Ðnode: DogeWorld (beta), the world engine following ÐAWG's feed, on this computer only (127.0.0.1:$WPORT).
+until [ -d "$WORLD_DATA" ] && curl -fsS -m 5 "$DAWG_URL/status" >/dev/null 2>&1; do sleep 30; done
+exec nice -n 10 "$DAWG_HOME/dworld" follow --genesis "$BN/world-genesis.json" --dawg "$DAWG_URL" --data "$WORLD_DATA" --port $WPORT
+RUN
+  chmod 700 "$BN/run-world.sh"
+  service world "$BN/run-world.sh"
+  [ "$WBEFORE" = "$(cat "$BN/run-world.sh")" ] || WCHANGED=1
+  if [ $WHAD = 1 ] && [ $WCHANGED = 1 ]; then
+    if [ "$OS" = "Darwin" ]; then launchctl kickstart -k "gui/$(id -u)/store.dogecoin.dnode.world" || true
+    else systemctl --user restart dnode-world || true; fi
+    echo "Restarted the DogeWorld engine with the new version."
+  fi
+  WORLD_URL="http://127.0.0.1:$WPORT"
+  echo "DogeWorld follows the chain from block $WFROM. Check it:  curl -s $WORLD_URL/world/v1/status"
+elif [ $WORLD = no ] && [ -f "$BN/run-world.sh" ]; then
+  if [ "$OS" = "Darwin" ]; then launchctl unload -w "$HOME/Library/LaunchAgents/store.dogecoin.dnode.world.plist" 2>/dev/null || true
+  else systemctl --user disable --now dnode-world 2>/dev/null || true; fi
+  echo "DogeWorld stopped on this node (its data and $BN/run-world.sh are kept; --world yes starts it again)."
+fi
+
 # ---------- 4. the agent ----------
 say "Installing the Ðnode agent"
 curl -fsSL "$STORE/network/dnode.py" -o "$BN/dnode.py.new"
@@ -313,7 +379,7 @@ GOT="$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb"
 AGENT_UPDATED=0; if [ -f "$BN/dnode.py" ] && ! cmp -s "$BN/dnode.py.new" "$BN/dnode.py"; then AGENT_UPDATED=1; fi
 mv "$BN/dnode.py.new" "$BN/dnode.py"; chmod 700 "$BN/dnode.py"
 A="python3 $BN/dnode.py"
-$A set --conf "$CONF" --datadir "$DATADIR" ${IDX_URL:+--indexer "$IDX_URL"} ${DAWG_URL:+--dawg "$DAWG_URL"} --no-indexer $([ $NODE_ONLY = 1 ] && echo yes || echo no) ${SENDTX:+--send-tx "$SENDTX"}
+$A set --conf "$CONF" --datadir "$DATADIR" ${IDX_URL:+--indexer "$IDX_URL"} ${DAWG_URL:+--dawg "$DAWG_URL"} --no-indexer $([ $NODE_ONLY = 1 ] && echo yes || echo no) ${SENDTX:+--send-tx "$SENDTX"} --world "$WORLD_URL"
 # Nodes paired before agent 1.2.0 used a shared token; they pair once more to get their own key.
 if ! python3 -c 'import json,os,sys;sys.exit(0 if json.load(open(os.path.expanduser("~/.dnode/config.json"))).get("signed") else 1)' 2>/dev/null; then
   $A pair --store "$STORE" ${NAME:+--name "$NAME"}

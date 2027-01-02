@@ -114,3 +114,17 @@ GB; `--address-history-from BLOCK` keeps history only from that block (unspent c
 
 Both answer only when the index is at Core's newest block (or one behind) and Core's waiting transactions were read
 in the last 30 seconds; `behind=ok` asks anyway. Old pay-to-public-key coins are shown under the key's D… address.
+
+## DogeWorld feed (0.7.0, optional)
+
+`--world-from BLOCK` keeps, from that block on, every Doginal made or moved, in order: what the DogeWorld engine reads
+(docs/protocol/DAWG-1.md §7). ÐAWG Protocol records (JSON or text, up to 30,000 bytes) come with their content and the
+outputs of their own transactions (for fees); other Doginals only with their holder.
+
+- `/api/v1/world/status`: `{from, height, core_height}`.
+- `/api/v1/world/block/<height>`: one block, in the engine's format, plus `prev` (the previous block's hash) so a
+  follower notices when the network replaces blocks.
+
+The start block can only be set for a block this folder hasn't read yet, and never changes afterwards; a replaced block
+takes its feed with it. `tests/test_world_feed.py` checks the feed against the plain checker, through replaced blocks and
+sudden stops; `tests/test_world_follow.py` runs it with the world engine on signed records end to end.

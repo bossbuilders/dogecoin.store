@@ -55,6 +55,8 @@ class Config:
     BOSSOS_URL = os.environ.get("BOSSOS_URL", "https://bossbuilders.ca")
     # Dogecoin.Store Wallet: its own host keeps the keys away from the rest of the site's pages.
     WALLET_HOST = os.environ.get("STORE_WALLET_HOST", "")                 # e.g. wallet.dogecoin.store ("" = same host)
+    SOCIAL_HOST = os.environ.get("STORE_SOCIAL_HOST", "")                 # e.g. social.dogecoin.store; needed in production
+    SOCIAL_RELAYS = os.environ.get("STORE_SOCIAL_RELAYS", "")             # wss://a/dsocial,wss://b/dsocial: three or more, two or more operators
     WALLET_ORIGINS = os.environ.get("STORE_WALLET_ORIGINS", "")           # store origins the wallet may answer, comma-separated
     DOGINALS_INDEXER_URL = os.environ.get("DOGINALS_INDEXER_URL", "")      # ord-style indexer(s), comma-separated, tried in order
     DOGINALS_INDEXER_TOKEN = os.environ.get("DOGINALS_INDEXER_TOKEN", "")  # sent as X-Indexer-Key (our own indexers check it)
@@ -76,6 +78,9 @@ class Config:
     # Ðnode ids (comma separated) allowed to hold private ÐMedia rooms. Keep this to the owner's own node until the
     # end-to-end encryption has been proven in real use.
     NETWORK_MEDIA_PRIVATE_NODES = os.environ.get("NETWORK_MEDIA_PRIVATE_NODES", "")
+    # ÐMedia apps (public keys only, "id:hexkey,..."): their passes are honoured, and they may fetch the members list
+    # with coordinator addresses. Example: lived:<LiveÐ's 64-hex Ed25519 public key>
+    NETWORK_MEDIA_APPS = os.environ.get("NETWORK_MEDIA_APPS", "")
     NETWORK_PUBLIC_HUB_URL = os.environ.get("NETWORK_PUBLIC_HUB_URL")      # default: <site>/network/hub (nginx -> hub)
 
     # DogeAI (AI executive). The key lives only in store.env on the server. No key = DogeAI says it isn't connected.
@@ -118,6 +123,7 @@ class Config:
         "checkout": (20, 600),
         "payment_check": (60, 300),
         "wallet_challenge": (20, 600),
+        "social_signin": (20, 600),
         "shopbuilder": (30, 600),
         "upload": (30, 3600),
         "dogeworld_ticket": (60, 600),
@@ -130,6 +136,7 @@ class Config:
         "wallet_treasury": (120, 600),
         "shared_relay": (2000, 600),     # OG Wallet's relay: every BossOS user arrives from BossOS's one server address
         "site_ai": (20, 3600),
+        "world_relay": (3000, 600),      # ÐWallet asking the nodes about DogeWorld (a status every few seconds while it's open)
     }
 
     @classmethod

@@ -40,7 +40,7 @@ NODE_LAG_OK = 30          # blocks a node may be behind and still count as synce
 PAIR_SECS = 3600
 TOKEN_DAYS = 365
 NAME_RE = re.compile(r"[^\w .\-']")
-PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|api/v1/names/(?:addresses/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}|[a-z0-9-]{1,63}\.(?:doge|dogecoin))|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
+PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|api/v1/names/(?:addresses/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}|[a-z0-9-]{1,63}\.(?:doge|dogecoin))|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount|world/v1/(?:status|places|enterprises|days(?:\?from=\d{1,9})?|address/[1-9A-HJ-NP-Za-km-z]{25,40}|rejected/[0-9a-f]{64}i\d{1,6}|state/(?:meta|exec|col|ent|cit|geo|nonce)/[0-9A-Za-z-]{1,80}))$")
 _recent_paths = deque(maxlen=50)          # recent questions, reused for spot checks
 
 
@@ -131,6 +131,9 @@ def directory_key():
 OFFER = {"cpu": (0, 1024), "ram_mb": (0, 4_194_304), "storage_gb": (0, 1_000_000), "bandwidth_gb_day": (0, 100_000), "gpu": (0, 64)}
 
 
+MEDIA_URL_RE = re.compile(r"wss://[A-Za-z0-9.-]{1,190}(:\d{2,5})?(/[A-Za-z0-9/_-]{0,60})?")
+
+
 def save_offer(node, offer, hardware):
     """What the operator chose to share. Never more than the machine says it has; nothing is shared by default."""
     offer, hardware = offer if isinstance(offer, dict) else {}, hardware if isinstance(hardware, dict) else {}
@@ -140,6 +143,11 @@ def save_offer(node, offer, hardware):
     for k, v in has.items():
         clean[k] = min(clean[k], max(v, 0))
     clean["media"] = offer.get("media") is True                    # carries ÐMedia calls; used only if the node is trusted
+    # Where the node answers as a ÐMedia coordinator (optional). Leads to the owner's computer, so it only ever goes in
+    # the members list (trusted Ðnodes and LiveÐ), never in a public one.
+    url = offer.get("media_url")
+    if clean["media"] and isinstance(url, str) and MEDIA_URL_RE.fullmatch(url):
+        clean["media_url"] = url
     clean["kinds"] = sorted({str(k)[:40] for k in offer.get("kinds") or [] if isinstance(k, str)})[:20] if isinstance(offer.get("kinds"), list) else []
     hw = json.dumps(hardware)[:4000]
     execute("INSERT INTO dnode_offers(node_id, offer, hardware, updated_at) VALUES (?,?,?,?) "
@@ -153,23 +161,54 @@ def offer(node_id):
     return json.loads(r["offer"]) if r else {}
 
 
-def media_nodes():
-    """Trusted, active nodes whose owner turned on the media role, for the ÐMedia anchor.
-    privateRooms only for nodes listed in NETWORK_MEDIA_PRIVATE_NODES (for now: the owner's own Mac)."""
+def media_nodes(members=False):
+    """Trusted, active nodes whose owner turned on the media role, for ÐMedia coordinators.
+    privateRooms only for nodes listed in NETWORK_MEDIA_PRIVATE_NODES (for now: the owner's own Mac).
+    members=True adds anchorUrl, where a node answers as a coordinator. That address leads to the owner's own
+    computer, so it is never in the public list: only trusted Ðnodes and registered apps (LiveÐ) get it."""
     allowed = {x.strip() for x in (current_app.config.get("NETWORK_MEDIA_PRIVATE_NODES") or "").split(",") if x.strip()}
     rows = query("SELECT n.id, n.public_id, i.public_key FROM network_nodes n JOIN dnode_identities i ON i.node_id=n.id "
                  "WHERE n.status='active' AND n.trusted=1 ORDER BY n.public_id")
-    return [{"id": r["public_id"], "publicKey": r["public_key"], "privateRooms": r["public_id"] in allowed}
-            for r in rows if offer(r["id"]).get("media") and not paused(r)][:500]
+    out = []
+    for r in rows:
+        o = offer(r["id"])
+        if not o.get("media") or paused(r):
+            continue
+        item = {"id": r["public_id"], "publicKey": r["public_key"], "privateRooms": r["public_id"] in allowed}
+        if members and o.get("media_url"):
+            item["anchorUrl"] = o["media_url"]
+        out.append(item)
+    return out[:500]
+
+
+def media_apps():
+    """Apps whose passes ÐMedia honours (public keys only), and that may fetch the members list:
+    NETWORK_MEDIA_APPS = "id:hexkey,id:hexkey". No webhook secret ever goes in here."""
+    out = []
+    for item in (current_app.config.get("NETWORK_MEDIA_APPS") or "").split(","):
+        app_id, _, key = item.strip().partition(":")
+        if re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", app_id) and re.fullmatch(r"[0-9a-f]{64}", key):
+            out.append({"id": app_id, "publicKey": key})
+    return out
+
+
+def _signed(prefix, body):
+    from .ed25519 import ed_sign
+    text = json.dumps(body, sort_keys=True, separators=(",", ":"))
+    seed = current_app.config.get("NETWORK_DIRECTORY_KEY") or ""
+    sig = ed_sign(bytes.fromhex(seed), prefix.encode() + text.encode()).hex() if re.fullmatch(r"[0-9a-f]{64}", seed) else None
+    return {"directory": text, "signature": sig, "key": directory_key()}
 
 
 def media_directory():
-    """The media node list, signed with the directory key so the anchor can trust it ("Dnode-Media-v1\n" + text)."""
-    from .ed25519 import ed_sign
-    text = json.dumps({"v": 1, "at": now(), "nodes": media_nodes()}, sort_keys=True, separators=(",", ":"))
-    seed = current_app.config.get("NETWORK_DIRECTORY_KEY") or ""
-    sig = ed_sign(bytes.fromhex(seed), b"Dnode-Media-v1\n" + text.encode()).hex() if re.fullmatch(r"[0-9a-f]{64}", seed) else None
-    return {"directory": text, "signature": sig, "key": directory_key()}
+    """The public media node list, signed with the directory key ("Dnode-Media-v1\n" + text). No addresses."""
+    return _signed("Dnode-Media-v1\n", {"v": 1, "at": now(), "nodes": media_nodes()})
+
+
+def media_members_directory():
+    """The members list: also coordinator addresses and app keys. Signed with a different prefix
+    ("Dnode-Media-Members-v1\n"), so the public list can never be passed off as this one."""
+    return _signed("Dnode-Media-Members-v1\n", {"v": 1, "at": now(), "nodes": media_nodes(members=True), "apps": media_apps()})
 
 
 def withdraw(node):

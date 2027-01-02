@@ -42,7 +42,7 @@ from concurrent.futures import ThreadPoolExecutor
 VERSION = "1.9.0"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
-PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|api/v1/names/(?:addresses/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}|[a-z0-9-]{1,63}\.(?:doge|dogecoin))|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
+PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|api/v1/names/(?:addresses/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}|[a-z0-9-]{1,63}\.(?:doge|dogecoin))|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount|world/v1/(?:status|places|enterprises|days(?:\?from=\d{1,9})?|address/[1-9A-HJ-NP-Za-km-z]{25,40}|rejected/[0-9a-f]{64}i\d{1,6}|state/(?:meta|exec|col|ent|cit|geo|nonce)/[0-9A-Za-z-]{1,80}))$")
 MAX_BODY = 4 * 1024 * 1024
 
 
@@ -663,6 +663,14 @@ def answer(cfg, job):
         st, d = send_tx(cfg, path[len("/pushtx/"):])
         call(cfg, cfg["hub"], "/reply", {"id": job.get("id"), "status": st, "ctype": "application/json", "body": base64.b64encode(json.dumps(d).encode()).decode()}, timeout=60)
         return
+    if PATH_RE.match(path) and path.startswith("/world/v1/"):
+        # DogeWorld: the world follower on this computer (dworld follow), when its owner runs one.
+        if cfg.get("world"):
+            st, ct, body = local_get({"indexer": cfg["world"]}, path)
+        else:
+            st, ct, body = 404, "application/json", b'{"error":"this node doesn\'t run DogeWorld"}'
+        call(cfg, cfg["hub"], "/reply", {"id": job.get("id"), "status": st, "ctype": ct, "body": base64.b64encode(body).decode()}, timeout=60)
+        return
     if PATH_RE.match(path) and path.startswith(("/block/", "/txchain/")):
         try:
             st, ct, body = from_node(cfg, path)
@@ -892,7 +900,8 @@ def send_offer(cfg):
     o = cfg.get("share") or {}
     st, j = call(cfg, cfg["store"], "/network/api/v1/offer", {"hardware": hardware() if o else {}, "offer": {
         "cpu": o.get("cpu", 0), "ram_mb": o.get("ram_mb", 0), "storage_gb": o.get("storage_gb", 0), "gpu": o.get("gpu", 0),
-        "bandwidth_gb_day": o.get("bandwidth_gb_day", 0), "kinds": o.get("kinds", []), "media": bool(o.get("media"))}})
+        "bandwidth_gb_day": o.get("bandwidth_gb_day", 0), "kinds": o.get("kinds", []), "media": bool(o.get("media")),
+        **({"media_url": media_url(cfg)} if o.get("media") and media_url(cfg) else {})}})
     return st == 200
 
 
@@ -923,15 +932,51 @@ def refresh_hubs(cfg):
 ID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
+MEDIA_NOTICE = """
+  Before you turn on ÐMedia, please read this. It means:
+    * You have to open ports on your router, so people on the internet can reach this computer.
+    * It runs the ÐMedia program, whose code isn't public, as your user: it could read your files.
+    * It gets this node's key, to sign in with. It never gets a wallet key.
+  Use a computer without a wallet or personal files on it.
+
+  Calls connect straight to this computer. There is no relay in between, so your internet address is not hidden
+  from everyone:
+    * Anyone who joins a PUBLIC room this computer holds can find your address with ordinary browser tools.
+      (Private rooms are only given to people the room's host lets in, but they can find it too.)
+    * As a coordinator (--public-url), the other Ðnode owners who run coordinators learn your address, and so do
+      the people LiveÐ lets into rooms you hold.
+    * Your address is never shown on Dogecoin.Store or BossBuilders.ca, and it is not in any public list.
+    * HTTPS certificates are listed in public logs. If your coordinator's name is one you use elsewhere, anyone
+      can look up the address behind it. Use a name that doesn't point back to you, on a wildcard certificate.
+  Calls are unpaid. You can turn the role off at any time: dnode.py share --media no
+"""
+
+
+def media_url(cfg):
+    return ((cfg.get("media") or {}).get("public_url") or "").strip()
+
+
 def media_env(cfg):
-    """The ÐMedia node's settings. It signs in to the anchor with this Ðnode's own key file, so no new key is made."""
+    """The ÐMedia process's settings. It signs in with this Ðnode's own key file, so no new key is made.
+    With a public address it is a coordinator (anchor): it holds rooms itself and takes over for coordinators
+    that go down. Without one it is a media node that connects out to a coordinator."""
     m = cfg.get("media") or {}
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}      # nothing else from this computer's settings
-    env.update({"DMEDIA_ENV": "production", "DMEDIA_MODE": "node", "DMEDIA_NODE_ID": cfg["node"], "DMEDIA_NODE_PRIVATE_KEY_FILE": KEYFILE,
-                "DMEDIA_ANCHOR_URL": m["anchor"], "DMEDIA_ANCHOR_PUBLIC_KEY": m["anchor_key"], "DMEDIA_HOST": "127.0.0.1",
+    env.update({"DMEDIA_ENV": "production", "DMEDIA_NODE_ID": cfg["node"], "DMEDIA_HOST": "127.0.0.1",
                 "DMEDIA_RTC_LISTEN_IP": "0.0.0.0", "DMEDIA_RTC_ANNOUNCED_ADDRESS": m["public_ip"],
                 "DMEDIA_RTC_PORT_BASE": str(m.get("port_base", 40000)), "DMEDIA_WORKERS": str(m.get("workers", 2)),
                 "DMEDIA_REGION": m.get("region") or "home", "DMEDIA_SERVE_DEMO": "0"})
+    if m.get("public_url"):
+        # Coordinator: the store's members list (coordinator addresses, app keys) is fetched with a request signed by
+        # this Ðnode's key and kept on disk, so a takeover still works while the store is offline.
+        env.update({"DMEDIA_MODE": "anchor", "DMEDIA_MESH": "1", "DMEDIA_ANCHOR_PRIVATE_KEY_FILE": KEYFILE, "DMEDIA_ANCHOR_LOCAL_MEDIA": "all",
+                    "DMEDIA_PORT": str(m.get("port", 7880)),
+                    "DMEDIA_NODES_URL": cfg["store"].rstrip("/") + "/network/api/v1/media-nodes/members",
+                    "DMEDIA_NODES_DIRECTORY_KEY": cfg.get("directory_key") or "",
+                    "DMEDIA_NODES_CACHE_FILE": os.path.join(HOME, "media-nodes.json")})
+    else:
+        env.update({"DMEDIA_MODE": "node", "DMEDIA_NODE_PRIVATE_KEY_FILE": KEYFILE,
+                    "DMEDIA_ANCHOR_URL": m["anchor"], "DMEDIA_ANCHOR_PUBLIC_KEY": m["anchor_key"]})
     if m.get("turn_urls") and m.get("turn_secret_file"):
         with open(m["turn_secret_file"]) as f:
             env.update({"DMEDIA_TURN_URLS": m["turn_urls"], "DMEDIA_TURN_SECRET": f.read().strip()})
@@ -940,6 +985,7 @@ def media_env(cfg):
 
 def media_wanted(cfg):
     return bool((cfg.get("share") or {}).get("media") and cfg.get("media") and cfg.get("signed")
+                and cfg["media"].get("notice_accepted")                # set up before the notice existed: set up again
                 and not cfg.get("paused") and not cfg.get("withdrawn"))
 
 
@@ -961,7 +1007,7 @@ class MediaRole:
             entry = os.path.join(cfg["media"]["dmedia"], "server", "src", "index.js")
             try:
                 self.proc = self.popen(["node", entry], env=media_env(cfg), cwd=cfg["media"]["dmedia"])
-                log(f"ÐMedia node started for {cfg['media']['anchor']}")
+                log("ÐMedia started as " + ("a coordinator" if media_url(cfg) else f"a media node for {cfg['media']['anchor']}"))
                 self.started = time.time()
             except (OSError, KeyError) as e:
                 log(f"couldn't start the ÐMedia node: {e}")
@@ -989,6 +1035,108 @@ def media_loop(role):
         time.sleep(5)
 
 
+# ---------- relay role: an ÐSocial relay beside the agent ----------
+def relay_wanted(cfg):
+    return bool((cfg.get("share") or {}).get("relay") and cfg.get("relay") and not cfg.get("paused") and not cfg.get("withdrawn"))
+
+
+def relay_command(cfg):
+    """The relay keeps its own key in its own folder. It gets neither this node's key nor anything about a wallet."""
+    r, o = cfg["relay"], cfg.get("share") or {}
+    cmd = ["node", "--no-warnings=ExperimentalWarning", os.path.join(r["code"], "dsocial", "relay", "main.mjs"), "run", "--data", os.path.join(HOME, "relay"),
+           "--port", str(r["port"]), "--copy", r["copy"], "--storage", str(o.get("storage_gb") or 5), "--traffic", str(o.get("bandwidth_gb_day") or 20)]
+    for p in r["peers"]:
+        cmd += ["--peer", p]
+    return cmd + (["--url", r["url"], "--proxy"] if r.get("url") else [])
+
+
+class RelayRole:
+    """Starts the relay when the owner has turned the role on, and again after a stop or a changed setting. Stops it on pause or withdraw."""
+
+    def __init__(self, popen=subprocess.Popen):
+        self.popen, self.proc, self.cmd, self.at, self.wait = popen, None, None, 0, 5
+
+    def tick(self, cfg):
+        cmd = relay_command(cfg) if relay_wanted(cfg) else None
+        if self.proc and self.proc.poll() is not None:
+            log(f"ÐSocial relay stopped (exit {self.proc.returncode}); restarting in {self.wait}s")
+            self.proc, self.at, self.wait = None, time.time() + self.wait, min(self.wait * 2, 300)
+        if self.proc and cmd != self.cmd:
+            self.stop()
+            self.at = 0
+        if cmd and not self.proc and time.time() >= self.at:
+            try:
+                env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}
+                self.proc, self.cmd, self.at = self.popen(cmd, env=env, cwd=cfg["relay"]["code"]), cmd, time.time()
+                log("ÐSocial relay started")
+            except OSError as e:
+                log(f"couldn't start the ÐSocial relay: {e}")
+                self.at = time.time() + 300
+        if self.proc and time.time() - self.at > 600:
+            self.wait = 5
+
+    def stop(self):
+        if self.proc:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+            log("ÐSocial relay stopped")
+        self.proc = None
+
+
+def relay_loop(role):
+    while True:
+        try:
+            role.tick(load())
+        except Exception as e:                             # like the media role, it must never take the agent down
+            log(f"relay role: {e.__class__.__name__}: {e}")
+        time.sleep(5)
+
+
+def cmd_relay(a):
+    """Set up the relay role. It still only runs after `share --relay yes`."""
+    cfg = load()
+    if a.off:
+        cfg.pop("relay", None)
+        save(cfg)
+        print(f"Relay role removed. What it kept is still in {os.path.join(HOME, 'relay')}; delete that folder if you don't want it.")
+        return
+    if not a.code or not os.path.isfile(os.path.join(a.code, "dsocial", "relay", "main.mjs")):
+        sys.exit(f"--code is a folder with the code from https://github.com/{GITHUB} (dsocial/relay/main.mjs is missing).")
+    try:
+        ver = tuple(int(x) for x in subprocess.run(["node", "--version"], capture_output=True, text=True, timeout=20).stdout.strip().lstrip("v").split(".")[:2])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        ver = ()
+    if ver < (22, 13):
+        sys.exit("The relay needs Node.js 22.13 or newer.")
+    address = re.compile(r"wss://[A-Za-z0-9.-]+(:\d{1,5})?/[A-Za-z0-9/_-]*")
+    for u in [a.url] * bool(a.url) + (a.peer or []):
+        if not address.fullmatch(u):
+            sys.exit(f"{u} isn't a relay address. They look like wss://relay.example/dsocial")
+    if not a.url and not a.peer:
+        sys.exit("Give --peer for a home node (the relays it copies from and feeds), or --url for a public relay.")
+    if not 1024 <= a.port <= 65535:
+        sys.exit("--port must be 1024 to 65535.")
+    if not re.fullmatch(r"all|records|ds1[0-9a-f]{40}(,ds1[0-9a-f]{40})*", a.copy):
+        sys.exit("--copy takes all, records, or identity IDs separated by commas.")
+    if not a.accept_risks:
+        sys.exit("Before you set this up, know that:\n"
+                 "  - this computer will keep and pass on what other people post. You can refuse or remove anything on your own relay;\n"
+                 "  - it also keeps private messages for people. They are encrypted and you can't read them, but you can see when\n"
+                 "    a mailbox gets something and how large it is;\n"
+                 + ("  - a public relay needs your own domain and certificate, and sees its visitors' internet addresses;\n" if a.url else
+                    "  - nothing is opened on your router: it only connects outward. The relays it uses see your internet address;\n")
+                 + "  - it runs as your user. It never asks for a wallet key and doesn't get this node's key.\n"
+                 "If that's all right, run this again with --accept-risks.")
+    cfg["relay"] = {"code": os.path.abspath(a.code), "url": a.url or "", "peers": a.peer or [], "port": a.port, "copy": a.copy}
+    save(cfg)
+    print("Relay role set up." + (f" Point {a.url} at 127.0.0.1:{a.port} (see dsocial/relay/README.md)." if a.url else ""))
+    if not (cfg.get("share") or {}).get("relay"):
+        print("It starts once you turn it on: dnode.py share --relay yes")
+
+
 def cmd_media(a):
     """Set up the media role. It still only runs after `share --media yes`, and only trusted nodes are given calls."""
     cfg = load()
@@ -1000,22 +1148,23 @@ def cmd_media(a):
     if not a.dmedia:
         sys.exit("--dmedia is the folder with the ÐMedia code.")
     if not a.accept_risks:
-        sys.exit("Before you set this up, know that:\n"
-                 "  - you have to open ports on your router, so people on the internet can reach this computer;\n"
-                 "  - it runs the ÐMedia program, whose code isn't public, as your user: it could read your files;\n"
-                 "  - it gets this node's key, to sign in with. It never gets a wallet key;\n"
-                 "  - callers see your home's internet address.\n"
-                 "Use a computer without a wallet or personal files on it. If that's all right, run this again with --accept-risks.")
-    if not a.anchor.startswith("wss://") or not re.fullmatch(r"[A-Za-z0-9_-]{43}|[0-9a-f]{64}", a.anchor_key or ""):
-        sys.exit("--anchor must be a wss:// address and --anchor-key the anchor's public key.")
+        sys.exit(MEDIA_NOTICE + "\nIf that's all right, run the same command again with --accept-risks.")
+    if a.public_url:
+        if not re.fullmatch(r"wss://[A-Za-z0-9.-]{1,190}(:\d{2,5})?(/[A-Za-z0-9/_-]{0,60})?", a.public_url):
+            sys.exit("--public-url is the wss:// address (with HTTPS) where people reach this computer's coordinator.")
+        if not cfg.get("directory_key"):
+            sys.exit("This node has no directory key yet. Run the installer again, then retry.")
+    elif not a.anchor.startswith("wss://") or not re.fullmatch(r"[A-Za-z0-9_-]{43}|[0-9a-f]{64}", a.anchor_key or ""):
+        sys.exit("--anchor must be a wss:// address and --anchor-key the anchor's public key (or give --public-url to be a coordinator).")
     if not os.path.isfile(os.path.join(a.dmedia, "server", "src", "index.js")):
         sys.exit(f"{a.dmedia} doesn't look like a ÐMedia folder (server/src/index.js is missing).")
     if not re.fullmatch(r"[0-9a-fA-F:.]{2,45}", a.public_ip or ""):
         sys.exit("--public-ip is the address other people reach this computer at.")
-    if not (1024 <= a.port_base <= 65000) or not (1 <= a.workers <= 16):
-        sys.exit("--port-base must be 1024 to 65000 and --workers 1 to 16.")
+    if not (1024 <= a.port_base <= 65000) or not (1 <= a.workers <= 16) or not (1024 <= a.port <= 65535):
+        sys.exit("--port-base must be 1024 to 65000, --port 1024 to 65535 and --workers 1 to 16.")
     cfg["media"] = {"dmedia": os.path.abspath(a.dmedia), "anchor": a.anchor, "anchor_key": a.anchor_key, "public_ip": a.public_ip,
-                    "port_base": a.port_base, "workers": a.workers, "region": (a.region or "")[:32]}
+                    "port_base": a.port_base, "workers": a.workers, "region": (a.region or "")[:32],
+                    "public_url": a.public_url or "", "port": a.port, "notice_accepted": int(time.time())}
     if a.turn_urls:
         if not a.turn_secret_file or not os.path.isfile(a.turn_secret_file):
             sys.exit("--turn-urls needs --turn-secret-file (the same secret as your coturn's static-auth-secret).")
@@ -1023,6 +1172,9 @@ def cmd_media(a):
     save(cfg)
     ports = f"{a.port_base}-{a.port_base + a.workers - 1}"
     print(f"Media role set up. Open (forward) UDP and TCP ports {ports} to this computer for the calls' audio and video.")
+    if a.public_url:
+        print(f"Coordinator: put an HTTPS proxy (for example Caddy) for {a.public_url.split('/')[2]} in front of 127.0.0.1:{a.port},"
+              " with WebSocket support, and forward TCP 443 to it.")
     if not (cfg.get("share") or {}).get("media"):
         print("It starts once you turn it on: dnode.py share --media yes")
 
@@ -1035,6 +1187,7 @@ def cmd_run(a):
     pool = ThreadPoolExecutor(max_workers=4)
     threading.Thread(target=job_loop, daemon=True).start()
     threading.Thread(target=media_loop, args=(MediaRole(),), daemon=True).start()
+    threading.Thread(target=relay_loop, args=(RelayRole(),), daemon=True).start()
     wait, seen, last_dir, last_offer = 2, None, 0, None
     while True:
         try:                                             # pause, resume, share and withdraw take effect without a restart
@@ -1049,8 +1202,9 @@ def cmd_run(a):
         if cfg.get("signed") and time.time() - last_dir > 21600:
             last_dir = time.time()
             refresh_hubs(cfg)
-        if cfg.get("signed") and last_offer != cfg.get("share") and send_offer(cfg):
-            last_offer = cfg.get("share")
+        offer_key = (json.dumps(cfg.get("share"), sort_keys=True), media_url(cfg))   # also resent when the coordinator address changes
+        if cfg.get("signed") and last_offer != offer_key and send_offer(cfg):
+            last_offer = offer_key
         paused = bool(cfg.get("paused"))
         idx = None if paused else index_height(cfg)
         st, j = call(cfg, cfg["hub"], "/poll", {"height": node_height(cfg), "indexer": idx is not None, "index_height": idx, "software": _indexer.get("kind", ""),
@@ -1111,8 +1265,11 @@ def cmd_status(a):
     print(f"State: {state} · identity: {'own key' if cfg.get('signed') else 'older token (run the installer again to get a key)'}")
     print("Sharing: " + (json.dumps(cfg["share"]) if cfg.get("share") else "nothing (see: dnode.py share --help)"))
     if cfg.get("media"):
-        print(f"Media role: {'on' if media_wanted(cfg) else 'set up, not running'} · anchor {cfg['media']['anchor']}"
-              " · calls are given only to trusted nodes")
+        print(f"Media role: {'on' if media_wanted(cfg) else 'set up, not running'} · "
+              + ("coordinator (address shared only with trusted Ðnodes and LiveÐ)" if media_url(cfg) else f"anchor {cfg['media']['anchor']}")
+              + " · calls are given only to trusted nodes")
+    if cfg.get("relay"):
+        print(f"Relay role: {'on' if relay_wanted(cfg) else 'set up, not running'} · {cfg['relay'].get('url') or 'home node, connects outward only'}")
     print(f"Node {cfg['node']} · owner {cfg['owner']} · hub {cfg['hub']}")
     print(f"Dogecoin node height: {node_height(cfg)}")
     node, idx = node_height(cfg), index_height(cfg)
@@ -1163,6 +1320,10 @@ def cmd_share(a):
             o["media"] = a.media == "yes"
             if o["media"] and not cfg.get("media"):
                 print("Note: set the media role up too: dnode.py media --help")
+        if a.relay is not None:
+            o["relay"] = a.relay == "yes"
+            if o["relay"] and not cfg.get("relay"):
+                print("Note: set the relay role up too: dnode.py relay --help")
         if a.on_battery is not None:
             o["on_battery"] = a.on_battery == "yes"
         if a.min_battery is not None:
@@ -1290,8 +1451,8 @@ def cmd_update(a):
 
 def cmd_set(a):
     cfg = load()
-    for k in ("conf", "datadir", "indexer", "dawg"):
-        v = getattr(a, k)
+    for k in ("conf", "datadir", "indexer", "dawg", "world"):
+        v = getattr(a, k, None)
         if v is not None:
             cfg[k] = v
     if a.no_indexer is not None:
@@ -1319,24 +1480,34 @@ def main():
     c.add_argument("--jobs", help="job types to accept, separated by commas, or all, or none")
     c.add_argument("--shared-kernel", choices=("yes", "no"), help="let jobs run in plain Docker, which shares this computer's kernel")
     c.add_argument("--media", choices=("yes", "no"), help="carry ÐMedia live calls (unpaid; trusted nodes only)")
+    c.add_argument("--relay", choices=("yes", "no"), help="run an ÐSocial relay (unpaid)")
     c.add_argument("--off", action="store_true", help="share nothing")
     m = sub.add_parser("media", help="set up the ÐMedia node this agent runs when sharing --media yes")
     m.add_argument("--dmedia", help="folder with the ÐMedia code"); m.add_argument("--anchor", default="", help="wss://…/v1/node")
     m.add_argument("--anchor-key", help="the anchor's public key"); m.add_argument("--public-ip")
     m.add_argument("--port-base", type=int, default=40000); m.add_argument("--workers", type=int, default=2)
     m.add_argument("--region"); m.add_argument("--turn-urls"); m.add_argument("--turn-secret-file")
+    m.add_argument("--public-url", help="be a coordinator: wss:// address people reach this computer at (behind your HTTPS proxy)")
+    m.add_argument("--port", type=int, default=7880, help="local port the coordinator listens on (127.0.0.1)")
     m.add_argument("--accept-risks", action="store_true", help="you have read what it does; run without this to see it")
     m.add_argument("--off", action="store_true", help="remove the media role")
+    rl = sub.add_parser("relay", help="set up the ÐSocial relay this agent runs when sharing --relay yes")
+    rl.add_argument("--code", help="folder with the code from GitHub"); rl.add_argument("--url", default="", help="wss://…/dsocial, for a public relay")
+    rl.add_argument("--peer", action="append", help="another relay to copy from; may be repeated"); rl.add_argument("--port", type=int, default=5090)
+    rl.add_argument("--copy", default="all", help="all, records, or identity IDs separated by commas")
+    rl.add_argument("--accept-risks", action="store_true", help="you have read what it does; run without this to see it")
+    rl.add_argument("--off", action="store_true", help="remove the relay role")
     s = sub.add_parser("core-ready"); s.add_argument("--conf", required=True)
     s = sub.add_parser("update", help="get the newest version, if the store and GitHub agree on it"); s.add_argument("--yes", action="store_true")
     s = sub.add_parser("set")
     for k in ("conf", "datadir", "indexer", "dawg"):
         s.add_argument("--" + k)
+    s.add_argument("--world", help="the DogeWorld follower on this computer, e.g. http://127.0.0.1:8095 (empty: none)")
     s.add_argument("--no-indexer", choices=("yes", "no"))
     s.add_argument("--send-tx", choices=("yes", "no"), help="pass signed transactions from wallets on to the network (default no)")
     a = ap.parse_args()
     {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "update": cmd_update, "core-ready": cmd_core_ready, "share": cmd_share, "rebuild": cmd_rebuild,
-     "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw, "media": cmd_media}[a.cmd](a)
+     "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw, "media": cmd_media, "relay": cmd_relay}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -227,5 +227,8 @@ const twins = await Promise.all(['one', 'two'].map(async (name) => { const b = {
 await add('history: at the same second the lower ID wins', { ...base, records: [good], events: twins });
 await add('history: another identity’s events are passed over', { ...base, records: [good], events: [e1, await signHead(phone, { ...e1.head, id: D }, e1.body)] });
 
+const [r1, r2, r3] = [await event(laptop, A, 'relay', T + 40), await event(laptop, A, 'relay', T + 41), await event(phone, A, 'relay', T + 40)];
+await add('history: relay notices, newest per relay', { ...base, records: [good, addLaptop], events: [r1, r2, r3] });
+
 writeFileSync(new URL('vectors.jsonl', import.meta.url), out.map((x) => JSON.stringify(x)).join('\n') + '\n');
 console.log(`${out.length} vectors`);

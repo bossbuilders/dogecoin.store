@@ -5,6 +5,7 @@
 // one, and the browser says which site that window is on. A link, or another website, can open this page but can't ask for anything.
 import * as W from './core.js';
 import * as V from './vault.js';
+import * as S from './social.js';
 
 if (location.protocol === 'http:' && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   location.replace('https://' + location.host + location.pathname + location.hash);   // never approve on an unencrypted page
@@ -14,7 +15,7 @@ const $ = (s) => document.querySelector(s);
 const main = $('#main');
 const origins = JSON.parse(main.dataset.origins || '[]');
 const asker = window.opener;
-let req = null;
+let req = null, social = null;
 history.replaceState(null, '', location.pathname);           // anything in the address is ignored
 
 // Resolves with the first request from the opener, and only while it's on one of the store's own sites.
@@ -63,6 +64,7 @@ async function init() {
     row('What it does', 'Lets the shop see your public address. It can’t move funds.');
   } else if (req.kind === 'sign') {
     if (typeof req.message !== 'string' || req.message.length > 2000) { $('#c-title').textContent = 'Not a valid request'; return; }
+    if (S.isSocial(req.message)) { $('#c-title').textContent = 'Not a valid request'; msg('ÐSocial approvals aren’t signed this way.', true); return; }
     if (req.address && ![saved.spend.address, saved.vault?.address].includes(req.address)) {
       $('#c-title').textContent = 'Different address'; msg(`This wallet doesn’t hold ${req.address}.`, true); return reply({ ok: false, error: 'address' });
     }
@@ -70,6 +72,19 @@ async function init() {
     row('Address', req.address || saved.spend.address);
     row('Message', req.message);
     row('What it does', 'Proves this address is yours. It can’t move funds.');
+  } else if (req.kind === 'social') {
+    social = S.readRequest(req.request);
+    if (!social) { $('#c-title').textContent = 'Not a valid request'; return; }
+    const site = req.origin.replace(/^https?:\/\//, ''), add = social.ask === 'social.device.add';
+    $('#c-title').textContent = add ? 'Approve this device' : 'Remove a device';
+    row('Comes from', site);
+    row('Device code', await S.deviceCode(social.dev));
+    if (add) {
+      row('Asks for', 'Posting, messaging and signing in as you, from this browser on ' + site);
+      row('Lasts until', new Date(Date.now() + social.days * 86400000).toLocaleDateString(undefined, { dateStyle: 'long' }));
+      row('What it can’t do', 'Move your Dogecoin, change your recovery wallets or approve other devices.');
+      if (!social.id) { $('#c-social').classList.remove('hidden'); await whichAddress(); }
+    } else row('What it does', 'Shuts that device out for good. Anything it posted after its last genuine post stops counting. It doesn’t erase what is already on it.');
   } else if (req.kind === 'link') {
     if (!LINK_RE.test(String(req.message || ''))) { $('#c-title').textContent = 'Not a valid request'; return; }
     $('#c-title').textContent = 'Use your Doginals in DogeWorld';
@@ -94,6 +109,19 @@ async function init() {
   if (acct.passkey) $('#c-pk').classList.remove('hidden');
   $('#c-pass').focus();
 }
+// An identity's address is public for good, so the person sees what an address they already use would give away.
+async function whichAddress() {
+  const { address } = V.saved().spend, out = $('#c-old-note');
+  $('#c-old-addr').textContent = address;
+  const show = () => { out.classList.toggle('hidden', !$('#c-old').checked); };
+  for (const r of ['#c-fresh', '#c-old']) $(r).addEventListener('change', show);
+  show();
+  out.textContent = 'Anyone will be able to link your profile to this address, and see its balance and payments. This can’t be undone.';
+  try {
+    const c = V.summarize((await V.coins(address)).coins);
+    out.textContent = `Anyone will be able to link your profile to this address and see that it holds ${doge(c.total)}, and every payment it made or gets. This can’t be undone.`;
+  } catch { out.textContent += ' (Its balance couldn’t be read just now.)'; }
+}
 $('#c-again-btn').addEventListener('click', () => { V.allowSite(req.origin); $('#c-again').classList.add('hidden'); msg(''); $('#c-sum').textContent = ''; init(); });
 $('#c-no2').addEventListener('click', () => reply({ ok: false, error: 'revoked' }));
 $('#c-pk').addEventListener('click', () => approve(() => V.unlockWithPasskey(), $('#c-pk')));
@@ -111,6 +139,12 @@ async function approve(open, btn) {
     if (req.kind === 'sign') {
       const key = req.address && keys.vault?.address === req.address ? keys.vault : keys.spend;
       return done({ ok: true, address: key.address, signature: await W.signMessage(key, req.message) }, 'Signed.');
+    }
+    if (req.kind === 'social') {
+      const fresh = await S.socialKey(keys.spend);
+      let key = $('#c-old').checked ? keys.spend : fresh;
+      if (social.id) for (const k of [fresh, keys.spend, keys.vault].filter(Boolean)) if (await S.identity(k.address) === social.id) key = k;
+      return done({ ok: true, record: await S.signDevice(key, social) }, social.ask === 'social.device.add' ? 'Approved.' : 'Removed.');
     }
     if (req.kind === 'link') {
       const items = [];
