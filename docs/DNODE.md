@@ -47,7 +47,7 @@ and runs as its own background service (`dnode-dawg`, port 8090), so it starts a
 - The node says which program it runs, so this protects against our mistakes, not against someone lying about it. Agents older
   than 1.3.0 don't say: don't point one at ÐAWG.
 - 0.5.0 also keeps .doge and .dogecoin names, but only in a data folder it began itself. With older data everything else works.
-- `DAWG_REF` is on branch `dawg-names`. Keep that branch, or the installer can't fetch it.
+- `DAWG_REF` is on branch `dawg-parallel`. Keep that branch, or the installer can't fetch it.
 - Linux also needs `libsqlite3-dev`. If this repo becomes private, the installer can't fetch ÐAWG any more.
 
 When ÐAWG becomes the default, keep ord-dogecoin on a node or two. Two different programs agreeing says more than two copies of one.
