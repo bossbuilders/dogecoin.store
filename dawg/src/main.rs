@@ -28,9 +28,10 @@ use std::time::{Duration, Instant};
 const HELP: &str = "ÐAWG, a small Doginals indexer
 
   dawg run --conf /path/to/dogecoin.conf --data /path/to/folder [--port 8090] [--threads 2] [--stop-at BLOCK] [--blocks FOLDER] [--notes yes|no]
-           [--addresses yes|no] [--address-history-from BLOCK] [--address-memory MB]
+           [--addresses yes|no] [--address-history-from BLOCK] [--address-memory MB] [--world-from BLOCK]
       --addresses yes also keeps every address's unspent coins and history (from block 0, in its own file), so wallets
       can ask this computer for balances. It takes a day or more to catch up and tens of GB.
+      --world-from BLOCK keeps the DogeWorld feed from that block on (the world's start block), for the world engine.
       Reads blocks from your own Dogecoin Core and answers questions on this computer only.
   dawg compare --data /path/to/folder [--ord http://127.0.0.1:8080] [--sample 500] [--conf /path/to/dogecoin.conf]
       Checks ÐAWG's answers against an ord-dogecoin indexer. Reads only; changes nothing.
@@ -184,7 +185,8 @@ fn run(a: &Args) -> Result<(), String> {
     let first = a.num("first-height", FIRST_HEIGHT)?; // for tests
     // Holding the port also stops a second ÐAWG from using the same database by mistake.
     let l = std::net::TcpListener::bind(("127.0.0.1", port as u16)).map_err(|e| format!("port {port} on this computer: {e}. Is ÐAWG already running?"))?;
-    let mut ix = Index::open(&path, first)?;
+    let world_from = match a.0.get("world-from") { Some(v) => Some(v.parse::<u32>().map_err(|_| "--world-from needs a block number")?), None => None };
+    let mut ix = Index::open_with(&path, first, world_from)?;
     let with_addrs = a.0.get("addresses").is_some_and(|v| v == "yes");
     let addr_path = format!("{dir}/addresses.sqlite");
     let mempool = with_addrs.then(|| Arc::new(mempool::Mempool::default()));
@@ -253,7 +255,7 @@ fn run(a: &Args) -> Result<(), String> {
                 }
                 drop(ix);
                 std::thread::sleep(Duration::from_secs(5));
-                ix = Index::open(&path, first)?; // back to the last saved point
+                ix = Index::open_with(&path, first, world_from)?; // back to the last saved point
             }
         }
     }

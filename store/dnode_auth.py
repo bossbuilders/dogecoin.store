@@ -78,3 +78,36 @@ def require_node(audience):
     if not isinstance(b, dict):
         raise AuthError("Bad request.")
     return n, b
+
+
+APP_PREFIX = "Dmedia-App-v1"
+
+
+def app_message(audience, app, path, ts, nonce, body):
+    return "\n".join([APP_PREFIX, audience, app, path, str(ts), nonce, hashlib.sha256(body).hexdigest()]).encode()
+
+
+def require_app(audience, apps):
+    """A request signed by a registered ÐMedia app (LiveÐ) with its pass-signing key: X-Dmedia-App, -Ts, -Nonce, -Sig."""
+    app_id = request.headers.get("X-Dmedia-App", "")
+    key = next((a["publicKey"] for a in apps if a["id"] == app_id), None)
+    if not key:
+        raise AuthError("Unknown app.")
+    h = request.headers
+    ts, nonce, sig = h.get("X-Dmedia-Ts", ""), h.get("X-Dmedia-Nonce", ""), h.get("X-Dmedia-Sig", "")
+    if not re.fullmatch(r"\d{1,12}", ts) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
+        raise AuthError("Unsigned request.")
+    age = now() - int(ts)
+    if age > MAX_AGE or age < -MAX_AHEAD:
+        raise AuthError("The clock is wrong, or the message is old.")
+    try:
+        raw = base64.b64decode(sig, validate=True)
+    except ValueError:
+        raise AuthError("Bad signature.")
+    body = request.get_data(cache=True) or b""
+    if not ed_verify(bytes.fromhex(key), app_message(audience, app_id, request.path, ts, nonce, body), raw):
+        raise AuthError("Bad signature.")
+    t = now()
+    execute("DELETE FROM dnode_nonces WHERE at<?", (t - 2 * (MAX_AGE + MAX_AHEAD),))
+    if get_db().execute("INSERT OR IGNORE INTO dnode_nonces(node_id, nonce, at) VALUES (?,?,?)", ("app:" + app_id, nonce, t)).rowcount != 1:
+        raise AuthError("That message was already used.")

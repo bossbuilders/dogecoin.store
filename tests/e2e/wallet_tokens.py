@@ -229,7 +229,7 @@ class Phone:
 
     def home(self):
         g = self.pg
-        for b in ("#tk-back", "#d-home", "#dd-back", "#s-cancel", "#cf-back"):
+        for b in ("#tk-back", "#d-home", "#dd-back", "#s-cancel", "#cf-back", "#nm-back", "#nm-one-back", "#or-back", "#st-back"):
             if g.is_visible(b):
                 g.click(b)
         if g.is_visible("#s-cancel"):

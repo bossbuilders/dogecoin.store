@@ -80,13 +80,14 @@ async function api(path, opts = {}) {
 }
 // Coins once seen holding a Doginal or Dunes are remembered on this device, so they stay protected while the indexer is away.
 export async function coins(address) {
-  const r = await api(`/wallet/api/coins?address=${encodeURIComponent(address)}`), was = notes().held || {}, now = {};
+  const r = await api(`/wallet/api/coins?address=${encodeURIComponent(address)}`), was = notes().held || {}, now = {}, reserved = new Set([...(notes().reserved || []), ...nameJobs().filter((j) => !j.revealed).map((j) => `${j.commit}:1`)]);
   for (const c of r.coins) {
     const k = `${c.txid}:${c.vout}`, w = was[address]?.[k] || 0;                 // 1: Doginal, 2: Dunes
     if (c.inscriptions == null && w & 1) c.inscriptions = true;
     if (c.dunes == null && w & 2) c.dunes = true;
     const v = (c.inscriptions === true ? 1 : 0) + (c.dunes === true ? 2 : 0);
     if (v) now[k] = v;
+    if (reserved.has(k)) c.reserved = true;                                       // already promised to a website or name that's still being sent
   }
   if (JSON.stringify(was[address] || {}) !== JSON.stringify(now)) note((n) => { n.held = { ...(n.held || {}), [address]: now }; });
   return r;
@@ -120,6 +121,9 @@ export const doginals = (address) => api(`/wallet/api/doginals?address=${encodeU
 export const indexer = () => api('/wallet/api/indexer');
 export const myNodes = (body) => api('/wallet/api/mynodes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 export const tokens = (address) => api(`/wallet/api/tokens?address=${encodeURIComponent(address)}`);
+// DogeWorld (beta): the world's starting record, and questions to the nodes that run the world.
+export const worldGenesis = () => api('/wallet/api/world/genesis');
+export const world = (path) => api(`/wallet/api/world/${path}`);
 export const listing = (id) => api(`/wallet/api/listing/${encodeURIComponent(id)}`);
 const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 export const publishListing = (body) => post('/wallet/api/listings', body);
@@ -148,6 +152,25 @@ export const tradeDo = (id, what, body) => post(`/wallet/api/trades/${encodeURIC
 const NOTES = 'dsw.notes.v1';
 export function notes() { try { return { bids: {}, trades: [], offers: {}, ...JSON.parse(localStorage.getItem(NOTES) || '{}') }; } catch { return { bids: {}, trades: [], offers: {} }; } }
 export function note(fn) { const n = notes(); fn(n); try { localStorage.setItem(NOTES, JSON.stringify(n)); } catch { /* storage blocked */ } }
+
+// A website being sent: every transaction, signed, so it can carry on after a pause. Kept apart from the notes, because it's big.
+const SITE = 'dsw.site.v1';
+export function siteJob() { try { return JSON.parse(localStorage.getItem(SITE) || 'null'); } catch { return null; } }
+export function saveSiteJob(job, reserved = null) {
+  if (!job) { localStorage.removeItem(SITE); note((n) => { delete n.reserved; }); return; }
+  try { localStorage.setItem(SITE, JSON.stringify(job)); if (reserved) localStorage.setItem(NOTES, JSON.stringify({ ...notes(), reserved })); }
+  catch { if (reserved) { localStorage.removeItem(SITE); throw new Error('This browser has no room to keep the site while it’s sent. Make it smaller, or free some space. Nothing was sent.'); } }
+}
+
+// Names being registered or changed: two transactions, the second sent once the first is in a block.
+export const nameJobs = () => notes().nameJobs || [];
+export function saveNameJobs(fn) {
+  const n = notes(); n.nameJobs = fn(n.nameJobs || []).slice(-30);
+  try { localStorage.setItem(NOTES, JSON.stringify(n)); } catch { throw new Error('This browser has no room to remember the name while it’s sent. Free some space. Nothing was sent.'); }
+}
+export const siteDraft = (body) => post('/wallet/api/site-draft', body);
+export const nameInfo = (name) => api(`/wallet/api/names/${encodeURIComponent(name)}`);
+export const namesOn = (address) => api(`/wallet/api/names?address=${encodeURIComponent(address)}`);
 
 export const inscribe = (hexes, own, start = 0, more = {}) => post('/wallet/api/inscribe', { hexes, own, start, ...more });
 
@@ -183,7 +206,7 @@ export function markSent(address) { note((n) => { n.sentTo = { ...(n.sentTo || {
 // dogecoin:ADDRESS?amount=12.5&label=...  (also plain addresses)
 export function parsePayUri(text) {
   const t = String(text || '').trim();
-  const m = t.match(/^(?:dogecoin:)?([A-Za-z0-9]{25,40})(?:\?(.*))?$/i);
+  const m = t.match(/^(?:dogecoin:)?([A-Za-z0-9]{25,40}|[a-z0-9-]{1,63}\.(?:doge|dogecoin))(?:\?(.*))?$/i);
   if (!m) return null;
   const q = new URLSearchParams(m[2] || '');
   const amount = q.get('amount');

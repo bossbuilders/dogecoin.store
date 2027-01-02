@@ -7,10 +7,11 @@ can reach it. Shop pages talk to it through a popup (connect) that only answers 
 import hashlib
 import json
 import hmac
+import re
 
 from flask import (Blueprint, abort, current_app, jsonify, redirect, render_template, request, session, url_for)
 
-from .. import doginals, money, onchain, settings, tokens, trades, treasury, walletchain
+from .. import doginals, money, names, onchain, settings, tokens, trades, treasury, walletchain
 from .. import wallet as W
 from ..chain import ChainError
 from ..db import execute, now, query
@@ -77,6 +78,8 @@ def _host():
 def _headers(resp):
     # Doginal pictures come from the store's own content address (sandboxed there), never from the wallet's.
     resp.headers["Content-Security-Policy"] = WALLET_CSP.replace("img-src 'self' data: blob:", "img-src 'self' data: blob: " + " ".join(store_origins()))
+    if request.endpoint == "wallet.app_page" and _dweb():      # to collect a shop's orders, and to read back its own sites
+        resp.headers["Content-Security-Policy"] = resp.headers["Content-Security-Policy"].replace("connect-src 'self'", "connect-src 'self' " + " ".join(_gateways("dweb_gateway", "dweb_more")))
     resp.headers["Cache-Control"] = "no-store"
     # The approval popup must keep its link to the shop page that opened it (to answer it), so only the main
     # wallet page cuts ties with other windows.
@@ -96,11 +99,34 @@ def _tokens_open():
     return _open() and (tokens.enabled() or session.get("wallet_preview") or (current_user() and current_user()["role"] == "admin"))
 
 
+def _dweb():
+    """ÐWeb's gateway address ('' if none is set), or None when publishing isn't open to this visitor."""
+    from .. import settings
+    if not _open() or not (settings.get("dweb_enabled") or session.get("wallet_preview") or (current_user() and current_user()["role"] == "admin")):
+        return None
+    return next(iter(_gateways("dweb_gateway")), "")
+
+
+def _gateways(*which):
+    urls = [u.strip().rstrip("/") for k in which for u in settings.get(k).split(",")]
+    return [u for u in urls if re.fullmatch(r"https://[a-z0-9.-]+(:\d+)?|http://[a-z0-9.-]*localhost(:\d+)?", u)]
+
+
+def _site_ai():
+    from .. import sitemaker
+    return bool(_dweb() is not None and settings.get("dogeai_enabled") and (sitemaker.enabled() or (current_user() and current_user()["role"] == "admin")))
+
+
+def _names_open():
+    return bool(_open() and (names.enabled() or session.get("wallet_preview") or (current_user() and current_user()["role"] == "admin")))
+
+
 def _ctx(**kw):
     from .. import actionfees
     fee = actionfees.required("inscribe")
     return dict(csrf=csrf_token(), is_open=_open(), limits=W.limits(), store_origins=store_origins(), market_open=_market_open(),
                 indexer=bool(current_app.config.get("DOGINALS_INDEXER_URL")),
+                dweb=_dweb(), site_ai=_site_ai(), gateways=" ".join(_gateways("dweb_gateway", "dweb_more")) if _dweb() else "", names_open=_names_open(),
                 ins_fee_koinu=str(fee[0]) if fee else "0", ins_fee_to=fee[1] if fee else "",
                 ins_fee_doge=money.doge_str(fee[0]) if fee else "0", ins_prices=[[m, str(k)] for m, k in actionfees.inscribe_prices()],
                 ins_to=actionfees.address() or "", ins_notice=actionfees.INSCRIBE_NOTICE, **kw)
@@ -231,6 +257,40 @@ def api_tokens():
     if got is None:
         return jsonify(ok=False, error="Token balances can't be confirmed right now. Your tokens are safe; try again in a few minutes."), 503
     return jsonify(ok=True, address=address, **got)
+
+
+@bp.post("/api/site-draft")
+def api_site_draft():
+    """DogeAI fills in the website form. It publishes nothing and changes nothing here."""
+    from .. import dogeai, sitemaker
+    if not _site_ai():
+        return jsonify(ok=False, error="DogeAI doesn't make websites here yet."), 403
+    rate_limit("site_ai")
+    b = request.get_json(silent=True)
+    b = b if isinstance(b, dict) else {}
+    try:
+        page, left_out = sitemaker.draft(b.get("say"), b.get("now"), (current_user() or {"id": None})["id"])
+    except dogeai.DogeAIError as e:
+        return jsonify(ok=False, error=str(e)), 400
+    return jsonify(ok=True, page=page, left_out=left_out)
+
+
+@bp.get("/api/names")
+@bp.get("/api/names/<name>")
+def api_names(name=None):
+    """One name, or every name on an address. Never guesses: 503 when it can't be sure."""
+    if not _names_open():
+        return jsonify(ok=False, error="Names aren't open in ÐWallet yet."), 403
+    address = (request.args.get("address") or "").strip()
+    if name is None and not is_address(address):
+        return jsonify(ok=False, error="Not a Dogecoin address."), 400
+    if name is not None and not names.normal(name):
+        return jsonify(ok=False, error="A name is letters, numbers and dashes, then .doge or .dogecoin."), 400
+    rate_limit("wallet_coins")
+    got = names.held_by(address) if name is None else names.look_up(name)
+    if got is None:
+        return jsonify(ok=False, error="Names can't be checked right now. Try again in a few minutes."), 503
+    return jsonify(ok=True, names=got) if name is None else jsonify(ok=True, **got)
 
 
 @bp.get("/api/doginals")
@@ -369,13 +429,21 @@ def api_inscribe():
         v0 = txs[k]["vin"][0]
         if v0["txid"] != ids[k - 1] or v0["vout"] != 0 or W.address_of_script(txs[k - 1]["vout"][0]["script"]) is None:
             return jsonify(ok=False, error="That isn't an inscription."), 400
+    from .. import world
     fee_to = actionfees.address()
-    fee_paid = 0
+    g = world.genesis()
+    world_to = g["fee_address"] if g else None
+    fee_paid = world_paid = 0
     for k, t in enumerate(txs):                     # only the chain's own coins, change to this wallet, and the platform fee
         for i, o in enumerate(t["vout"]):
             a = W.address_of_script(o["script"])
             if fee_to and k == 0 and i > 0 and a == fee_to:
                 fee_paid += o["value"]
+                if a == world_to:
+                    world_paid += o["value"]
+                continue
+            if world_to and k == 0 and i > 0 and a == world_to:     # DogeWorld: the world's fee, in the inscription's own transaction
+                world_paid += o["value"]
                 continue
             if not (a in own or (i == 0 and a and a.startswith(("9", "A")))):
                 return jsonify(ok=False, error="An inscription can only pay this wallet."), 400
@@ -392,7 +460,15 @@ def api_inscribe():
             return jsonify(ok=False, error="That isn't an inscription."), 400
         # Begun before there was one price and a warning: the wallet says so, and it pays what it was told then.
         old = body.get("began_before") is True
-        least = actionfees.fee_koinu("inscribe") if old and fee_to else actionfees.inscribe_least(ctype, data, sum(len(b) for b in raw.values()))
+        kind = world.inscription_kind(ctype, data, own) if g else None
+        if world_paid and not (kind and kind[0] == "act"):
+            return jsonify(ok=False, refused=True, error="Only DogeWorld actions pay the world's fee address. Nothing was sent."), 400
+        if kind:                                    # a world action pays the world's fee instead of the store's price
+            least, old = 0, True
+            if world_paid < kind[1]:
+                return jsonify(ok=False, refused=True, error="These world actions need their fee paid to the world. Nothing was sent. Reload ÐWallet and try again."), 400
+        else:
+            least = actionfees.fee_koinu("inscribe") if old and fee_to else actionfees.inscribe_least(ctype, data, sum(len(b) for b in raw.values()))
         if fee_paid < least:
             return jsonify(ok=False, refused=True, error="The price of an inscription has changed. Nothing was sent. Reload ÐWallet and try again."), 400
         notice = body.get("notice") if isinstance(body.get("notice"), dict) else {}
@@ -402,7 +478,7 @@ def api_inscribe():
         elif version != actionfees.INSCRIBE_NOTICE or lang not in ("fr", "en"):
             return jsonify(ok=False, refused=True, error="Read and tick the warning first. Nothing was sent. If you don't see it, reload ÐWallet."), 400
         execute("INSERT OR IGNORE INTO inscriptions(id, address, notice, notice_lang, content_type, bytes, fee_koinu, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                (iid, own[0], version, lang, ctype[:100], len(data), fee_paid, now()))
+                (iid, own[0], version, lang, ctype[:100], len(data), fee_paid + world_paid, now()))
     sent = start
     try:
         for h in hexes[start:]:
@@ -415,7 +491,7 @@ def api_inscribe():
                               if waiting else "The network didn't take every part yet. Your wallet will finish it: press Continue."),
                        detail=str(e)[:300]), 502
     execute("UPDATE inscriptions SET sent_at=? WHERE id=? AND sent_at IS NULL", (now(), iid))
-    audit("wallet.inscribe", "wallet", ids[-1], parts=len(hexes), fee_koinu=fee_paid)
+    audit("wallet.inscribe", "wallet", ids[-1], parts=len(hexes), fee_koinu=fee_paid, world_fee_koinu=world_paid)
     return jsonify(ok=True, sent=sent, txids=ids, id=ids[-1] + "i0")
 
 
@@ -874,3 +950,39 @@ def api_treasury_act(tid, action):
     except (treasury.TreasuryError, W.WalletError) as e:
         return jsonify(ok=False, error=str(e)), 400
     return jsonify(ok=True, **treasury.public(t))
+
+
+# ---------- DogeWorld (beta) ----------
+@bp.get("/api/world/genesis")
+def api_world_genesis():
+    """The world's starting record (fee address, fees, issuer), so ÐWallet can build and pay for world actions."""
+    from .. import world
+    g = world.genesis()
+    if not _open() or not g:
+        return jsonify(ok=False, error="DogeWorld isn't open yet."), 404
+    return jsonify(ok=True, genesis=g, sha256=world.record()["sha256"])
+
+
+@bp.get("/api/world/<path:rest>")
+def api_world(rest):
+    """ÐWallet's questions to the nodes that run DogeWorld (the same as /network/api/v1/world/, on the wallet's host)."""
+    from .. import world
+    from ..network import PATH_RE
+    if not _open() or world.published() is None or not settings.get("network_enabled"):
+        return jsonify(ok=False, error="DogeWorld isn't open yet."), 404
+    path = "/world/v1/" + rest + (("?" + request.query_string.decode()) if request.query_string else "")
+    if not PATH_RE.match(path):
+        return jsonify(ok=False, error="Not a DogeWorld question."), 400
+    rate_limit("world_relay")
+    got = world.ask(path)
+    if got is None:
+        return jsonify(ok=False, error="No node that runs DogeWorld answered. Try again in a minute."), 503
+    try:
+        d = json.loads(got[2])
+    except ValueError:
+        return jsonify(ok=False, error="A node gave an odd answer."), 502
+    if got[0] != 200:
+        return jsonify(ok=False, error=(d.get("error") if isinstance(d, dict) else None) or "The node couldn't answer."), got[0]
+    resp = jsonify(ok=True, **d) if isinstance(d, dict) else jsonify(ok=True, list=d)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp

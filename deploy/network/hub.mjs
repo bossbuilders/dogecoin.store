@@ -14,7 +14,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-export const PATH_RE = /^\/(output\/[0-9a-f]{64}:\d{1,5}|inscription\/[0-9a-f]{64}i\d{1,6}|content\/[0-9a-f]{64}i\d{1,6}|api\/v1\/(?:drc20\/(?:addresses|transfers)|dunes\/addresses)\/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api\/v1\/address\/[1-9A-HJ-NP-Za-km-z]{25,40}\/(?:utxos|history)(?:\?limit=\d{1,4})?|api\/v1\/address-index|pushtx\/[0-9a-f]{120,200000}|status|block\/\d{1,9}|txchain\/[0-9a-f]{64}|blockcount)$/;
+export const PATH_RE = /^\/(output\/[0-9a-f]{64}:\d{1,5}|inscription\/[0-9a-f]{64}i\d{1,6}|content\/[0-9a-f]{64}i\d{1,6}|api\/v1\/(?:drc20\/(?:addresses|transfers)|dunes\/addresses)\/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api\/v1\/address\/[1-9A-HJ-NP-Za-km-z]{25,40}\/(?:utxos|history)(?:\?limit=\d{1,4})?|api\/v1\/address-index|pushtx\/[0-9a-f]{120,200000}|api\/v1\/names\/(?:addresses\/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}|[a-z0-9-]{1,63}\.(?:doge|dogecoin))|status|block\/\d{1,9}|txchain\/[0-9a-f]{64}|blockcount|world\/v1\/(?:status|places|enterprises|days(?:\?from=\d{1,9})?|address\/[1-9A-HJ-NP-Za-km-z]{25,40}|rejected\/[0-9a-f]{64}i\d{1,6}|state\/(?:meta|exec|col|ent|cit|geo|nonce)\/[0-9A-Za-z-]{1,80}))$/;
 const b64u = (buf) => buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 export function checkToken(token, secret, nowSec = Math.floor(Date.now() / 1000)) {

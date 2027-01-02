@@ -100,6 +100,9 @@ fn answer(sh: &Shared, path: &str, query: &str) -> R {
     if let Some(rest) = path.strip_prefix("/api/v1/address") {
         return addresses(sh, rest, query);
     }
+    if let Some(rest) = path.strip_prefix("/api/v1/world/") {
+        return world(sh, rest);
+    }
     let mut parts = path.trim_start_matches('/').splitn(2, '/');
     let (what, arg) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let db = Db::open(&sh.db, false)?;
@@ -565,3 +568,86 @@ fn addresses(sh: &Shared, rest: &str, query: &str) -> R {
     }
 }
 
+
+
+// ---------- the DogeWorld feed (docs/protocol/DAWG-1.md §7) ----------
+const WORLD_MAX_RECORD: u64 = 30_000;
+
+fn lower_hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn outs_json(raw: &[u8], t: &Tx) -> Vec<String> {
+    t.outs.iter().map(|o| format!("[{},{}]", q(&owner_name(&crate::tokens::owner(&raw[o.script.0..o.script.1]))), o.value)).collect()
+}
+
+/// One block for the world engine: every Doginal made (`ins`) or moved (`mv`) in it, in order. A ÐAWG Protocol record
+/// (JSON or text, up to 30,000 bytes) comes with its content and the outputs of its own transactions (for fees); any other
+/// Doginal only with its holder, which is all the engine needs of it.
+fn world(sh: &Shared, rest: &str) -> R {
+    let db = Db::open(&sh.db, false)?;
+    db.exec("BEGIN")?;
+    let Some(from) = db.int("SELECT v FROM meta WHERE k='world_from'", &[])? else {
+        return Ok(missing("the DogeWorld feed is off here (start ÐAWG with --world-from BLOCK)"));
+    };
+    let (top, _) = tip(&db)?;
+    if rest == "status" {
+        return Ok(json(200, format!("{{\"from\":{from},\"height\":{top},\"core_height\":{}}}", sh.core_tip.load(Ordering::Relaxed).max(top))));
+    }
+    let Some(h) = rest.strip_prefix("block/").and_then(|n| n.parse::<u32>().ok()) else { return Ok(missing("no such page")) };
+    if (h as i64) < from {
+        return Ok(missing("before the DogeWorld feed starts"));
+    }
+    if h > top {
+        return Ok(unsure("ÐAWG hasn't reached this block yet"));
+    }
+    let mut rpc = Rpc::new(&sh.conf);
+    on_chain(&db, &mut rpc)?;
+    let block = |n: u32| -> Result<Option<(Vec<u8>, i64)>, String> {
+        let mut b = None;
+        db.each("SELECT hash, time FROM blocks WHERE height=?", &[V::I(n as i64)], |s| { b = Some((s.b(0), s.i(1))); Ok(()) })?;
+        Ok(b)
+    };
+    let (hash, time) = block(h)?.ok_or("damaged database: missing block")?;
+    let prev = match block(h.wrapping_sub(1))? { Some((p, _)) => q(&hex_rev(&p.try_into().map_err(|_| "damaged database")?)), None => "null".into() };
+    let mut rows = vec![];
+    db.each("SELECT num, new, owner FROM wfeed WHERE height=? ORDER BY seq", &[V::I(h as i64)], |s| { rows.push((s.i(0) as u64, s.i(1) == 1, s.b(2))); Ok(()) })?;
+    let mut items = Vec::with_capacity(rows.len());
+    for (num, new, o) in rows {
+        let r = crate::index::rec_by_num(&db, num)?.ok_or("damaged database: missing Doginal")?;
+        let id = format!("{}i0", hex_rev(&r.first));
+        let to = if o.len() == 21 { owner_name(&o.try_into().unwrap()) } else { String::new() };
+        if !new {
+            items.push(format!("{{\"k\":\"mv\",\"id\":\"{id}\",\"to\":{}}}", q(&to)));
+            continue;
+        }
+        let (raw, t) = fetch(&mut rpc, &r.first)?;
+        let s0 = t.ins[0].script;
+        let kind = first_kind(&raw[s0.0..s0.1]).and_then(|k| String::from_utf8(k).ok()).unwrap_or_default();
+        let base = kind.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        let (mut data, mut outs) = (String::new(), vec![]);
+        if (base == "application/json" || base == "text/plain") && r.body <= WORLD_MAX_RECORD {
+            data = lower_hex(&load(&mut rpc, &r)?.body);
+            // Fees are paid in the inscription's own transactions: the one its first part spends, and every part.
+            let (craw, ct) = fetch(&mut rpc, &t.ins[0].prev)?;
+            outs.extend(outs_json(&craw, &ct));
+            let mut parts = vec![];
+            let mut at = r.last;
+            for _ in 0..r.parts {
+                let (praw, pt) = fetch(&mut rpc, &at)?;
+                let back = pt.ins[0].prev;
+                parts.push(outs_json(&praw, &pt));
+                if at == r.first {
+                    break;
+                }
+                at = back;
+            }
+            for p in parts.into_iter().rev() {
+                outs.extend(p);
+            }
+        }
+        items.push(format!("{{\"k\":\"ins\",\"id\":\"{id}\",\"ct\":{},\"data\":\"{data}\",\"to\":{},\"outs\":[{}]}}", q(&kind), q(&to), outs.join(",")));
+    }
+    let hash: Hash = hash.try_into().map_err(|_| "damaged database")?;
+    Ok(json(200, format!("{{\"h\":{h},\"hash\":\"{}\",\"prev\":{prev},\"t\":{time},\"items\":[{}]}}", hex_rev(&hash), items.join(","))))
+}
