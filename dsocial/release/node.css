@@ -1,0 +1,4 @@
+/* Only in the copy a ÐNode opens. The rest of the look is app/app.css. */
+.screen { min-height: calc(100svh - 72px); }
+footer { max-width: 480px; margin: 0 auto; padding: 0 24px 20px; text-align: center; color: var(--mut); font-size: 13px; }
+footer span { white-space: nowrap; font-variant-numeric: tabular-nums; }

@@ -10,3 +10,6 @@ store.env
 
 # DogeWorld: three.js is fetched at deploy by scripts/vendor_three.sh
 store/static/dogeworld/vendor/three*
+
+# ÐSocial signing keys belong on a USB stick, never here
+*.dsocial-key

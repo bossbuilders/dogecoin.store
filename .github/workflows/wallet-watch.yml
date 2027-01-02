@@ -1,11 +1,19 @@
 name: Watch the live wallet
 
-# Every hour: is the ÐWallet people get from the live site exactly the one in the last release that was put live? GitHub does the checking, so
+# Several times a day: is the ÐWallet people get from the live site exactly the one in the last release that was put live? GitHub does the checking, so
 # someone who breaks into the store's server can't switch it off. GitHub emails the owner when this fails.
+# It is asked for three times an hour, but GitHub starts only some of those: runs were 5 to 9 hours apart when it was asked hourly.
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "7,27,47 * * * *"
   workflow_dispatch:
+    inputs:
+      alarm:
+        description: "Send a test alarm: this run fails on purpose, so you can see the email arrive"
+        type: boolean
+        default: false
+
+concurrency: wallet-watch
 
 permissions:
   contents: read
@@ -16,6 +24,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - if: ${{ inputs.alarm }}
+        run: |
+          echo "::error::TEST ALARM. Nothing is wrong: you asked for this one."
+          exit 1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           fetch-depth: 0

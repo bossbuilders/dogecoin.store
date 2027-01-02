@@ -64,6 +64,13 @@ def agent():
     return Response(_agent_bytes(), mimetype="text/x-python", headers={"Cache-Control": "no-cache"})
 
 
+@bp.get("/dsocial-app.json")
+def social_release():
+    """The newest signed release of the ÐSocial app. Whoever takes it checks the signatures, so this server can't change it."""
+    f = ROOT.parents[1] / "dsocial" / "release" / "dsocial-app.json"
+    return Response(f.read_bytes(), mimetype="application/json", headers={"Cache-Control": "no-cache"}) if f.is_file() else abort(404)
+
+
 @bp.get("/install.sh")
 def install():
     text = (ROOT / "install.sh").read_text()

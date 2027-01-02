@@ -8,6 +8,7 @@
   dnode.py rebuild <manifest id> --out file                        # rebuild an asset from your own Dogecoin node alone
   dnode.py pause | resume | withdraw                               # stop for now, carry on, or leave the network
   dnode.py share --media yes; dnode.py media --dmedia DIR ...      # optional: carry ÐMedia calls (trusted nodes only)
+  dnode.py app --on                                                # open ÐSocial from this computer, as signed code
 
 What it does and doesn't do
   * It only makes OUTGOING HTTPS connections to the store's hub (no open ports, no inbound connections).
@@ -22,7 +23,10 @@ Standard library only (Python 3.8+); uses the system `curl` for HTTPS.
 """
 import argparse
 import base64
+import binascii
 import hashlib
+import html
+import http.server
 import json
 import os
 import platform
@@ -472,6 +476,131 @@ def tx_chain(txid, rpc, most=420):
         t = vin[0][0]
     return {"txs": out, "height": height}
 # --- end onchain ---
+
+
+# --- app release (identical in dsocial/release/release.py and deploy/node/dnode.py; a test compares them) ---
+RELEASE_MAX = 8 * 1024 * 1024
+RELAY_RE = re.compile(r"wss://[a-z0-9.-]+(:\d{1,5})?/[A-Za-z0-9/_-]*|ws://127\.0\.0\.1:\d{1,5}/[A-Za-z0-9/_-]*")
+SITE_RE = re.compile(r"https://[a-z0-9.-]+(:\d{1,5})?|http://127\.0\.0\.1:\d{1,5}")
+
+
+def text_print(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+_SP, _SN = 2 ** 256 - 2 ** 32 - 977, 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+_SG = (0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798, 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8)
+
+
+def _sec_add(a, b):
+    if a is None or b is None:
+        return a or b
+    if a[0] == b[0]:
+        if (a[1] + b[1]) % _SP == 0:
+            return None
+        m = 3 * a[0] * a[0] * pow(2 * a[1], _SP - 2, _SP) % _SP
+    else:
+        m = (b[1] - a[1]) * pow(b[0] - a[0], _SP - 2, _SP) % _SP
+    x = (m * m - a[0] - b[0]) % _SP
+    return x, (m * (a[0] - x) - a[1]) % _SP
+
+
+def _sec_mul(k, p):
+    q = None
+    while k:
+        if k & 1:
+            q = _sec_add(q, p)
+        p, k = _sec_add(p, p), k >> 1
+    return q
+
+
+def wallet_verify(pub, msg, sig):
+    """A signed Dogecoin message (65 bytes), checked against a wallet's compressed public key."""
+    if len(pub) != 33 or pub[0] not in (2, 3) or len(sig) != 65:
+        return False
+    x, r, s = int.from_bytes(pub[1:], "big"), int.from_bytes(sig[1:33], "big"), int.from_bytes(sig[33:], "big")
+    y = pow(x * x * x + 7, (_SP + 1) // 4, _SP)
+    if x >= _SP or (y * y - x * x * x - 7) % _SP or not 0 < r < _SN or not 0 < s < _SN:
+        return False
+    y = y if y & 1 == pub[0] & 1 else _SP - y
+    n = len(msg)
+    size = bytes([n]) if n < 253 else b"\xfd" + n.to_bytes(2, "little") if n < 65536 else b"\xfe" + n.to_bytes(4, "little")
+    z = int.from_bytes(hashlib.sha256(hashlib.sha256(b"\x19Dogecoin Signed Message:\n" + size + msg).digest()).digest(), "big")
+    w = pow(s, _SN - 2, _SN)
+    at = _sec_add(_sec_mul(z * w % _SN, _SG), _sec_mul(r * w % _SN, (x, y)))
+    return at is not None and at[0] % _SN == r
+
+
+def good_sig(key, label, text, sig):
+    """key: 64 characters for a key file's key, 66 for the release key ÐWallet makes."""
+    return (ed_verify if len(key) == 64 else wallet_verify)(bytes.fromhex(key), f"{label}\n{text}".encode(), base64.b64decode(sig))
+
+
+def signed_by(who, label, text, sigs):
+    """Did enough of these signers sign this very text?"""
+    return sum(k in sigs and good_sig(k, label, text, sigs[k]) for k in who["keys"]) >= who["need"]
+
+
+def read_signers(text):
+    """Who may sign: {"v":1,"n":1,"need":2,"keys":[...]}. n counts the changes."""
+    d = json.loads(text)
+    keys = d["keys"]
+    if d["v"] != 1 or type(d["n"]) is not int or d["n"] < 1 or not 0 < len(keys) <= 10 or len(set(keys)) != len(keys) \
+            or not all(re.fullmatch(r"[0-9a-f]{64}|0[23][0-9a-f]{64}", k) for k in keys) or type(d["need"]) is not int or not 1 <= d["need"] <= len(keys):
+        raise ValueError("bad list of signers")
+    return d
+
+
+def version_tuple(v):
+    if not re.fullmatch(r"\d{1,4}\.\d{1,4}\.\d{1,4}", v):
+        raise ValueError("bad version")
+    return tuple(int(x) for x in v.split("."))
+
+
+def read_release(raw, root=None, pin=None, have=None):
+    """Opens a release file only when the right people signed it. Raises ValueError with the reason.
+
+    root: the fingerprint of the first list of signers, the one thing a person checks by hand. Used when there is no pin.
+    pin: the text of the list believed until now. A newer list counts only when the one before it signed it, and it signed itself.
+    have: {"version", "print"} of the release already in use. Nothing older is taken, nor another one with the same number.
+    """
+    try:
+        if len(raw) > RELEASE_MAX:
+            raise ValueError("the file is too big")
+        box = json.loads(raw)
+        now = read_signers(pin) if pin else None
+        for s in box["signers"]:
+            d = read_signers(s["text"])
+            if now is None:
+                if d["n"] != 1 or not root or text_print(s["text"]) != root:
+                    raise ValueError("it comes from other signers than the ones you chose")
+            elif d["n"] <= now["n"]:
+                continue
+            elif d["n"] != now["n"] + 1 or not signed_by(now, "DSOCIAL-SIGNERS:v1", s["text"], s["sigs"]):
+                raise ValueError("the signers changed without the old ones agreeing")
+            if not signed_by(d, "DSOCIAL-SIGNERS:v1", s["text"], s["sigs"]):
+                raise ValueError("the signers haven't all shown that they hold their keys")
+            pin, now = s["text"], d
+        if now is None or not signed_by(now, "DSOCIAL-RELEASE:v1", box["release"], box["sigs"]):
+            raise ValueError("it isn't signed by enough of the signers")
+        m, mark = json.loads(box["release"]), text_print(box["release"])
+        if m["v"] != 1 or m["app"] != "dsocial":
+            raise ValueError("it isn't a release of this app")
+        if have and version_tuple(m["version"]) < version_tuple(have["version"]):
+            raise ValueError(f"it is older ({m['version']}) than the one you have ({have['version']})")
+        if have and m["version"] == have["version"] and mark != have["print"]:
+            raise ValueError(f"it is a different {m['version']} than the one you have")
+        version_tuple(m["version"])
+        files = {k: base64.b64decode(v, validate=True) for k, v in box["files"].items()}
+        if {k: hashlib.sha256(v).hexdigest() for k, v in files.items()} != m["files"] or "index.html" not in files:
+            raise ValueError("its files aren't the ones that were signed")
+        c = m["config"]
+        if not all(RELAY_RE.fullmatch(u) for u in c["relays"]) or not SITE_RE.fullmatch(c["og"]) or not SITE_RE.fullmatch(c["dw"]):
+            raise ValueError("bad settings")
+    except (KeyError, TypeError, AttributeError, RecursionError, UnicodeError, json.JSONDecodeError, binascii.Error) as e:
+        raise ValueError("it isn't a release file, or it is damaged") from e
+    return {"version": m["version"], "print": mark, "source": m["source"], "config": c, "files": files, "pin": pin}
+# --- end app release ---
 
 
 # ---------- pairing ----------
@@ -1091,6 +1220,225 @@ def cmd_relay(a):
         print("It starts once you turn it on: dnode.py share --relay yes")
 
 
+# ---------- app role: a signed copy of the ÐSocial app, opened from this computer ----------
+APP_FILE = os.path.join(HOME, "dsocial-app.json")
+APP_PORT = 5091                       # fixed: both wallets answer the ÐSocial copy at this address only, and the browser keeps its keys by address
+APP_AT = f"http://127.0.0.1:{APP_PORT}"
+APP_ROOT = ""                         # the fingerprint of the first list of signers. Empty until the signing keys have been made
+APP_TYPES = {"html": "text/html; charset=utf-8", "css": "text/css", "mjs": "text/javascript", "js": "text/javascript", "woff": "font/woff", "wasm": "application/wasm"}
+
+
+def app_open(cfg, raw=None):
+    """The release in use, or a new one (raw), checked against the signers this computer believes. Raises ValueError."""
+    p = cfg["app"]
+    if raw is None:
+        try:
+            with open(APP_FILE, "rb") as f:
+                raw = f.read(RELEASE_MAX + 1)
+        except OSError as e:
+            raise ValueError("there is no release here yet") from e
+    return read_release(raw, root=p["root"], pin=p.get("pin"), have=p.get("have"))
+
+
+def app_take(raw):
+    """Puts a newer genuine release in place. Returns it, or None when it's the one already here. Raises ValueError, and then nothing changed."""
+    cfg = load()
+    r = app_open(cfg, raw)
+    if cfg["app"].get("have") == {"version": r["version"], "print": r["print"]} and cfg["app"].get("pin") == r["pin"] and os.path.exists(APP_FILE):
+        return None
+    fd, tmp = tempfile.mkstemp(dir=HOME)
+    with os.fdopen(fd, "wb") as f:
+        f.write(raw)
+    os.replace(tmp, APP_FILE)
+    cfg["app"].update(pin=r["pin"], have={"version": r["version"], "print": r["print"]})
+    save(cfg)
+    return r
+
+
+def app_fetch(cfg):
+    """Looks for a newer release in the store and on GitHub. Where it comes from doesn't matter: only the signatures do.
+    Returns (the new release or None, what was wrong with each place)."""
+    new, wrong = None, []
+    store = (cfg.get("store") or "https://dogecoin.store").rstrip("/")
+    for name, url in (("the store", store + "/network/dsocial-app.json"), ("GitHub", f"https://raw.githubusercontent.com/{GITHUB}/main/dsocial/release/dsocial-app.json")):
+        raw = download(url, RELEASE_MAX)
+        try:
+            new = (app_take(raw) if raw else wrong.append(f"{name} has no release, or can't be reached")) or new
+        except ValueError as e:
+            if "it is older" not in str(e):              # the store is often one release behind GitHub
+                wrong.append(f"REFUSED the release from {name}: {e}")
+    return new, wrong
+
+
+def app_relays(cfg, r):
+    return cfg["app"].get("relays") or r["config"]["relays"]
+
+
+def app_answer(cfg, r, host, path):
+    """(status, headers, body) for one request. Everything comes from the release in memory."""
+    if host != f"127.0.0.1:{APP_PORT}":                   # another website's name pointed at this computer, or "localhost"
+        return (302, {"Location": APP_AT + "/"}, b"") if host == f"localhost:{APP_PORT}" else (421, {}, b"")
+    name, relays = path.split("?")[0].lstrip("/") or "index.html", app_relays(cfg, r)
+    if name not in r["files"]:
+        return 404, {}, b""
+    body = r["files"][name]
+    if name == "index.html":
+        config = {"site": "your ÐNode", "relays": relays, "og": r["config"]["og"], "dw": r["config"]["dw"]}
+        mark = r["print"][:16].upper()
+        for k, v in (("version", r["version"]), ("print", " ".join(mark[i:i + 4] for i in range(0, 16, 4))), ("config", json.dumps(config))):
+            body = body.replace(b"{{%s}}" % k.encode(), html.escape(v).encode())
+    at = " ".join(re.match(r"wss?://[^/]+", u)[0] for u in relays) or "'none'"
+    return 200, {"Content-Type": APP_TYPES.get(name.rsplit(".", 1)[-1], "application/octet-stream"), "Cache-Control": "no-store",
+                 "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
+                 f"connect-src {at}; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+                 "Cross-Origin-Opener-Policy": "same-origin-allow-popups"}, body
+
+
+class AppRole:
+    """Serves the signed app to this computer's own browser. Nothing else can reach it: it listens on 127.0.0.1."""
+
+    def __init__(self):
+        self.server, self.seen, self.cfg, self.release, self.asked, self.said = None, None, None, None, time.time(), None
+
+    def tick(self, cfg):
+        p = cfg.get("app")
+        if not p or cfg.get("withdrawn"):
+            return self.stop()
+        if p.get("auto", True) and time.time() - self.asked > 86400:
+            self.asked = time.time()
+            new, wrong = app_fetch(cfg)
+            for w in wrong:
+                log(f"ÐSocial app: {w}")
+            if new:
+                log(f"ÐSocial app: now {new['version']}, signed by the signers you chose")
+            cfg = load()
+            p = cfg.get("app")
+            if not p:
+                return self.stop()
+        self.cfg = cfg
+        try:
+            seen = (os.stat(APP_FILE).st_mtime_ns, json.dumps(p, sort_keys=True))
+        except OSError:
+            seen = None
+        if seen != self.seen or not self.release:
+            try:
+                self.release, self.seen = app_open(cfg), seen
+            except ValueError as e:                       # changed on disk by something else: better no app than that one
+                self.stop()
+                if self.said != str(e):
+                    self.said = str(e)
+                    log(f"ÐSocial app not opened: {e}. Run: dnode.py app --update")
+                return
+        if not self.server:
+            self.start()
+
+    def start(self):
+        role = self
+
+        class Answer(http.server.BaseHTTPRequestHandler):
+            timeout = 20
+
+            def do_GET(self):
+                r = role.release
+                status, headers, body = app_answer(role.cfg, r, self.headers.get("Host", ""), self.path) if r else (503, {}, b"")
+                self.send_response(status)
+                for k, v in {**headers, "Content-Length": str(len(body)), "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+                             "Cross-Origin-Resource-Policy": "same-origin"}.items():
+                    self.send_header(k, v)
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(body)
+            do_HEAD = do_GET
+
+            def log_message(self, *a):
+                pass
+        try:
+            self.server = http.server.ThreadingHTTPServer(("127.0.0.1", APP_PORT), Answer)
+        except OSError as e:
+            if self.said != str(e):
+                self.said = str(e)
+                log(f"ÐSocial app: another program uses port {APP_PORT} on this computer ({e})")
+            return
+        self.server.daemon_threads, self.said = True, None
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        log(f"ÐSocial app {self.release['version']} is open at {APP_AT}")
+
+    def stop(self):
+        self.release = self.seen = None
+        if self.server:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None
+            log("ÐSocial app closed")
+
+
+def app_loop(role):
+    while True:
+        try:
+            role.tick(load())
+        except Exception as e:                             # like the other roles, it must never take the agent down
+            log(f"app role: {e.__class__.__name__}: {e}")
+        time.sleep(5)
+
+
+def cmd_app(a):
+    """Open ÐSocial from this computer, with code that only the signers can change."""
+    cfg = load()
+    if a.off:
+        cfg.pop("app", None)
+        save(cfg)
+        if os.path.exists(APP_FILE):
+            os.unlink(APP_FILE)
+        print("ÐSocial is no longer opened from this computer, and the signers are forgotten. What the app kept is in your browser: sign out there to erase it.")
+        return
+    for u in a.relay or []:
+        if not RELAY_RE.fullmatch(u):
+            sys.exit(f"{u} isn't a relay address. They look like wss://relay.example/dsocial")
+    root = re.sub(r"[\s-]", "", a.signers or "").lower()
+    if a.signers and not re.fullmatch(r"[0-9a-f]{64}", root):
+        sys.exit("--signers is the 64-character fingerprint of who signs the app.")
+    if a.on or cfg.get("app"):
+        p = cfg.setdefault("app", {"root": root or APP_ROOT})
+        if not p["root"]:
+            sys.exit("Nobody signs the app yet, so there is nothing to open. Once the signers are announced, update this program or give --signers.")
+        if root and root != p["root"]:
+            sys.exit("This computer already trusts other signers. Nothing was changed.\nA genuine change of signers arrives by itself, signed by the old ones."
+                     " To start over with new ones anyway: dnode.py app --off, then --on.")
+        if a.relay:
+            p["relays"] = a.relay
+        if a.auto:
+            p["auto"] = a.auto == "yes"
+        before = load().get("app")
+        save(cfg)
+        new, wrong = None, []
+        if a.file:
+            try:
+                with open(a.file, "rb") as f:
+                    new = app_take(f.read(RELEASE_MAX + 1))
+            except (OSError, ValueError) as e:
+                wrong = [f"REFUSED {a.file}: {e}"]
+        elif a.update or a.on:
+            new, wrong = app_fetch(cfg)
+        for w in wrong:
+            print(w)
+        cfg = load()
+        try:
+            r = app_open(cfg)
+        except ValueError as e:
+            if not before:                                 # nothing was ever opened: leave no half-made choice behind
+                cfg.pop("app", None)
+                save(cfg)
+            sys.exit(f"ÐSocial can't be opened from this computer: {e}.")
+        print(("Installed" if new else "In use") + f": ÐSocial {r['version']}, signed.\n  Fingerprint: {r['print'][:16].upper()}   (the page shows it too)\n  Signers:     {cfg['app']['root'].upper()}"
+              f"\n  Open it at {APP_AT} on this computer, while this program runs.")
+        if len(app_relays(cfg, r)) < 2:
+            print("It needs at least two relays to send anything. Add them: dnode.py app --relay wss://… --relay wss://…")
+        if wrong and (a.file or any(w.startswith("REFUSED") for w in wrong)):
+            sys.exit(1)
+        return
+    sys.exit("Turn it on first: dnode.py app --on")
+
+
 def cmd_media(a):
     """Set up the media role. It still only runs after `share --media yes`, and only trusted nodes are given calls."""
     cfg = load()
@@ -1138,6 +1486,7 @@ def cmd_run(a):
     threading.Thread(target=job_loop, daemon=True).start()
     threading.Thread(target=media_loop, args=(MediaRole(),), daemon=True).start()
     threading.Thread(target=relay_loop, args=(RelayRole(),), daemon=True).start()
+    threading.Thread(target=app_loop, args=(AppRole(),), daemon=True).start()
     wait, seen, last_dir, last_offer = 2, None, 0, None
     while True:
         try:                                             # pause, resume, share and withdraw take effect without a restart
@@ -1218,6 +1567,8 @@ def cmd_status(a):
               " · calls are given only to trusted nodes")
     if cfg.get("relay"):
         print(f"Relay role: {'on' if relay_wanted(cfg) else 'set up, not running'} · {cfg['relay'].get('url') or 'home node, connects outward only'}")
+    if cfg.get("app"):
+        print(f"ÐSocial app: {(cfg['app'].get('have') or {}).get('version', 'no release yet')}, signed · {APP_AT} on this computer")
     print(f"Node {cfg['node']} · owner {cfg['owner']} · hub {cfg['hub']}")
     print(f"Dogecoin node height: {node_height(cfg)}")
     node, idx = node_height(cfg), index_height(cfg)
@@ -1443,6 +1794,13 @@ def main():
     rl.add_argument("--copy", default="all", help="all, records, or identity IDs separated by commas")
     rl.add_argument("--accept-risks", action="store_true", help="you have read what it does; run without this to see it")
     rl.add_argument("--off", action="store_true", help="remove the relay role")
+    ap2 = sub.add_parser("app", help="open ÐSocial from this computer, with signed code that no website can change")
+    ap2.add_argument("--on", action="store_true", help="get the newest signed release and keep it open on this computer")
+    ap2.add_argument("--signers", help="the fingerprint of who signs the app, if you were given one")
+    ap2.add_argument("--relay", action="append", help="wss://…/dsocial; may be repeated. Use two or more, run by different people")
+    ap2.add_argument("--update", action="store_true", help="look for a newer release now"); ap2.add_argument("--file", help="install a release from a file")
+    ap2.add_argument("--auto", choices=("yes", "no"), help="look for a newer signed release every day (default yes)")
+    ap2.add_argument("--off", action="store_true", help="stop, and forget the signers")
     s = sub.add_parser("core-ready"); s.add_argument("--conf", required=True)
     s = sub.add_parser("update", help="get the newest version, if the store and GitHub agree on it"); s.add_argument("--yes", action="store_true")
     s = sub.add_parser("set")
@@ -1452,7 +1810,7 @@ def main():
     s.add_argument("--send-tx", choices=("yes", "no"), help="pass signed transactions from wallets on to the network (default no)")
     a = ap.parse_args()
     {"pair": cmd_pair, "run": cmd_run, "status": cmd_status, "set": cmd_set, "update": cmd_update, "core-ready": cmd_core_ready, "share": cmd_share, "rebuild": cmd_rebuild,
-     "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw, "media": cmd_media, "relay": cmd_relay}[a.cmd](a)
+     "pause": cmd_pause, "resume": cmd_pause, "withdraw": cmd_withdraw, "media": cmd_media, "relay": cmd_relay, "app": cmd_app}[a.cmd](a)
 
 
 if __name__ == "__main__":

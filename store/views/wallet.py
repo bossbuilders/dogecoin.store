@@ -45,6 +45,15 @@ def store_origins():
     return out
 
 
+NODE_APP = "http://127.0.0.1:5091"       # the signed ÐSocial copy a person's own Ðnode opens (APP_AT in deploy/node/dnode.py)
+
+
+def node_app():
+    """That copy may ask for one thing only: approving or removing a ÐSocial device. Not while ÐSocial is closed."""
+    from .social import origin
+    return NODE_APP if origin() or settings.get("social_enabled") else ""
+
+
 def preview_code():
     key = (current_app.config.get("SECRET_KEY") or "").encode()
     return hmac.new(key, b"dogecoin-store-wallet-preview", hashlib.sha256).hexdigest()[:24]
@@ -136,7 +145,13 @@ def offline():
 
 @bp.get("/connect")
 def connect():
-    return render_template("wallet/connect.html", **_ctx())
+    return render_template("wallet/connect.html", node_app=node_app(), **_ctx())
+
+
+@bp.get("/release")
+def release_key():
+    """For the people who sign ÐSocial releases (docs/SOCIAL_RELEASES.md). Everything happens in the browser."""
+    return render_template("wallet/release.html", **_ctx())
 
 
 @bp.get("/api/rates")

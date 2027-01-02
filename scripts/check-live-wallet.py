@@ -16,7 +16,9 @@ import urllib.parse
 import urllib.request
 
 OTHERS = ["store/static/js/qrcode-generator.js"]                      # used by the wallet, kept elsewhere
-PAGES = {"/wallet/": "app.js", "/wallet/connect": "connect.js"}
+PAGES = {"/wallet/": "app.js", "/wallet/connect": "connect.js", "/wallet/release": "release.js"}
+
+BROWSER = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"     # asks as a visitor does
 
 
 def git(*a):
@@ -24,7 +26,7 @@ def git(*a):
 
 
 def get(url):
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "dogecoin.store wallet check", "Cache-Control": "no-cache"}), timeout=30) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": BROWSER, "Cache-Control": "no-cache"}), timeout=30) as r:
         return r.read(5_000_000), r.headers, r.url
 
 
@@ -51,13 +53,15 @@ def problems(site, tag):
     where_is |= {"store/static/wallet/sw.js": "/wallet/sw.js"}
     for f, at_ in where_is.items():
         try:
-            live = get(f"{base}{at_}?check={int(time.time())}")[0]
+            live = get(base + at_)[0]
         except (urllib.error.URLError, OSError) as e:
             bad.append(f"{f}: can't be read ({e})")
             continue
         if live != git("show", f"{tag}:{f}"):
             bad.append(f"{f}: NOT the released file")
     for path, script in PAGES.items():
+        if f"store/static/wallet/{script}" not in files:                       # the live release doesn't have that page yet
+            continue
         try:
             html, headers, _ = get(base + path)
         except (urllib.error.URLError, OSError) as e:
