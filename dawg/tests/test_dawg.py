@@ -43,7 +43,7 @@ class Dawg:
         self.start()
 
     def start(self, **more):
-        a = {"conf": self.conf, "data": self.tmp / "data", "port": self.port, "first-height": START, "poll": 0, **self.opts, **more}
+        a = {"conf": self.conf, "data": self.tmp / "data", "port": self.port, "first-height": START, "poll": 0, "lookups-from": 1, **self.opts, **more}
         self.out = open(self.tmp / "log", "a")
         self.p = subprocess.Popen([self.exe, "run"] + [str(x) for k, v in a.items() for x in ("--" + k, v)], stdout=self.out, stderr=self.out)
 
@@ -599,6 +599,63 @@ def test_notes_answer_instead_of_core(exe, tmp_path, seed):
             node.save(tmp_path / "blocks", ch.rng, room=6)
             d.wait(ch.blocks[-1])
             same(d, ch.checked())
+    finally:
+        d.kill()
+
+
+def busy_chain(rng, coins=6000, blocks=20):
+    """Many old coins, a third of them holding a Doginal, then transactions that sweep them up far from where they were made."""
+    from sim import NULL, SUBSIDY, Block, Tx, num, push
+    chain, prev, made, h = [], b"\0" * 32, [], START - 30
+
+    def block(txs):
+        nonlocal prev, h
+        chain.append(Block(prev, h, [Tx([(NULL, 0xffffffff, push(h.to_bytes(4, "little")))], [(SUBSIDY, b"\x51")])] + txs))
+        prev, h = chain[-1].hash, h + 1
+        return chain[-1].txs[0].txid, 0
+    plain = [block([]) for _ in range(30)]
+    for c in plain[:29]:                                                # split into many coins, each from its own transaction
+        t = Tx([(*c, b"")], [(SUBSIDY // 300, b"\x51")] * 300)
+        block([t])
+        made += [(t.txid, v) for v in range(300)]
+    singles = []
+    for i in range(0, min(coins, len(made)), 300):
+        txs = [Tx([(*c, push(b"ord") + num(1) + push(b"text/plain") + num(0) + push(b"%d" % rng.getrandbits(40)) if rng.random() < .33 else b"")],
+                  [(SUBSIDY // 300 - 5, b"\x51")]) for c in made[i:i + 300]]
+        block(txs)
+        singles += [(t.txid, 0) for t in txs]
+    rng.shuffle(singles)
+    each = len(singles) // blocks // 4
+    for b in range(blocks):
+        txs = []
+        for k in range(4):
+            part = singles[(b * 4 + k) * each:(b * 4 + k + 1) * each]
+            total = len(part) * (SUBSIDY // 300 - 5)
+            txs.append(Tx([(*c, b"") for c in part], [(total // 2, b"\x51"), (total // 3, b"\x52")]))      # the rest, with its Doginals, is a fee
+        block(txs)
+    return chain
+
+
+def test_looking_up_many_at_once_changes_nothing(exe, tmp_path):
+    chain, node = busy_chain(random.Random(7), 1500, 6), Node()
+    node.set(chain)
+    node.save(tmp_path / "blocks", random.Random(8), room=6)
+    c = Checker()
+    for b in chain:
+        c.apply(b, b.height >= START)
+    c.top, seen = chain[-1].height, []
+    d = Dawg(exe, node, tmp_path, recent=100, lookups=1)
+    try:
+        for n in (1, 2, 16, 64):
+            d.wait(chain[-1])
+            same(d, c)
+            notes_done(d)
+            d.kill()
+            seen.append(d.table())
+            (tmp_path / "data/dawg.sqlite").unlink()
+            d.opts["lookups"] = {1: 2, 2: 16, 16: 64}.get(n, 1)
+            d.start()
+        assert all(s == seen[0] for s in seen) and len(seen[0][0]) > 300
     finally:
         d.kill()
 

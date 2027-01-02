@@ -100,6 +100,12 @@ If the network replaces blocks, ÐAWG undoes up to 2,000 of them. After a power 
 python3 -m pytest tests -q                 # DAWG_SEEDS=150 for many more random chains
 ```
 
+## Many lookups at once (0.6.1)
+
+Old coins' amounts, and the Doginals on coins being spent, are looked up 16 at a time instead of one after another
+(`--lookups N`; 1 is the old way). It only fetches ahead: the rules then run one transaction at a time, exactly as before.
+On a pretend disk that takes 0.5 ms per read, sweeping up 8,700 old coins went from 33 s to 9 s. Real gains depend on the disk.
+
 ## Address index (0.6.0, optional)
 
 `dawg run … --addresses yes` also keeps every address's unspent coins and history, so wallets can ask this computer
