@@ -55,6 +55,8 @@ class Config:
     BOSSOS_URL = os.environ.get("BOSSOS_URL", "https://bossbuilders.ca")
     # Dogecoin.Store Wallet: its own host keeps the keys away from the rest of the site's pages.
     WALLET_HOST = os.environ.get("STORE_WALLET_HOST", "")                 # e.g. wallet.dogecoin.store ("" = same host)
+    SOCIAL_HOST = os.environ.get("STORE_SOCIAL_HOST", "")                 # e.g. social.dogecoin.store; needed in production
+    SOCIAL_RELAYS = os.environ.get("STORE_SOCIAL_RELAYS", "")             # wss://a/dsocial,wss://b/dsocial: three or more, two or more operators
     WALLET_ORIGINS = os.environ.get("STORE_WALLET_ORIGINS", "")           # store origins the wallet may answer, comma-separated
     DOGINALS_INDEXER_URL = os.environ.get("DOGINALS_INDEXER_URL", "")      # ord-style indexer(s), comma-separated, tried in order
     DOGINALS_INDEXER_TOKEN = os.environ.get("DOGINALS_INDEXER_TOKEN", "")  # sent as X-Indexer-Key (our own indexers check it)
@@ -118,6 +120,7 @@ class Config:
         "checkout": (20, 600),
         "payment_check": (60, 300),
         "wallet_challenge": (20, 600),
+        "social_signin": (20, 600),
         "shopbuilder": (30, 600),
         "upload": (30, 3600),
         "dogeworld_ticket": (60, 600),

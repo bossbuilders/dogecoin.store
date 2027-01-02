@@ -46,6 +46,9 @@ DEFAULTS = {
     "tip_goal_doge": ("int", 0, "Tip jar goal (DOGE)", "Optional milestone shown under the jar. 0 picks the next round number."),
     "wallet_enabled": ("bool", False, "ÐWallet open to everyone",
                        "Non-custodial: keys stay in each person's browser. Off = only admins can open the wallet (to test it)."),
+    "social_enabled": ("bool", False, "ÐSocial open to everyone",
+                       "Posts, messages and identities on people's own devices and independent relays. Off = only admins and the test link. "
+                       "Needs its own address and relays on the server (STORE_SOCIAL_HOST, STORE_SOCIAL_RELAYS)."),
     "wallet_max_send_doge": ("int", 1000, "Wallet: most one payment can send (DOGE)",
                              "Counted on DOGE going to other addresses. 0 = no limit. Start small and raise it."),
     "wallet_daily_send_doge": ("int", 5000, "Wallet: most an address can send per day (DOGE)", "0 = no limit."),

@@ -256,7 +256,14 @@ export function rules(core) {
     return drop(v, now);
   }
   const check = async (text, now) => checkValue(parse(text), now);
-  const tried = async (v) => { try { return await checkValue(v); } catch (x) { if (x instanceof Refused) return null; throw x; } };
+  const seen = new WeakMap();                     // frozen items can't change, so their signatures are checked once
+  const tried = async (v) => {
+    if (seen.has(v)) return seen.get(v);
+    let r = null;
+    try { r = await checkValue(v); } catch (x) { if (!(x instanceof Refused)) throw x; }
+    if (Object.isFrozen(v) && Object.isFrozen(v.head)) seen.set(v, r);
+    return r;
+  };
 
   /**
    * Who controls an identity, from its records on Dogecoin in chain order: entries = [{height, rec}], up to block `at`.

@@ -222,10 +222,19 @@ export class Relay {
   }
 
   // ---------- HTTP: files and health ----------
+  recordsOf(ids) { return this.store.db.prepare(`SELECT item FROM records WHERE id IN (${marks(ids.length)}) ORDER BY ts`).all(...ids).map((r) => r.item); }
+
   async web(req, res) {
-    const path = new URL(req.url, 'http://x').pathname, cid = path.startsWith('/f/') ? path.slice(3) : null;
+    const at = new URL(req.url, 'http://x'), path = at.pathname, cid = path.startsWith('/f/') ? path.slice(3) : null;
     const end = (code, body = '', head = {}) => { res.writeHead(code, { 'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff', ...head }); res.end(body); };
     if (path === '/health' && req.method === 'GET') return end(200, '{"ok":true,"v":1}', { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    // For a website that lets people sign in with a device, and has to know if the device was removed since.
+    const who = at.searchParams.get('records');
+    if (who !== null && req.method === 'GET') {
+      if (!isId(who)) return end(400);
+      if (!this.rate.take(this.ipOf(req), 2)) return end(429, '', { 'Retry-After': '10' });
+      return end(200, `{"items":[${this.recordsOf([who]).join()}]}`, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    }
     if (!isCid(cid)) return end(404);
     if (req.method === 'OPTIONS') return end(204, '', { 'Access-Control-Allow-Methods': 'GET, HEAD, PUT', 'Access-Control-Allow-Headers': 'Authorization', 'Access-Control-Max-Age': '86400' });
     if (!this.fileRate.take(this.ipOf(req))) return end(429, '', { 'Retry-After': '10' });
@@ -274,8 +283,7 @@ const FRAMES = {
 
   records: { cost: 2, run(c, m, re, no) {         // everything needed to judge whose devices these are
     if (!listOf(m.ids, 100, isId)) return no('shape');
-    const all = this.store.db.prepare(`SELECT item FROM records WHERE id IN (${marks(m.ids.length)}) ORDER BY ts`).all(...m.ids);
-    c.say(`{"t":"re","q":${m.q},"items":[${all.map((r) => r.item).join()}]}`);
+    c.say(`{"t":"re","q":${m.q},"items":[${this.recordsOf(m.ids).join()}]}`);
   } },
   peers: { run(c, m) {
     const now = this.clock(), seen = new Map();

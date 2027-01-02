@@ -63,6 +63,7 @@ the same number, and `no` with a reason if it was refused. Items follow `dsocial
 
 - **Mailbox:** SHA-256 of `DSOCIAL-BOX:v1`, a newline, the device key, a newline, and the salt. An empty salt is the request box that
   strangers can work out. Any other salt is a pass, known only to the people it was given to.
+- **For websites:** `GET /dsocial?records=<identity>` gives the same signed records as `records`, so a site can check a device.
 - **Files:** `GET /f/<cid>`, and `PUT /f/<cid>` with `Authorization: Bearer <ticket>`. At most 256 KB each. Private files must be
   encrypted before upload: anyone who knows a file's ID can fetch it.
 - **In bodies**, a relay reads only `re` (the event this one answers, reacts to or deletes) and `place` (a community or game).

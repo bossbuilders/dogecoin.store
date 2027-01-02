@@ -61,7 +61,7 @@ def create_app(env=None, overrides=None):
     _register_errors(app)
     _register_cli(app)
 
-    from .views import account, act, admin, ads as ads_views, api, dogeai as dogeai_views, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views, wallet as wallet_views, market as market_views, network as network_views, cloud as cloud_views, studio as studio_views
+    from .views import account, act, admin, ads as ads_views, api, dogeai as dogeai_views, dogeworld as dogeworld_views, sell, shop, checkout, tips as tips_views, wallet as wallet_views, social as social_views, market as market_views, network as network_views, cloud as cloud_views, studio as studio_views
     app.register_blueprint(shop.bp)
     app.register_blueprint(checkout.bp)
     app.register_blueprint(account.bp)
@@ -74,6 +74,7 @@ def create_app(env=None, overrides=None):
     app.register_blueprint(dogeworld_views.bp)
     app.register_blueprint(dogeai_views.bp)
     app.register_blueprint(wallet_views.bp)
+    app.register_blueprint(social_views.bp)
     app.register_blueprint(market_views.bp)
     app.register_blueprint(market_views.drops_bp)
     app.register_blueprint(network_views.bp)
@@ -109,6 +110,9 @@ def create_app(env=None, overrides=None):
         h = (app.config.get("WALLET_HOST") or "").strip().lower()
         if h and request.host.split(":")[0].lower() == h and not request.path.startswith(("/wallet", "/static/", "/healthz")):
             return redirect("/wallet/")
+        h = (app.config.get("SOCIAL_HOST") or "").strip().lower()
+        if h and request.host.split(":")[0].lower() == h and not request.path.startswith(("/social/", "/static/", "/healthz")):
+            return redirect("/social/")
     app.jinja_env.globals["asset"] = lambda f: f"/static/v/{app.config['ASSET_VERSION']}/{f}"
 
     @app.get("/static/v/<ver>/<path:filename>")
@@ -186,12 +190,14 @@ def _register_context(app):
 
     @app.context_processor
     def ctx():
+        from .views.social import origin as social_origin
         cart = session.get("cart") or []
         return {
             "csrf_token": csrf_token,
             "me": current_user(),
             "dsw_origin": _dsw_origin(),
             "network_open": _network_open(),
+            "social_open": bool(social_origin()),
             "market_open": _dsw_origin() is not None and (settings.get("market_enabled") or (current_user() and current_user()["role"] == "admin")),
             "cart_count": sum(int(i.get("quantity", 0)) for i in cart),
             "S": settings.all_settings(),
