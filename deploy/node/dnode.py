@@ -39,10 +39,10 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 HOME = os.path.expanduser(os.environ.get("DNODE_HOME", "~/.dnode"))
 CONFIG = os.path.join(HOME, "config.json")
-PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount)$")
+PATH_RE = re.compile(r"^/(output/[0-9a-f]{64}:\d{1,5}|inscription/[0-9a-f]{64}i\d{1,6}|content/[0-9a-f]{64}i\d{1,6}|api/v1/(?:drc20/(?:addresses|transfers)|dunes/addresses)/[1-9A-HJ-NP-Za-km-z]{25,40}\?limit=\d{1,4}(?:&cursor=[0-9a-f]{1,240})?|api/v1/address/[1-9A-HJ-NP-Za-km-z]{25,40}/(?:utxos|history)(?:\?limit=\d{1,4})?|api/v1/address-index|pushtx/[0-9a-f]{120,200000}|status|block/\d{1,9}|txchain/[0-9a-f]{64}|blockcount|world/v1/(?:status|places|enterprises|days(?:\?from=\d{1,9})?|address/[1-9A-HJ-NP-Za-km-z]{25,40}|rejected/[0-9a-f]{64}i\d{1,6}|state/(?:meta|exec|col|ent|cit|geo|nonce)/[0-9A-Za-z-]{1,80}))$")
 MAX_BODY = 4 * 1024 * 1024
 
 
@@ -662,6 +662,14 @@ def answer(cfg, job):
     if PATH_RE.match(path) and path.startswith("/pushtx/"):
         st, d = send_tx(cfg, path[len("/pushtx/"):])
         call(cfg, cfg["hub"], "/reply", {"id": job.get("id"), "status": st, "ctype": "application/json", "body": base64.b64encode(json.dumps(d).encode()).decode()}, timeout=60)
+        return
+    if PATH_RE.match(path) and path.startswith("/world/v1/"):
+        # DogeWorld: the world follower on this computer (dworld follow), when its owner runs one.
+        if cfg.get("world"):
+            st, ct, body = local_get({"indexer": cfg["world"]}, path)
+        else:
+            st, ct, body = 404, "application/json", b'{"error":"this node doesn\'t run DogeWorld"}'
+        call(cfg, cfg["hub"], "/reply", {"id": job.get("id"), "status": st, "ctype": ct, "body": base64.b64encode(body).decode()}, timeout=60)
         return
     if PATH_RE.match(path) and path.startswith(("/block/", "/txchain/")):
         try:
@@ -1399,8 +1407,8 @@ def cmd_update(a):
 
 def cmd_set(a):
     cfg = load()
-    for k in ("conf", "datadir", "indexer", "dawg"):
-        v = getattr(a, k)
+    for k in ("conf", "datadir", "indexer", "dawg", "world"):
+        v = getattr(a, k, None)
         if v is not None:
             cfg[k] = v
     if a.no_indexer is not None:
@@ -1448,6 +1456,7 @@ def main():
     s = sub.add_parser("set")
     for k in ("conf", "datadir", "indexer", "dawg"):
         s.add_argument("--" + k)
+    s.add_argument("--world", help="the DogeWorld follower on this computer, e.g. http://127.0.0.1:8095 (empty: none)")
     s.add_argument("--no-indexer", choices=("yes", "no"))
     s.add_argument("--send-tx", choices=("yes", "no"), help="pass signed transactions from wallets on to the network (default no)")
     a = ap.parse_args()

@@ -132,6 +132,7 @@ class Config:
         "wallet_send": (20, 600),
         "wallet_treasury": (120, 600),
         "shared_relay": (2000, 600),     # OG Wallet's relay: every BossOS user arrives from BossOS's one server address
+        "world_relay": (3000, 600),      # ÐWallet asking the nodes about DogeWorld (a status every few seconds while it's open)
     }
 
     @classmethod

@@ -1,0 +1,63 @@
+{% extends "admin/base.html" %}{% block atitle %}DogeWorld on chain{% endblock %}
+{% block admin %}
+<h1>DogeWorld on chain <span class="pill">beta</span></h1>
+<p class="muted">The world's starting record fixes, for good, who signs official records (the issuer), where action fees go, the first block the world reads, and the fees. Every Ðnode that runs DogeWorld uses this exact record, so once it's published it can't change: a different record is a different world.</p>
+<div class="todo">
+  <b>Beta with one validator.</b> Until two more nodes run by other people agree with yours, players are trusting your node's answers. Everything is on Dogecoin, so anyone can check any day later. Keep fees low and announce it as a beta. A lawyer should look at selling DOGExecutives or other assets before a public sale.
+</div>
+
+{% if rec and rec.published_at and not rec.withdrawn_at %}
+  <h2 class="section-h">Published</h2>
+  <p>Nodes set it up with <code>--indexer dawg --world yes</code>. Fingerprint <code>{{ rec.sha256 }}</code>.</p>
+  {% if tip and g %}<p class="help">{% if tip < g.start_height %}The world starts in about {{ g.start_height - tip }} blocks (minutes).{% else %}The world started at block {{ '{:,}'.format(g.start_height) }}; the chain is at {{ '{:,}'.format(tip) }}.{% endif %}</p>{% endif %}
+  <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="withdraw">
+    <button class="btn sm ghost">Hide it from new nodes</button></form>
+{% elif rec and rec.published_at %}
+  <h2 class="section-h">Hidden from new nodes</h2>
+  <p>Fingerprint <code>{{ rec.sha256 }}</code>. Nodes already following it carry on.</p>
+  <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="publish"><input type="hidden" name="confirm" value="yes">
+    <button class="btn sm">Show it to nodes again</button></form>
+{% else %}
+  <h2 class="section-h">{{ 'Draft' if rec else 'Write the starting record' }}</h2>
+  <form method="post" class="form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="save">
+    <label>Issuer address (starts with D)
+      <input name="issuer" value="{{ g.issuer if g else '' }}" required maxlength="40" autocomplete="off">
+      <span class="help">Signs the collection list, enterprise charters and places. Use a new ÐWallet kept offline for this alone: whoever has its key can register executives. It can hand over to a new address later with a signed "key" record.</span></label>
+    <label>Fee address
+      <input name="fee_address" value="{{ g.fee_address if g else '' }}" required maxlength="40" autocomplete="off">
+      <span class="help">Every world action pays its fee here, inside the player's own inscription. A shared wallet (2 of 3) is a good choice.</span></label>
+    <label>Start block
+      <input name="start_height" type="number" min="1" value="{{ g.start_height if g else (suggest or '') }}" required>
+      <span class="help">{% if tip %}The chain is at {{ '{:,}'.format(tip) }}. At least {{ min_lead }} blocks ahead (about {{ min_lead }} minutes); {{ '{:,}'.format(suggest) }} is about an hour from now.{% else %}Can't see the chain's height right now.{% endif %} Nodes must set up before this block, and DOGExecutive cards for the world must be inscribed after it.</span></label>
+    <fieldset><legend>Fees in DOGE (blank: the default fee)</legend>
+      {% for k in fee_keys %}
+      <label>{{ {'default': 'Default (any action)', 'citizen.register': 'Become a citizen', 'ent.register': 'Register an enterprise', 'ent.wallet': "Name an enterprise's wallet", 'exec.wallet': "Name an executive's wallet"}[k] }}
+        <input name="fee_{{ k|replace('.', '_') }}" inputmode="decimal" value="{{ (defaults[k] / 100000000) if k in defaults else '' }}"></label>
+      {% endfor %}
+      <span class="help">Low for the beta. Fees can only change with a new world later, so start where you're happy to stay for a while.</span>
+    </fieldset>
+    <button class="btn">Save draft</button>
+  </form>
+  {% if rec %}
+    <h2 class="section-h">Check, then publish</h2>
+    <p>Fingerprint <code>{{ rec.sha256 }}</code> · start block {{ '{:,}'.format(g.start_height) }}{% if tip %} ({{ g.start_height - tip }} blocks from now){% endif %} · {{ g.geography|length }} places from today's cities.</p>
+    <details><summary>The record</summary><pre class="code">{{ rec.body }}</pre></details>
+    <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="publish">
+      <label class="check"><input type="checkbox" name="confirm" value="yes"> I've checked the issuer, the fee address, the start block and the fees. Once published, they can't change.</label>
+      <button class="btn">Publish for the nodes</button></form>
+    <form method="post"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="delete">
+      <button class="btn sm ghost">Delete the draft</button></form>
+  {% endif %}
+{% endif %}
+
+<h2 class="section-h">Launch steps</h2>
+<ol class="help">
+  <li>Make two new ÐWallets: the issuer (kept offline after use) and the fee wallet. Write their addresses above.</li>
+  <li>Save, check, publish, before the start block.</li>
+  <li>On your Mac: run the installer again with <code>--indexer dawg --world yes</code> (plus your usual options). It must finish before the start block.</li>
+  <li>Trust your Mac in Ðnode (it already is) and check <code>curl -s http://127.0.0.1:8095/world/v1/status</code> on it.</li>
+  <li>After the start block: inscribe the DOGExecutive cards, then, in the issuer's ÐWallet (World → Issuer), sign and inscribe the collection list and the first charters.</li>
+  <li>Players then use ÐWallet → World to become citizens and register enterprises.</li>
+</ol>
+{% endblock %}

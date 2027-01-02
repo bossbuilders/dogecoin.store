@@ -10,5 +10,8 @@ pub mod secp;
 pub mod shared;
 pub mod report;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod follow;
+
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
