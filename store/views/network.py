@@ -3,7 +3,11 @@ import base64
 import functools
 import hashlib
 import hmac
+import ipaddress
 import json
+import os
+import re
+import socket
 import time
 from pathlib import Path
 
@@ -31,7 +35,9 @@ def home():
     return render_template("network/home.html", stats=network.stats(),
                            nodes=[network.public_node(r) for r in network.nodes()][:100],
                            install=f"curl -fsSL {_base()}/network/install.sh | bash",
-                           install_dawg=f"curl -fsSL {_base()}/network/install.sh | bash -s -- --indexer dawg")
+                           install_dawg=f"curl -fsSL {_base()}/network/install.sh | bash -s -- --indexer dawg",
+                           install_media=f"curl -fsSL {_base()}/network/install.sh | bash -s -- --media yes",
+                           media_ready=bool(_media_bundle()))
 
 
 @bp.route("/join", methods=["GET", "POST"])
@@ -154,6 +160,96 @@ def api_media_members():
     r = jsonify(network.media_members_directory())
     r.headers["Cache-Control"] = "no-store"
     return r
+
+
+# ---------- ÐMedia setup for trusted Ðnodes (dnode.py media --setup) ----------
+BUNDLE_NAME = re.compile(r"dmedia-server-\d{1,3}\.\d{1,3}\.\d{1,3}-[0-9a-f]{7,40}\.tgz")
+_bundle_cache = {}
+
+
+def _media_bundle():
+    """The bundle named by DMEDIA_BUNDLE_FILE, with its SHA-256. None when there is none, or it isn't a bundle."""
+    path = current_app.config.get("DMEDIA_BUNDLE_FILE") or ""
+    if not path or not BUNDLE_NAME.fullmatch(os.path.basename(path)):
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    if not 0 < st.st_size <= 20_000_000:
+        return None
+    key = (path, st.st_mtime_ns, st.st_size)
+    if _bundle_cache.get("key") != key:
+        with open(path, "rb") as f:
+            data = f.read()
+        _bundle_cache.update(key=key, data=data, info={"name": os.path.basename(path)[:-4], "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
+    return _bundle_cache
+
+
+def _caller_ip():
+    """The internet address this request came from, if it is a public one. Told only to the node itself; never kept."""
+    try:
+        ip = ipaddress.ip_address(request.remote_addr or "")
+    except ValueError:
+        return None
+    return str(ip) if ip.is_global else None
+
+
+def _trusted_node_api(fn):
+    @functools.wraps(fn)
+    def wrapper(node, body, *a, **kw):
+        if not node["trusted"]:
+            return jsonify(ok=False, trusted=False, error="ÐMedia is only for trusted Ðnodes. Dogecoin.Store marks a node trusted after checking it."), 403
+        rate_limit("dnode_media_setup")
+        return fn(node, body, *a, **kw)
+    return wrapper
+
+
+@bp.post("/api/v1/media/setup")
+@node_api
+def api_media_setup(node, body):
+    """What `dnode.py media --setup` needs: may this node carry calls, the address the store sees it at, and which
+    ÐMedia bundle it would install. An untrusted node only learns that it isn't trusted yet."""
+    if not node["trusted"]:
+        return jsonify(ok=True, trusted=False)
+    b = _media_bundle()
+    return jsonify(ok=True, trusted=True, your_ip=_caller_ip(), bundle=b["info"] if b else None)
+
+
+@bp.post("/api/v1/media/bundle")
+@node_api
+@_trusted_node_api
+def api_media_bundle(node, body):
+    """The ÐMedia server bundle, for trusted nodes only (its code isn't public)."""
+    b = _media_bundle()
+    if not b:
+        return jsonify(ok=False, error="The store has no ÐMedia bundle to give out yet."), 404
+    audit("dnode.media_bundle", "dnode", node["public_id"], bundle=b["info"]["name"])
+    r = jsonify(ok=True, **b["info"], data=base64.b64encode(b["data"]).decode())
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@bp.post("/api/v1/media/check")
+@node_api
+@_trusted_node_api
+def api_media_check(node, body):
+    """Can people on the internet reach this node? The store tries a TCP connection back to the address the request
+    came from, on the node's own ÐMedia ports only (at most 8), and says which answered. It never connects anywhere else."""
+    ip = _caller_ip()
+    if not ip:
+        return jsonify(ok=False, error="The store can't see a public internet address for this node."), 400
+    ports = body.get("ports") if isinstance(body, dict) else None
+    if not isinstance(ports, list) or not 0 < len(ports) <= 8 or not all(isinstance(p, int) and (p in (80, 443) or 1024 <= p <= 65535) for p in ports):
+        return jsonify(ok=False, error="ports: up to 8 numbers, 80, 443 or 1024 to 65535."), 400
+
+    def reachable(port):
+        try:
+            with socket.create_connection((ip, port), timeout=3):
+                return True
+        except OSError:
+            return False
+    return jsonify(ok=True, open={str(p): reachable(p) for p in sorted(set(ports))})
 
 
 @bp.post("/api/v1/offer")

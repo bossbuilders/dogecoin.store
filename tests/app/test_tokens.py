@@ -193,6 +193,16 @@ def test_my_nodes_needs_the_owners_signature(app, client):
     ask = lambda **b: client.post("/wallet/api/mynodes", json=b, headers={"X-CSRF-Token": csrf(client)})  # noqa: E731
     r = ask(address=who, ts=ts, sig=sign(0xB055, msg(ts)))
     assert r.status_code == 200 and [n["name"] for n in r.json["nodes"]] == ["Boss Mac b"]
+    assert r.json["nodes"][0]["media"] is None
+    with app.app_context():                                                   # ÐMedia on: the owner sees its state, never an address
+        from store import network
+        from store.db import execute
+        row = network.nodes()[0]
+        network.save_offer(row, {"media": True, "media_url": "wss://calls.example.net"}, {})
+        assert ask(address=who, ts=ts, sig=sign(0xB055, msg(ts))).json["nodes"][0]["media"] == "waiting"
+        execute("UPDATE network_nodes SET trusted=1 WHERE id=?", (row["id"],))
+    got = ask(address=who, ts=ts, sig=sign(0xB055, msg(ts))).json["nodes"][0]
+    assert got["media"] == "coordinator" and "calls.example.net" not in json.dumps(got)
     assert ask(address=who, ts=ts).status_code == 400
     assert ask(address=who, ts=ts, sig=sign(0xB056, msg(ts))).status_code == 400
     assert ask(address=who, ts=ts - 3600, sig=sign(0xB055, msg(ts - 3600))).status_code == 400

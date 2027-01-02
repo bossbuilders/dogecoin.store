@@ -20,6 +20,11 @@
 #   --send-tx yes  Let wallets send their signed transactions through this node (it can't spend anything). Default no.
 #   --world yes    Also run DogeWorld (beta): ÐAWG keeps the world's feed from its start block and the world engine follows
 #                  it, so this node can answer for the world. Needs --indexer dawg. no turns it off (its data stays).
+#   --media yes    Also carry ÐMedia calls (LiveÐ rooms), for TRUSTED Ðnodes only. Installs Node.js (and Caddy with
+#                  --media-domain) with Homebrew on a Mac, gets ÐMedia from the store, asks your router to open its ports
+#                  (UPnP) and turns it on. It shows what it means for your internet address first. no turns it off.
+#   --media-domain NAME  With --media yes: also be a coordinator at NAME (a name you control; you point its DNS here).
+#   --accept-media-notice  You have read the ÐMedia notice (for runs without a terminal to answer in).
 #   --name NAME    A name for this node on the network page.
 #   --yes          Let the installer ADD missing lines to an existing dogecoin.conf (it backs the file up first).
 #
@@ -33,15 +38,18 @@ ORD_REPO="https://github.com/bitcoinuniverseio/ord-dogecoin"
 ORD_REF="94d0cc8d9af58c2fc63087893f936add6c6fdae4"   # a fixed version, so every node builds the same code; change it only after testing a newer one
 DAWG_REPO="https://github.com/bossbuilders/dogecoin.store"
 DAWG_REF="5e1a692b0aefff68a87fa7d6423f7397eff3bb2b"   # ÐAWG 0.7.0 (DogeWorld feed) and the DogeWorld engine 0.2.0, built from the same commit
-DATA=""; CONF=""; NODE_ONLY=0; KIND=""; DAWG_DATA=""; NAME=""; YES=0; NOW=0; NOWALLET=0; KEEPWALLET=0; ADDRS=""; SENDTX=""; WORLD=""
+DATA=""; CONF=""; NODE_ONLY=0; KIND=""; DAWG_DATA=""; NAME=""; YES=0; NOW=0; NOWALLET=0; KEEPWALLET=0; ADDRS=""; SENDTX=""; WORLD=""; MEDIA=""; MEDIA_DOMAIN=""; MEDIA_OK=0
 while [ $# -gt 0 ]; do case "$1" in
   --data) DATA="$2"; shift 2;; --conf) CONF="$2"; shift 2;; --node-only) NODE_ONLY=1; shift;;
   --name) NAME="$2"; shift 2;; --yes) YES=1; shift;; --now) NOW=1; shift;; --no-wallet) NOWALLET=1; shift;; --keep-wallet) KEEPWALLET=1; shift;;
   --indexer) KIND="${2:-}"; shift 2;; --dawg-data) DAWG_DATA="${2:-}"; shift 2;;
-  --addresses) ADDRS="${2:-}"; shift 2;; --send-tx) SENDTX="${2:-}"; shift 2;; --world) WORLD="${2:-}"; shift 2;; *) echo "Unknown option: $1"; exit 1;; esac; done
+  --addresses) ADDRS="${2:-}"; shift 2;; --send-tx) SENDTX="${2:-}"; shift 2;; --world) WORLD="${2:-}"; shift 2;;
+  --media) MEDIA="${2:-}"; shift 2;; --media-domain) MEDIA_DOMAIN="${2:-}"; shift 2;; --accept-media-notice) MEDIA_OK=1; shift;; *) echo "Unknown option: $1"; exit 1;; esac; done
 case "$ADDRS" in ""|yes|no) ;; *) echo "--addresses takes yes or no."; exit 1;; esac
 case "$SENDTX" in ""|yes|no) ;; *) echo "--send-tx takes yes or no."; exit 1;; esac
 case "$WORLD" in ""|yes|no) ;; *) echo "--world takes yes or no."; exit 1;; esac
+case "$MEDIA" in ""|yes|no) ;; *) echo "--media takes yes or no."; exit 1;; esac
+if [ -n "$MEDIA_DOMAIN" ] && [ "$MEDIA" != yes ]; then echo "--media-domain goes with --media yes."; exit 1; fi
 
 if [ -z "$KIND" ]; then     # running it again keeps the choice made before
   KIND=none
@@ -391,6 +399,36 @@ if [ "$AGENT_UPDATED" = 1 ]; then      # an agent that was already running keeps
   if [ "$OS" = "Darwin" ]; then launchctl kickstart -k "gui/$(id -u)/store.dogecoin.dnode.agent" || true
   else systemctl --user restart dnode-agent || true; fi
   echo "Restarted the agent with the new version."
+fi
+
+# ---------- 5. ÐMedia (optional, trusted Ðnodes only) ----------
+if [ "$MEDIA" = yes ]; then
+  say "ÐMedia: carrying live calls"
+  BREW="$(command -v brew || true)"; [ -z "$BREW" ] && for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$b" ] && BREW="$b"; done
+  need() {  # need PROGRAM BREW-PACKAGE WHY
+    command -v "$1" >/dev/null && return 0
+    if [ "$OS" = "Darwin" ] && [ -n "$BREW" ]; then echo "Installing $2 with Homebrew ($3)"; "$BREW" install "$2" && { "$BREW" link --overwrite "$2" 2>/dev/null || true; } && export PATH="$("$BREW" --prefix)/bin:$("$BREW" --prefix "$2")/bin:$PATH" && command -v "$1" >/dev/null && return 0; fi
+    return 1
+  }
+  MEDIA_READY=1
+  if ! need node node@22 "ÐMedia runs on it" || ! node -e 'process.exit(+process.versions.node.split(".")[0] < 20)'; then
+    echo "ÐMedia needs Node.js 20 or newer: https://nodejs.org (or install Homebrew, https://brew.sh, and run this again)."; MEDIA_READY=0
+  fi
+  if [ -n "$MEDIA_DOMAIN" ] && ! need caddy caddy "the coordinator's HTTPS certificate"; then
+    echo "A coordinator needs Caddy: https://caddyserver.com/docs/install"; MEDIA_READY=0
+  fi
+  need ffmpeg ffmpeg "broadcasting rooms to OBS and HLS; calls work without it" || echo "Optional: install ffmpeg later so rooms here can be broadcast."
+  if [ $MEDIA_READY = 1 ] && [ $MEDIA_OK = 0 ]; then
+    $A media --setup ${MEDIA_DOMAIN:+--domain "$MEDIA_DOMAIN"} 2>&1 | sed '$d' || true       # shows the notice; sets nothing up
+    if [ -r /dev/tty ] && { printf 'Type yes to turn ÐMedia on: '; read -r ANSWER </dev/tty; } && [ "$ANSWER" = yes ]; then MEDIA_OK=1
+    else echo "ÐMedia was not turned on. Run this again with --accept-media-notice once you've read the above."; fi
+  fi
+  if [ $MEDIA_READY = 1 ] && [ $MEDIA_OK = 1 ]; then
+    # The agent reads the new setting within seconds. A node that isn't trusted yet is told so; nothing else changes.
+    PATH="$PATH" $A media --setup ${MEDIA_DOMAIN:+--domain "$MEDIA_DOMAIN"} --accept-risks || echo "ÐMedia wasn't set up (see above). The rest of your Ðnode is fine."
+  fi
+elif [ "$MEDIA" = no ] && python3 -c 'import json,os,sys;sys.exit(0 if json.load(open(os.path.expanduser("~/.dnode/config.json"))).get("media") else 1)' 2>/dev/null; then
+  $A share --media no >/dev/null && $A media --off
 fi
 
 say "Done"

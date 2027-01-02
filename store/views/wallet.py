@@ -215,7 +215,18 @@ def api_mynodes():
             not verify_message(address, f'DOGE-ACTION:v1\n{{"action":"wallet.nodes","ts":{ts}}}', str(b.get("sig") or "")):
         return jsonify(ok=False, error="That signature doesn't match."), 400
     return jsonify(ok=True, nodes=[{"name": r["name"], "online": bool(network.online(r)), "height": r["height"], "tip": network.chain_tip(), "indexer": bool(r["indexer"]),
-                                    "index_behind": network.index_lag(r) if r["indexer"] else None} for r in network.nodes() if r["owner_address"] == address])
+                                    "index_behind": network.index_lag(r) if r["indexer"] else None, "media": _media_state(network, r)}
+                                   for r in network.nodes() if r["owner_address"] == address])
+
+
+def _media_state(network, r):
+    """The owner's own view of their node's ÐMedia role. Never its address."""
+    o = network.offer(r["id"])
+    if not o.get("media"):
+        return None
+    if not r["trusted"]:
+        return "waiting"                  # turned on, but not given calls until the store trusts the node
+    return "coordinator" if o.get("media_url") else "on"
 
 
 @bp.get("/api/tokens")
